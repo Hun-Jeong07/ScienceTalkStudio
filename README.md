@@ -1,6 +1,6 @@
 # ScienceTalk Studio
 
-과학 교실 담화 전사·검토 도구. **Phase 2 구현과 실제 Firebase 연결 검증 완료**. `sciencetalk-studio`의 Google 로그인·서울 Firestore·보안 규칙·로컬 ADC를 연결했고, 본인 계정 관리자 지정과 프로젝트 저장·수정·서버 재시작 후 복원을 확인했습니다. Spark 요금제를 유지합니다.
+과학 교실 담화 전사·검토 도구. **Phase 3의 실제 음성 업로드·작업 상태 저장 구현**. Google 인증과 작업 메타데이터는 실제 Firebase, 원본 음성은 현재 서버의 비공개 디스크를 사용합니다. Spark 요금제를 유지하며 음성 전사 제공자는 아직 미연결입니다.
 
 ## 기능
 
@@ -8,9 +8,17 @@
 - Firebase Google 로그인, 로그인 유지·로그아웃, ID Token 갱신과 서버 검증
 - 신규 사용자 승인 대기, 관리자 승인·철회, 연구자/협업자 권한 구분
 - Firestore 프로젝트 저장, 서버 소유권 검사, revision 트랜잭션, Security Rules
+- MP3/WAV 조각 업로드·동일 원본 이어 올리기·해시/형식/길이 검증
+- Firestore 작업 상태·로컬 검증 큐, 서버 재시작 후 상태·원본 복원
 - 합성 전사문 비교·편집·확인·TXT/CSV/JSON 내보내기
 
-실제 음성 업로드·ASR·파형·ROVER·작업 큐·비용 정산·운영 배포는 후속 단계입니다. 전사 샘플은 모든 모드에서 합성 데이터이며 원본 음성이 없습니다.
+GCS·Cloud Tasks·ASR·파형·ROVER·비용 정산·운영 배포는 후속 단계입니다. 편집기의 기존 전사 샘플은 합성 데이터이며 업로드한 음성의 전사 결과가 아닙니다.
+
+## 음성 업로드
+
+**음성·작업**에서 프로젝트와 MP3/WAV를 선택합니다. 사용 허가된 학생 녹음 외 음성만 받습니다. 기본 100MiB·120분이며, 원본은 이 PC에만 저장됩니다. Firebase Storage는 Blaze가 필요해 연결하지 않았습니다. 업로드 완료는 파일 검증 완료이며 전사 완료가 아닙니다. 상세 복구·저장 경계와 API는 [Phase 3 안내](docs/phase3-uploads.md)에 있습니다.
+
+FFmpeg/FFprobe가 서버 PATH에 필요합니다(`ffprobe -version`). 이 PC에는 이미 설치되어 있습니다. 다른 환경에서는 FFmpeg를 설치하거나 `backend/.env`의 `FFPROBE_PATH`에 실행 파일 경로를 지정하세요.
 
 ## 실행 (Windows PowerShell)
 

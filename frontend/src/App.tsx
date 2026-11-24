@@ -10,6 +10,7 @@ import {
   Settings2,
   Users,
   X,
+  Upload,
 } from "lucide-react";
 import { api } from "./services/api";
 import { AuthProvider, useAuth } from "./features/auth/AuthProvider";
@@ -17,8 +18,9 @@ import ProjectDialog from "./features/projects/ProjectDialog";
 import AdminPanel from "./features/admin/AdminPanel";
 import type { Project, System, Transcript } from "./types";
 import TranscriptEditor from "./components/TranscriptEditor";
+import UploadJobs from "./features/uploads/UploadJobs";
 
-type Page = "projects" | "review" | "system" | "guide" | "admin";
+type Page = "projects" | "uploads" | "review" | "system" | "guide" | "admin";
 const roles = {
   admin: "관리자",
   researcher: "연구자",
@@ -27,7 +29,9 @@ const roles = {
 };
 function Workspace() {
   const auth = useAuth();
-  const [page, setPage] = useState<Page>("projects");
+  const [page, setPage] = useState<Page>(() =>
+    window.location.hash.startsWith("#uploads") ? "uploads" : "projects",
+  );
   const [projects, setProjects] = useState<Project[]>([]);
   const [total, setTotal] = useState(0);
   const [archived, setArchived] = useState(false);
@@ -64,9 +68,14 @@ function Workspace() {
   }, [approved, archived]);
   const nav: { id: Page; label: string; icon: typeof AudioLines }[] = [
     { id: "projects", label: "프로젝트", icon: LayoutDashboard },
+    { id: "uploads", label: "음성·작업", icon: Upload },
     { id: "review", label: "전사 검토", icon: AudioLines },
     { id: "system", label: "연결 상태", icon: Settings2 },
   ];
+  useEffect(() => {
+    if (page !== "uploads" && window.location.hash.startsWith("#uploads"))
+      window.history.replaceState(null, "", "#");
+  }, [page]);
   if (user.role === "admin")
     nav.push({ id: "admin", label: "사용자 승인", icon: Users });
   const filtered = projects.filter((p) =>
@@ -158,13 +167,15 @@ function Workspace() {
               ? "승인 대기"
               : page === "projects"
                 ? "프로젝트"
-                : page === "review"
-                  ? "전사 검토"
-                  : page === "system"
-                    ? "연결 상태"
-                    : page === "admin"
-                      ? "사용자 승인"
-                      : "도움말"}
+                : page === "uploads"
+                  ? "음성·작업"
+                  : page === "review"
+                    ? "전사 검토"
+                    : page === "system"
+                      ? "연결 상태"
+                      : page === "admin"
+                        ? "사용자 승인"
+                        : "도움말"}
           </strong>
           <div className="topbar-status">
             {auth.mode !== "firebase" && (
@@ -334,6 +345,9 @@ function Workspace() {
                     </button>
                   </section>
                 </>
+              )}
+              {page === "uploads" && (
+                <UploadJobs projects={projects} uid={user.uid} />
               )}
               {page === "review" && transcript && (
                 <TranscriptEditor

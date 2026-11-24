@@ -45,6 +45,29 @@ def test_auth_approval_firestore_projects_and_isolation(tmp_path):
     shared=client.post(f"/api/v1/projects/{pid}/collaborators",json={"email":outsider_profile["email"],"revision":2},headers=researcher)
     assert shared.status_code == 200
     assert client.get(f"/api/v1/projects/{pid}",headers=outsider).status_code == 200
+    # 실제 SDK를 통해 프로젝트 하위 작업 문서와 큐/디스크를 함께 검증한다.
+    import hashlib
+    import io
+    import wave
+    output=io.BytesIO()
+    with wave.open(output,"wb") as sound:
+        sound.setnchannels(1); sound.setsampwidth(2); sound.setframerate(16000); sound.writeframes(b"\0\0"*16000)
+    audio=output.getvalue()
+    jobs=f"/api/v1/projects/{pid}/jobs"
+    job=client.post(jobs,headers=researcher,json={"request_id":str(uuid4()),"file_name":"emulator-synthetic.wav","size_bytes":len(audio),"sha256":hashlib.sha256(audio).hexdigest(),"consent":"authorized_non_student"})
+    assert job.status_code == 201
+    jid=job.json()["id"]
+    assert client.put(f"{jobs}/{jid}/audio?offset=0",headers={**researcher,"Content-Type":"application/octet-stream"},content=audio).status_code == 200
+    assert client.post(f"{jobs}/{jid}/complete",headers=researcher).status_code == 202
+    recovered_app=create_app(settings)
+    for marker in recovered_app.state.jobs.storage.root.glob("*/queue.json"):
+        recovered_app.state.jobs.process_one(marker)
+    recovered=TestClient(recovered_app)
+    assert recovered.get(f"{jobs}/{jid}",headers=researcher).json()["status"] == "READY"
+    assert recovered.get(f"{jobs}/{jid}/audio",headers=researcher).content == audio
+    assert recovered.get(jobs,headers=outsider).status_code == 200
+    assert recovered.post(f"{jobs}/{jid}/cancel",headers=outsider).status_code == 404
     assert client.get("/api/v1/me",headers={"Authorization":"Bearer mock-admin"}).status_code == 401
     assert client.patch(f"/api/v1/admin/users/{uid}",json={"role":"pending"},headers=admin).status_code == 200
     assert client.get(f"/api/v1/projects/{pid}",headers=researcher).status_code == 403
+    assert client.get(f"{jobs}/{jid}/audio",headers=researcher).status_code == 403

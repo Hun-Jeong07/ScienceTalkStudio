@@ -1,6 +1,8 @@
 # 비용 관리
 
-현재는 로컬 Mock으로만 동작하며 실제 전사 API를 호출하지 않습니다. `MONTHLY_BUDGET_KRW=500`은 개발 목표이며 하드 청구 상한이나 60분 녹음 처리 보장이 아닙니다. 아직 비용 예약/정산 엔진은 구현되지 않았습니다.
+현재 Firebase Auth·Firestore는 실제 `sciencetalk-studio`의 Spark로 연결됐고, 실제 전사 API는 호출하지 않습니다. 음성은 현재 서버의 비공개 디스크에 저장합니다. Firebase Storage를 사용하기 위해 Blaze로 전환하거나 결제 계정을 연결하지 않았습니다. `MONTHLY_BUDGET_KRW=500`은 개발 목표이며 하드 청구 상한이나 60분 녹음 처리 보장이 아닙니다. 아직 비용 예약/정산 엔진은 구현되지 않았습니다.
+
+Phase 3은 파일당 100MiB, 로컬 음성 저장 총 1GiB 기본 한도를 적용합니다. 작업 상태 조회는 검증 중에만 제한된 횟수로 수행하고, 작업자 오류에는 backoff를 적용합니다. Firebase의 무료 읽기·쓰기 한도는 계속 적용되며 무제한 사용을 보장하지 않습니다. [Storage 요금제 요구사항](https://firebase.google.com/docs/storage/faqs-storage-changes-announced-sept-2024?hl=en).
 
 2026-11-24 공식 자료 확인값은 `config/provider-pricing.json`에 **참고용**으로 분리했습니다. 가격·환율·계정 조건 검증 전 유료 계산이나 승인 근거로 사용하지 않습니다.
 

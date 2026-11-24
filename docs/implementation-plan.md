@@ -1,13 +1,13 @@
 # 단계별 구현 계획
 
-현재 Phase 2의 코드와 Emulator 검증까지 완료했습니다. 실제 기존 Firebase 설정 적용은 사용자 승인 후 진행합니다. 구체적 완료/미완료는 `implementation-status.md`를 참조합니다.
+현재 Phase 2의 실제 Firebase 연결과 Phase 3의 서버 디스크 업로드·Firestore 작업 저장을 구현했습니다. Spark 유지로 GCS·Cloud Tasks·운영 배포는 유보했습니다. 구체적 검증과 한계는 `implementation-status.md`, `phase3-uploads.md`를 참조합니다.
 
 한 번에 전체 기능을 구현하지 않고 각 단계의 동작을 검증합니다.
 
 1. **Phase 0 환경·문서**: 기존 폴더·도구·계정 접근 조사, 공식 제공자 문서와 미검증 조건 기록. 계정 권한 부족은 미확인으로 남깁니다.
 2. **Phase 1 기반**: React/FastAPI, /health, 환경변수, 타입, CI, 로컬 개발 문서. 완료 기준은 두 서버 실행·통신 및 테스트/빌드 통과입니다.
-3. **Phase 2 인증·프로젝트**: Firebase Google 로그인, pending 승인, 서버 Token 검증, Firestore 소유권과 협업 권한, Emulator 테스트. 현재 프로젝트 저장은 개발용 Mock입니다.
-4. **Phase 3 업로드·작업**: 비공개 GCS 직접 업로드, 서버 FFprobe 형식·크기·길이 검증, jobId 즉시 발급, Cloud Tasks 상태 복원. IRB 확인 전 실제 학생 파일 비활성화.
+3. **Phase 2 인증·프로젝트**: 실제 Firebase Google 로그인, pending 승인, 서버 Token 검증, Firestore 소유권과 협업 권한, Emulator 테스트 완료.
+4. **Phase 3 업로드·작업**: Spark 유지 범위의 비공개 서버 디스크 업로드, FFprobe·해시 검증, jobId 즉시 발급, 로컬 검증 큐와 Firestore 상태 복원 구현. GCS·Cloud Tasks 전환은 후속 범위. IRB 확인 전 실제 학생 파일 비활성화.
 5. **Phase 4 제공자**: Cloudflare, Google V2, OpenRouter 독립 어댑터와 원본 보존, 분할, 실패·부분 성공. 승인된 합성 음성으로만 유료 단독 호출 검증.
 6. **Phase 5 검증**: 시간 정렬, 문자/어절 ROVER, 누락·불일치 상태, 분모가 명시된 비율 테스트. 다수결은 후보로만 제시.
 7. **Phase 6 편집기**: 원본 오디오·파형, 구간 재생, 시간 수정·분할·병합, 자동 저장·재시도, 동시 편집. 현재는 텍스트·화자·검토 상태 수동 저장의 로컬 미리보기입니다.
@@ -15,4 +15,4 @@
 9. **Phase 8 배포**: 승인 후 기존 프로젝트 선택, Secret Manager, 최소 권한, Cloud Run min=0·max 제한·GPU 없음, Vercel 이용 조건 검토, 운영 전체 흐름 테스트.
 10. **Phase 9 평가**: 허가된 정답 데이터로 CER/WER·누락·수정 시간 비교. 측정 전 개선 효과를 주장하지 않습니다.
 
-다음 실행 단위는 기존 `sciencetalk-studio`의 실제 연결 설정 승인·적용이며, 이후 Phase 3 업로드/작업 관리입니다. 키 값을 채팅으로 요청하지 않습니다.
+다음 실행 단위는 원본·전사 저장소 경계를 유지한 Phase 4 제공자 어댑터입니다. 유료 호출·클라우드 저장소와 작업 인프라 연결은 비용 범위를 확인한 뒤 진행합니다. 키 값을 채팅으로 요청하지 않습니다.

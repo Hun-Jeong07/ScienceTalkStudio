@@ -1,7 +1,7 @@
 {
   "name": "sciencetalk-studio",
   "private": true,
-  "version": "0.2.0",
+  "version": "0.3.0",
   "type": "module",
   "overrides": {
     "@grpc/grpc-js": "1.14.7"
@@ -13,6 +13,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@noble/hashes": "2.4.0",
     "firebase": "13.4.0",
     "lucide-react": "0.511.0",
     "react": "19.1.0",

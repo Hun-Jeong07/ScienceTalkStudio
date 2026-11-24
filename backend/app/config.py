@@ -23,6 +23,11 @@ class Settings(BaseSettings):
     allowed_origins: list[str] = ["http://localhost:5173", "http://127.0.0.1:5173"]
     local_data_dir: Path = BACKEND_ROOT / ".local"
     monthly_budget_krw: int = Field(default=500, ge=0)
+    upload_max_bytes: int = Field(default=100 * 1024 * 1024, ge=1, le=1024 * 1024 * 1024)
+    upload_max_seconds: int = Field(default=7200, ge=1, le=86400)
+    upload_disk_limit_bytes: int = Field(default=1024 * 1024 * 1024, ge=1)
+    upload_session_seconds: int = Field(default=3600, ge=60, le=86400)
+    ffprobe_path: str = "ffprobe"
     firebase_project_id: str = ""
     google_cloud_project: str = ""
     google_cloud_location: str = ""

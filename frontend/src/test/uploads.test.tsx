@@ -1,0 +1,158 @@
+import { createHash } from "node:crypto";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import UploadJobs, { hashFile } from "../features/uploads/UploadJobs";
+import { api } from "../services/api";
+import type { AudioJob, Project } from "../types";
+
+vi.mock("../services/api", () => ({
+  api: {
+    jobs: vi.fn(),
+    uploadLimits: vi.fn(),
+    createUpload: vi.fn(),
+    uploadChunk: vi.fn(),
+    completeUpload: vi.fn(),
+    cancelUpload: vi.fn(),
+  },
+}));
+const project: Project = {
+  id: "p1",
+  owner_uid: "owner",
+  title: "음성 연구",
+  description: "",
+  created_at: "",
+  updated_at: "",
+  revision: 1,
+  archived: false,
+  collaborator_uids: [],
+};
+const digest =
+  "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+const job: AudioJob = {
+  id: "j1",
+  project_id: "p1",
+  owner_uid: "owner",
+  file_name: "sine.wav",
+  size_bytes: 3,
+  uploaded_bytes: 0,
+  sha256: digest,
+  revision: 1,
+  status: "UPLOADING",
+  created_at: "",
+  expires_at: "",
+  chunk_bytes: 4 * 1024 * 1024,
+  error: null,
+  audio: null,
+};
+function fileOf(data: Uint8Array, name = "sine.wav") {
+  const file = new File([data as BlobPart], name);
+  Object.defineProperty(file, "slice", {
+    value: (start = 0, end = data.length) => ({
+      arrayBuffer: async () => data.slice(start, end).buffer,
+    }),
+  });
+  return file;
+}
+beforeEach(() => {
+  vi.resetAllMocks();
+  window.history.replaceState(null, "", "/");
+  vi.mocked(api.jobs).mockResolvedValue({ items: [] });
+  vi.mocked(api.uploadLimits).mockResolvedValue({
+    max_bytes: 104857600,
+    max_seconds: 7200,
+  });
+  vi.mocked(api.createUpload).mockResolvedValue(job);
+  vi.mocked(api.uploadChunk).mockResolvedValue({ ...job, uploaded_bytes: 3 });
+  vi.mocked(api.completeUpload).mockResolvedValue({
+    ...job,
+    uploaded_bytes: 3,
+    status: "READY",
+  });
+});
+afterEach(() => window.history.replaceState(null, "", "/"));
+
+describe("실제 파일 업로드 UI", () => {
+  it("프로젝트 목록이 늦게 와도 URL의 선택 프로젝트를 유지한다", async () => {
+    window.history.replaceState(null, "", "#uploads?project=p2");
+    const view = render(<UploadJobs projects={[]} uid="owner" />);
+    await waitFor(() => expect(api.jobs).toHaveBeenCalledWith("p2"));
+    view.rerender(<UploadJobs projects={[project, { ...project, id: "p2", title: "두 번째" }]} uid="owner" />);
+    await waitFor(() => expect(screen.getByLabelText("프로젝트")).toHaveValue("p2"));
+    expect(api.jobs).not.toHaveBeenCalledWith("p1");
+  });
+  it("동의 후 파일을 전송하고 서버 완료 상태를 표시한다", async () => {
+    render(<UploadJobs projects={[project]} uid="owner" />);
+    await screen.findByText("업로드한 음성이 없습니다.");
+    fireEvent.change(screen.getByLabelText("음성 파일"), {
+      target: { files: [fileOf(new TextEncoder().encode("abc"))] },
+    });
+    expect(screen.getByRole("button", { name: /^업로드$/ })).toBeDisabled();
+    fireEvent.click(screen.getByRole("checkbox"));
+    fireEvent.click(screen.getByRole("button", { name: /^업로드$/ }));
+    expect(await screen.findByText("업로드 완료")).toBeInTheDocument();
+    expect(api.createUpload).toHaveBeenCalledWith(
+      "p1",
+      expect.objectContaining({
+        sha256: digest,
+        consent: "authorized_non_student",
+        size_bytes: 3,
+      }),
+    );
+    expect(api.uploadChunk).toHaveBeenCalledTimes(1);
+    expect(api.completeUpload).toHaveBeenCalledTimes(1);
+  });
+  it("새로고침한 프로젝트의 저장 작업과 작업 ID를 복원한다", async () => {
+    window.history.replaceState(null, "", "#uploads?project=p1");
+    vi.mocked(api.jobs).mockResolvedValue({
+      items: [
+        {
+          ...job,
+          status: "READY",
+          uploaded_bytes: 3,
+          audio: {
+            format: "wav",
+            codec: "pcm_s16le",
+            duration_seconds: 1,
+            sample_rate: 16000,
+            channels: 1,
+          },
+        },
+      ],
+    });
+    render(<UploadJobs projects={[project]} uid="owner" />);
+    expect(await screen.findByText("업로드 완료")).toBeInTheDocument();
+    expect(screen.getByText("작업 ID: j1")).toBeInTheDocument();
+    expect(api.createUpload).not.toHaveBeenCalled();
+  });
+  it("공유 사용자는 작업 조회만 할 수 있다", async () => {
+    render(<UploadJobs projects={[project]} uid="member" />);
+    await screen.findByText("업로드한 음성이 없습니다.");
+    expect(screen.queryByLabelText("음성 파일")).not.toBeInTheDocument();
+  });
+  it("다른 원본 파일로 이어 올리면 서버 전송을 차단한다", async () => {
+    vi.mocked(api.jobs).mockResolvedValue({ items: [job] });
+    render(<UploadJobs projects={[project]} uid="owner" />);
+    const input = await screen.findByLabelText("이어 올릴 원본 파일");
+    fireEvent.click(screen.getByRole("checkbox"));
+    fireEvent.change(input, {
+      target: { files: [fileOf(new TextEncoder().encode("xyz"))] },
+    });
+    await waitFor(() =>
+      expect(screen.getByRole("alert")).toHaveTextContent("원래 올리던 파일"),
+    );
+    expect(api.uploadChunk).not.toHaveBeenCalled();
+  });
+  it("8MB 이상 파일을 조각으로 해시하고 취소를 반영한다", async () => {
+    const data = new Uint8Array(9 * 1024 * 1024).fill(73);
+    const progress = vi.fn();
+    expect(
+      await hashFile(fileOf(data), new AbortController().signal, progress),
+    ).toBe(createHash("sha256").update(data).digest("hex"));
+    expect(progress).toHaveBeenCalledTimes(3);
+    const cancelled = new AbortController();
+    cancelled.abort();
+    await expect(
+      hashFile(fileOf(data), cancelled.signal, vi.fn()),
+    ).rejects.toThrow();
+  });
+});

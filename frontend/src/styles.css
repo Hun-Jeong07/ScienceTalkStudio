@@ -1160,3 +1160,115 @@ select {
     scroll-behavior: auto !important;
   }
 }
+.uploads-page {
+  max-width: 980px;
+}
+.upload-project {
+  max-width: 520px;
+}
+.upload-project select {
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 12px;
+  border: 1px solid #d8e2dc;
+  border-radius: 9px;
+  background: white;
+  color: inherit;
+  font: inherit;
+}
+.upload-note {
+  line-height: 1.7;
+  margin: 10px 0 22px;
+}
+.upload-form {
+  display: grid;
+  gap: 14px;
+}
+.upload-form .field {
+  margin: 0;
+}
+.upload-form input[type="file"],
+.resume-actions input[type="file"] {
+  width: 100%;
+  padding: 12px;
+  border: 1px dashed #b6cbbf;
+  border-radius: 8px;
+  background: #fafcfb;
+}
+.consent-field {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  font-size: 0.9rem;
+  line-height: 1.6;
+}
+.consent-field input {
+  margin-top: 5px;
+  accent-color: #2d6553;
+}
+.upload-actions,
+.job-heading,
+.resume-actions {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.upload-actions span,
+.audio-job small {
+  font-size: 0.85rem;
+  color: #627568;
+  overflow-wrap: anywhere;
+}
+.upload-jobs {
+  display: grid;
+  gap: 16px;
+  margin-top: 24px;
+}
+.audio-job {
+  margin: 0;
+  min-width: 0;
+}
+.job-heading {
+  justify-content: space-between;
+  align-items: flex-start;
+}
+.job-heading strong {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.audio-job p {
+  margin: 12px 0;
+}
+.audio-job progress {
+  display: inline-block;
+  width: min(85%, 500px);
+  accent-color: #2d6553;
+  margin: 16px 10px 12px 0;
+}
+.resume-actions {
+  margin-top: 16px;
+}
+.resume-actions .field {
+  flex: 1;
+  min-width: 180px;
+  margin: 0;
+}
+.job-failed,
+.job-expired {
+  background: #ffede8;
+  color: #8a3c24;
+}
+.job-validating {
+  background: #fff4d3;
+  color: #755515;
+}
+@media (max-width: 600px) {
+  .upload-actions {
+    align-items: stretch;
+    flex-direction: column;
+  }
+  .job-heading {
+    flex-direction: column;
+  }
+}

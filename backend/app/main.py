@@ -1,4 +1,5 @@
 from typing import Literal
+from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
@@ -6,10 +7,12 @@ from fastapi.responses import JSONResponse, Response
 
 from app.api.projects import approved_user, router as projects_router
 from app.api.users import router as users_router
+from app.api.jobs import router as jobs_router
 from app.config import Settings
 from app.repositories.local import LocalRepository
 from app.schemas.models import SegmentEdit, User
 from app.services.export import export_transcript
+from app.services.jobs import JobService
 
 
 def create_app(settings: Settings | None = None, repository=None, identity=None) -> FastAPI:
@@ -27,14 +30,26 @@ def create_app(settings: Settings | None = None, repository=None, identity=None)
         else:
             repo = repository
 
-    api = FastAPI(title="ScienceTalk Studio", version="0.2.0", description="인증·승인·프로젝트 관리 API")
+    jobs = JobService(repo, settings)
+
+    @asynccontextmanager
+    async def lifespan(api):
+        jobs.start()
+        try:
+            yield
+        finally:
+            jobs.stop()
+
+    api = FastAPI(title="ScienceTalk Studio", version="0.3.0", description="인증·프로젝트·음성 업로드 API", lifespan=lifespan)
     api.state.settings = settings
     api.state.repo = repo
     api.state.identity = identity
+    api.state.jobs = jobs
     api.include_router(projects_router)
     api.include_router(users_router)
+    api.include_router(jobs_router)
     api.add_middleware(CORSMiddleware, allow_origins=settings.allowed_origins,
-                       allow_credentials=False, allow_methods=["GET", "POST", "PATCH", "DELETE"],
+                       allow_credentials=False, allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
                        allow_headers=["Authorization", "Content-Type"])
 
     @api.middleware("http")
@@ -46,13 +61,13 @@ def create_app(settings: Settings | None = None, repository=None, identity=None)
 
     @api.get("/health")
     def health():
-        return {"status": "ok", "service": "sciencetalk-api", "mode": "mock", "auth_mode": settings.auth_mode, "version": "0.2.0"}
+        return {"status": "ok", "service": "sciencetalk-api", "mode": "mock", "auth_mode": settings.auth_mode, "version": "0.3.0"}
 
     @api.get("/api/v1/system")
     def system(user: User = Depends(approved_user)):
         status = "mock" if settings.auth_mode == "mock" else "emulator" if settings.auth_mode == "emulator" else "connected"
         return {"mode": "mock", "auth_mode": settings.auth_mode, "external_calls_enabled": False, "monthly_budget_krw": settings.monthly_budget_krw,
-                "services": [{"name": "Firebase Authentication", "status": status}, {"name": "Cloud Firestore", "status": status},
+                "services": [{"name": "Firebase Authentication", "status": status}, {"name": "Cloud Firestore", "status": status}, {"name": "서버 음성 저장소", "status": "connected"},
                              *[{"name": name, "status": "not_connected"} for name in ["Google Cloud Storage", "Cloud Tasks", "Cloudflare Whisper", "Google STT V2", "OpenRouter Qwen"]]]}
 
     @api.post("/api/v1/jobs", status_code=501)

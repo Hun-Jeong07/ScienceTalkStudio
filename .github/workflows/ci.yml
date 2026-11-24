@@ -10,6 +10,10 @@ jobs:
         working-directory: backend
     steps:
       - uses: actions/checkout@v4
+      - name: Install audio validation tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -35,6 +39,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Install audio validation tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
       - uses: actions/setup-node@v4
         with:
           node-version: '24'

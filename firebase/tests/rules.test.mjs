@@ -55,6 +55,25 @@ beforeEach(async () => {
 after(async () => {
   await env?.cleanup();
 });
+test("작업 메타데이터는 소유자도 브라우저에서 직접 읽거나 변경할 수 없다", async () => {
+  await env.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), "projects", "p1", "jobs", "job1"), {
+      status: "READY",
+      owner_uid: "owner",
+    });
+  });
+  for (const uid of ["owner", "member", "admin"]) {
+    const ref = doc(
+      env.authenticatedContext(uid).firestore(),
+      "projects",
+      "p1",
+      "jobs",
+      "job1",
+    );
+    await assertFails(getDoc(ref));
+    await assertFails(setDoc(ref, { status: "READY", owner_uid: uid }));
+  }
+});
 test("비로그인과 승인 대기는 프로젝트를 읽을 수 없다", async () => {
   await assertFails(
     getDoc(doc(env.unauthenticatedContext().firestore(), "projects", "p1")),

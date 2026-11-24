@@ -1,5 +1,6 @@
 import type {
   AppUser,
+  AudioJob,
   AuthMode,
   Member,
   Project,
@@ -52,6 +53,53 @@ async function request<T>(path: string, init: RequestInit = {}) {
 }
 const body = (data: unknown) => JSON.stringify(data);
 export const api = {
+  jobs: (project: string) =>
+    request<{ items: AudioJob[] }>(
+      `/api/v1/projects/${encodeURIComponent(project)}/jobs`,
+    ),
+  uploadLimits: (project: string) =>
+    request<{ max_bytes: number; max_seconds: number }>(
+      `/api/v1/projects/${encodeURIComponent(project)}/jobs/limits`,
+    ),
+  createUpload: (
+    project: string,
+    data: {
+      request_id: string;
+      file_name: string;
+      size_bytes: number;
+      sha256: string;
+      consent: "authorized_non_student";
+    },
+  ) =>
+    request<AudioJob>(`/api/v1/projects/${encodeURIComponent(project)}/jobs`, {
+      method: "POST",
+      body: body(data),
+    }),
+  uploadChunk: (
+    job: AudioJob,
+    offset: number,
+    data: Blob,
+    signal: AbortSignal,
+  ) =>
+    request<AudioJob>(
+      `/api/v1/projects/${encodeURIComponent(job.project_id)}/jobs/${job.id}/audio?offset=${offset}`,
+      {
+        method: "PUT",
+        headers: { "Content-Type": "application/octet-stream" },
+        body: data,
+        signal,
+      },
+    ),
+  completeUpload: (job: AudioJob) =>
+    request<AudioJob>(
+      `/api/v1/projects/${encodeURIComponent(job.project_id)}/jobs/${job.id}/complete`,
+      { method: "POST" },
+    ),
+  cancelUpload: (job: AudioJob) =>
+    request<AudioJob>(
+      `/api/v1/projects/${encodeURIComponent(job.project_id)}/jobs/${job.id}/cancel`,
+      { method: "POST" },
+    ),
   health: () =>
     request<{ status: string; mode: string; auth_mode: AuthMode }>("/health"),
   me: () => request<AppUser>("/api/v1/me"),

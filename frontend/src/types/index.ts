@@ -55,3 +55,32 @@ export type SegmentDraft = Pick<
   Segment,
   "revision" | "text" | "speaker" | "status"
 >;
+
+export interface AudioJob {
+  id: string;
+  project_id: string;
+  owner_uid: string;
+  file_name: string;
+  size_bytes: number;
+  sha256: string;
+  status:
+    | "UPLOADING"
+    | "VALIDATING"
+    | "READY"
+    | "FAILED"
+    | "CANCELLED"
+    | "EXPIRED";
+  uploaded_bytes: number;
+  revision: number;
+  created_at: string;
+  expires_at: string;
+  chunk_bytes: number;
+  error: string | null;
+  audio: {
+    format: string;
+    codec: string;
+    duration_seconds: number;
+    sample_rate: number;
+    channels: number;
+  } | null;
+}
