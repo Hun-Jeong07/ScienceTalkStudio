@@ -65,7 +65,15 @@ class AudioStorage:
         return file_lock(self.folder(job_id) / ".lock")
 
     def used_bytes(self):
-        return sum(p.stat().st_size for p in self.root.rglob("*") if p.is_file())
+        total = 0
+        for path in self.root.rglob("*"):
+            try:
+                if path.is_file():
+                    total += path.stat().st_size
+            except FileNotFoundError:
+                # 다른 작업의 취소/만료 청소와 겹친 파일은 이미 공간을 반환했다.
+                continue
+        return total
 
     def check_space(self, extra):
         if self.used_bytes() + extra > self.settings.upload_disk_limit_bytes:
