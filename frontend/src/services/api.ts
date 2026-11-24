@@ -1,6 +1,10 @@
 import type {
   AppUser,
   AudioJob,
+  TranscriptionRun,
+  RunScenario,
+  ProviderKey,
+  ProviderResult,
   AuthMode,
   Member,
   Project,
@@ -53,6 +57,27 @@ async function request<T>(path: string, init: RequestInit = {}) {
 }
 const body = (data: unknown) => JSON.stringify(data);
 export const api = {
+  runs: (project: string, job: string) =>
+    request<{ items: TranscriptionRun[] }>(
+      `/api/v1/projects/${encodeURIComponent(project)}/jobs/${job}/runs`,
+    ),
+  createRun: (
+    job: AudioJob,
+    data: { request_id: string; scenario: RunScenario; retry_of?: string },
+  ) =>
+    request<TranscriptionRun>(
+      `/api/v1/projects/${encodeURIComponent(job.project_id)}/jobs/${job.id}/runs`,
+      { method: "POST", body: body(data) },
+    ),
+  cancelRun: (run: TranscriptionRun) =>
+    request<TranscriptionRun>(
+      `/api/v1/projects/${encodeURIComponent(run.project_id)}/jobs/${run.job_id}/runs/${run.id}/cancel`,
+      { method: "POST" },
+    ),
+  runResult: (run: TranscriptionRun, provider: ProviderKey) =>
+    request<ProviderResult>(
+      `/api/v1/projects/${encodeURIComponent(run.project_id)}/jobs/${run.job_id}/runs/${run.id}/results/${provider}`,
+    ),
   jobs: (project: string) =>
     request<{ items: AudioJob[] }>(
       `/api/v1/projects/${encodeURIComponent(project)}/jobs`,

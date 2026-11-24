@@ -65,9 +65,20 @@ def test_auth_approval_firestore_projects_and_isolation(tmp_path):
     recovered=TestClient(recovered_app)
     assert recovered.get(f"{jobs}/{jid}",headers=researcher).json()["status"] == "READY"
     assert recovered.get(f"{jobs}/{jid}/audio",headers=researcher).content == audio
+    runs=f"{jobs}/{jid}/runs"
+    run=recovered.post(runs,headers=researcher,json={"request_id":str(uuid4()),"scenario":"partial_failure"})
+    assert run.status_code == 202
+    rid=run.json()["id"]
+    for marker in recovered_app.state.jobs.storage.root.glob("*/runs/*/queue.json"):
+        recovered_app.state.transcription.process_one(marker)
+    assert recovered.get(f"{runs}/{rid}",headers=researcher).json()["status"] == "PARTIAL"
+    assert recovered.get(f"{runs}/{rid}/results/cloudflare",headers=researcher).json()["mode"] == "mock"
+    assert recovered.get(runs,headers=outsider).status_code == 200
+    assert recovered.post(runs,headers=outsider,json={"request_id":str(uuid4()),"scenario":"success"}).status_code == 404
     assert recovered.get(jobs,headers=outsider).status_code == 200
     assert recovered.post(f"{jobs}/{jid}/cancel",headers=outsider).status_code == 404
     assert client.get("/api/v1/me",headers={"Authorization":"Bearer mock-admin"}).status_code == 401
     assert client.patch(f"/api/v1/admin/users/{uid}",json={"role":"pending"},headers=admin).status_code == 200
     assert client.get(f"/api/v1/projects/{pid}",headers=researcher).status_code == 403
     assert client.get(f"{jobs}/{jid}/audio",headers=researcher).status_code == 403
+    assert recovered.get(f"{runs}/{rid}/results/cloudflare",headers=researcher).status_code == 403

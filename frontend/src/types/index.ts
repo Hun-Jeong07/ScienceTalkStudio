@@ -84,3 +84,63 @@ export interface AudioJob {
     channels: number;
   } | null;
 }
+
+export type ProviderKey = "cloudflare" | "google" | "openrouter";
+export type RunScenario =
+  | "success"
+  | "disagreement"
+  | "partial_failure"
+  | "failure"
+  | "timeout";
+export interface RunProviderState {
+  status:
+    | "PENDING"
+    | "RUNNING"
+    | "SUCCEEDED"
+    | "FAILED"
+    | "UNKNOWN"
+    | "CANCELLED";
+  inherited: boolean;
+  attempts: number;
+  error_code: string | null;
+  result_run_id: string | null;
+  result_sha256: string | null;
+}
+export interface TranscriptionRun {
+  id: string;
+  project_id: string;
+  job_id: string;
+  scenario: RunScenario;
+  status:
+    | "QUEUED"
+    | "RUNNING"
+    | "SUCCEEDED"
+    | "PARTIAL"
+    | "FAILED"
+    | "CANCELLED";
+  mode: "mock";
+  audio_processed: false;
+  external_asr_calls: 0;
+  provider_charge_krw: 0;
+  cancel_requested: boolean;
+  created_at: string;
+  providers: Record<ProviderKey, RunProviderState>;
+}
+export interface ProviderResult {
+  mode: "mock";
+  audio_processed: false;
+  raw: unknown;
+  transcript: {
+    provider: string;
+    model: string;
+    mode: string;
+    text: string;
+    segments: {
+      id: string;
+      text: string;
+      start_ms: number | null;
+      end_ms: number | null;
+      timestamp_source: string;
+    }[];
+  };
+}

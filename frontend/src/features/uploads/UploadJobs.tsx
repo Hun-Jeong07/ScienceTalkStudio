@@ -3,6 +3,7 @@ import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
 import { api } from "../../services/api";
 import type { AudioJob, Project } from "../../types";
+import TranscriptionPanel from "./TranscriptionPanel";
 
 const labels: Record<AudioJob["status"], string> = {
   UPLOADING: "업로드 대기",
@@ -12,7 +13,10 @@ const labels: Record<AudioJob["status"], string> = {
   CANCELLED: "취소됨",
   EXPIRED: "기간 만료",
 };
-const megabytes = (size: number) => size < 1024 * 1024 ? `${(size / 1024).toFixed(1)} KB` : `${(size / 1024 / 1024).toFixed(1)} MB`;
+const megabytes = (size: number) =>
+  size < 1024 * 1024
+    ? `${(size / 1024).toFixed(1)} KB`
+    : `${(size / 1024 / 1024).toFixed(1)} MB`;
 
 export async function hashFile(
   file: File,
@@ -76,11 +80,15 @@ export default function UploadJobs({
       setJobs([]);
       return;
     }
-    window.history.replaceState(
-      null,
-      "",
-      `#uploads?project=${encodeURIComponent(projectId)}`,
+    const currentParams = new URLSearchParams(
+      window.location.hash.split("?")[1],
     );
+    if (currentParams.get("project") !== projectId)
+      window.history.replaceState(
+        null,
+        "",
+        `#uploads?project=${encodeURIComponent(projectId)}`,
+      );
     let alive = true;
     setLoading(true);
     setJobs([]);
@@ -348,6 +356,9 @@ export default function UploadJobs({
               </>
             )}
             {job.error && <p className="error">{job.error}</p>}
+            {job.status === "READY" && (
+              <TranscriptionPanel job={job} writable={!!writable} />
+            )}
             {job.status === "UPLOADING" && writable && (
               <div className="resume-actions">
                 <label className="field">

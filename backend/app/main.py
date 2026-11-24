@@ -8,11 +8,13 @@ from fastapi.responses import JSONResponse, Response
 from app.api.projects import approved_user, router as projects_router
 from app.api.users import router as users_router
 from app.api.jobs import router as jobs_router
+from app.api.transcription import router as transcription_router
 from app.config import Settings
 from app.repositories.local import LocalRepository
 from app.schemas.models import SegmentEdit, User
 from app.services.export import export_transcript
 from app.services.jobs import JobService
+from app.services.transcription import TranscriptionService
 
 
 def create_app(settings: Settings | None = None, repository=None, identity=None) -> FastAPI:
@@ -31,23 +33,28 @@ def create_app(settings: Settings | None = None, repository=None, identity=None)
             repo = repository
 
     jobs = JobService(repo, settings)
+    transcription = TranscriptionService(jobs)
 
     @asynccontextmanager
     async def lifespan(api):
         jobs.start()
+        transcription.start()
         try:
             yield
         finally:
+            transcription.stop()
             jobs.stop()
 
-    api = FastAPI(title="ScienceTalk Studio", version="0.3.0", description="인증·프로젝트·음성 업로드 API", lifespan=lifespan)
+    api = FastAPI(title="ScienceTalk Studio", version="0.4.0", description="인증·업로드·모의 전사 API", lifespan=lifespan)
     api.state.settings = settings
     api.state.repo = repo
     api.state.identity = identity
     api.state.jobs = jobs
+    api.state.transcription = transcription
     api.include_router(projects_router)
     api.include_router(users_router)
     api.include_router(jobs_router)
+    api.include_router(transcription_router)
     api.add_middleware(CORSMiddleware, allow_origins=settings.allowed_origins,
                        allow_credentials=False, allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
                        allow_headers=["Authorization", "Content-Type"])
@@ -61,7 +68,7 @@ def create_app(settings: Settings | None = None, repository=None, identity=None)
 
     @api.get("/health")
     def health():
-        return {"status": "ok", "service": "sciencetalk-api", "mode": "mock", "auth_mode": settings.auth_mode, "version": "0.3.0"}
+        return {"status": "ok", "service": "sciencetalk-api", "mode": "mock", "auth_mode": settings.auth_mode, "version": "0.4.0"}
 
     @api.get("/api/v1/system")
     def system(user: User = Depends(approved_user)):

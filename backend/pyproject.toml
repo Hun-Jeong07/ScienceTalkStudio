@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sciencetalk-backend"
-version = "0.3.0"
+version = "0.4.0"
 description = "ScienceTalk Studio local-first development foundation"
 requires-python = ">=3.12"
 dependencies = [
@@ -12,6 +12,7 @@ dependencies = [
   "uvicorn[standard]==0.54.0",
   "pydantic-settings==2.16.3",
   "firebase-admin==7.8.0",
+  "httpx==0.28.1",
 ]
 
 [project.optional-dependencies]

@@ -1,0 +1,348 @@
+import { useEffect, useRef, useState } from "react";
+import { api } from "../../services/api";
+import type {
+  AudioJob,
+  ProviderKey,
+  ProviderResult,
+  RunScenario,
+  TranscriptionRun,
+} from "../../types";
+
+const names: Record<ProviderKey, string> = {
+  cloudflare: "Cloudflare Whisper",
+  google: "Google STT V2",
+  openrouter: "OpenRouter Qwen",
+};
+const keys = Object.keys(names) as ProviderKey[];
+const states = {
+  PENDING: "대기",
+  RUNNING: "처리 중",
+  SUCCEEDED: "완료",
+  FAILED: "실패",
+  UNKNOWN: "미확정",
+  CANCELLED: "취소",
+};
+const runStates = {
+  QUEUED: "대기",
+  RUNNING: "진행 중",
+  SUCCEEDED: "모의 완료",
+  PARTIAL: "일부 완료",
+  FAILED: "실패",
+  CANCELLED: "취소됨",
+};
+const active = (run?: TranscriptionRun) =>
+  !!run && ["QUEUED", "RUNNING"].includes(run.status);
+const hashParams = () =>
+  new URLSearchParams(window.location.hash.split("?")[1]);
+
+export default function TranscriptionPanel({
+  job,
+  writable,
+}: {
+  job: AudioJob;
+  writable: boolean;
+}) {
+  const [open, setOpen] = useState(() => hashParams().get("job") === job.id);
+  const [runs, setRuns] = useState<TranscriptionRun[]>([]);
+  const [selected, setSelected] = useState(() =>
+    hashParams().get("job") === job.id ? hashParams().get("run") || "" : "",
+  );
+  const [provider, setProvider] = useState<ProviderKey>("cloudflare");
+  const [scenario, setScenario] = useState<RunScenario>("disagreement");
+  const [result, setResult] = useState<ProviderResult | null>(null);
+  const [resultKey, setResultKey] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const pending = useRef({ key: "", id: "" });
+  const run = runs.find((item) => item.id === selected);
+  const status = run?.providers[provider].status;
+  const inProgress = runs.some(active);
+  function remember(id: string) {
+    const params = new URLSearchParams({
+      project: job.project_id,
+      job: job.id,
+      ...(id ? { run: id } : {}),
+    });
+    window.history.replaceState(null, "", `#uploads?${params}`);
+  }
+  useEffect(() => {
+    if (!open) return;
+    let alive = true;
+    setLoading(true);
+    setError("");
+    void api
+      .runs(job.project_id, job.id)
+      .then((response) => {
+        if (!alive) return;
+        setRuns(response.items);
+        setSelected((previous) =>
+          response.items.some((item) => item.id === previous)
+            ? previous
+            : response.items[0]?.id || "",
+        );
+      })
+      .catch((e) => {
+        if (alive) setError(e.message);
+      })
+      .finally(() => {
+        if (alive) setLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [open, job.project_id, job.id]);
+  useEffect(() => {
+    if (!open || !inProgress) return;
+    let alive = true,
+      count = 0;
+    const timer = window.setInterval(() => {
+      if (document.hidden) return;
+      if (++count > 40) {
+        window.clearInterval(timer);
+        return;
+      }
+      void api
+        .runs(job.project_id, job.id)
+        .then((response) => {
+          if (alive) setRuns(response.items);
+        })
+        .catch((e) => {
+          if (alive) setError(e.message);
+        });
+    }, 3000);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+  }, [open, inProgress, job.project_id, job.id]);
+  useEffect(() => {
+    setResult(null);
+    if (!open || !run || status !== "SUCCEEDED") return;
+    let alive = true;
+    void api
+      .runResult(run, provider)
+      .then((data) => {
+        if (alive) {
+          setResult(data);
+          setResultKey(`${selected}:${provider}`);
+        }
+      })
+      .catch((e) => {
+        if (alive) setError(e.message);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [open, selected, provider, status, job.id]);
+
+  function replace(next: TranscriptionRun) {
+    setRuns((previous) => [
+      next,
+      ...previous.filter((item) => item.id !== next.id),
+    ]);
+    setSelected(next.id);
+    remember(next.id);
+  }
+  async function start(retry = false) {
+    setBusy(true);
+    setError("");
+    const nextScenario = retry ? "success" : scenario;
+    const retryOf = retry ? run?.id : undefined;
+    const key = `${nextScenario}:${retryOf || ""}`;
+    if (pending.current.key !== key)
+      pending.current = { key, id: crypto.randomUUID() };
+    try {
+      replace(
+        await api.createRun(job, {
+          request_id: pending.current.id,
+          scenario: nextScenario,
+          ...(retryOf ? { retry_of: retryOf } : {}),
+        }),
+      );
+      pending.current = { key: "", id: "" };
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "모의 실행 접수 실패");
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <section className="transcription-panel">
+      <button
+        className="button secondary"
+        aria-expanded={open}
+        aria-controls={`transcription-${job.id}`}
+        onClick={() => {
+          if (!open) remember(selected);
+          else if (hashParams().get("job") === job.id)
+            window.history.replaceState(
+              null,
+              "",
+              `#uploads?project=${encodeURIComponent(job.project_id)}`,
+            );
+          setOpen((previous) => !previous);
+        }}
+      >
+        {open ? "모의 결과 닫기" : "모의 전사·결과"}
+      </button>
+      {open && (
+        <div className="transcription-body" id={`transcription-${job.id}`}>
+          <p className="muted">
+            업로드 음성을 읽지 않습니다. 합성 발화로 처리 흐름만 확인합니다.
+          </p>
+          <button
+            className="button secondary"
+            disabled={busy || loading}
+            onClick={() => {
+              setLoading(true);
+              setError("");
+              void api
+                .runs(job.project_id, job.id)
+                .then((response) => {
+                  setRuns(response.items);
+                  setSelected((previous) =>
+                    response.items.some((item) => item.id === previous)
+                      ? previous
+                      : response.items[0]?.id || "",
+                  );
+                })
+                .catch((e) => setError(e.message))
+                .finally(() => setLoading(false));
+            }}
+          >
+            이력 새로고침
+          </button>
+          {writable && (
+            <div className="mock-run-controls">
+              <label className="field">
+                모의 실행 유형
+                <select
+                  value={scenario}
+                  disabled={busy || inProgress}
+                  onChange={(e) => setScenario(e.target.value as RunScenario)}
+                >
+                  <option value="disagreement">불일치 예시</option>
+                  <option value="success">정상 완료</option>
+                  <option value="partial_failure">일부 실패</option>
+                  <option value="failure">전체 실패</option>
+                  <option value="timeout">시간초과·미확정</option>
+                </select>
+              </label>
+              <button
+                className="button primary"
+                disabled={busy || inProgress}
+                onClick={() => void start()}
+              >
+                모의 실행
+              </button>
+            </div>
+          )}
+          {loading && <p role="status">모의 실행 불러오는 중…</p>}
+          {error && (
+            <p className="error" role="alert">
+              {error}
+            </p>
+          )}
+          {runs.length > 0 && (
+            <>
+              <label className="field">
+                모의 실행 이력
+                <select
+                  value={selected}
+                  onChange={(e) => {
+                    setSelected(e.target.value);
+                    remember(e.target.value);
+                    setError("");
+                  }}
+                >
+                  {runs.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {new Date(item.created_at).toLocaleString("ko-KR")} ·{" "}
+                      {runStates[item.status]}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {run && (
+                <>
+                  <div className="run-summary">
+                    <strong>{runStates[run.status]}</strong>
+                    <span>외부 ASR 호출 0회</span>
+                    <small>실행 ID: {run.id}</small>
+                  </div>
+                  <div className="provider-tabs" aria-label="제공자 결과">
+                    {keys.map((key) => (
+                      <button
+                        key={key}
+                        className={`button ${provider === key ? "primary" : "secondary"}`}
+                        aria-pressed={provider === key}
+                        onClick={() => {
+                          setProvider(key);
+                          setError("");
+                        }}
+                      >
+                        {names[key]} · {states[run.providers[key].status]}
+                      </button>
+                    ))}
+                  </div>
+                  {run.providers[provider].inherited &&
+                    run.providers[provider].status === "SUCCEEDED" && (
+                      <p className="muted">이전 성공 결과 유지</p>
+                    )}
+                  {run.providers[provider].error_code && (
+                    <p className="error">
+                      {run.providers[provider].status === "UNKNOWN"
+                        ? "접수·결과 미확정 — 자동 재호출하지 않습니다."
+                        : "모의 제공자 실패"}{" "}
+                      ({run.providers[provider].error_code})
+                    </p>
+                  )}
+                  {result && resultKey === `${selected}:${provider}` && (
+                    <div className="provider-result">
+                      <strong>합성 전사문 · 실제 음성 인식 결과 아님</strong>
+                      <pre>{result.transcript.text || "반환된 발화 없음"}</pre>
+                      <details>
+                        <summary>원본 모의 응답</summary>
+                        <pre>{JSON.stringify(result.raw, null, 2)}</pre>
+                      </details>
+                    </div>
+                  )}
+                  {writable &&
+                    ["PARTIAL", "FAILED"].includes(run.status) &&
+                    keys.some(
+                      (key) => run.providers[key].status === "FAILED",
+                    ) && (
+                      <button
+                        className="button secondary"
+                        disabled={busy || inProgress}
+                        onClick={() => void start(true)}
+                      >
+                        실패 제공자만 모의 재시도
+                      </button>
+                    )}
+                  {writable && active(run) && (
+                    <button
+                      className="button secondary"
+                      disabled={busy || run.cancel_requested}
+                      onClick={() => {
+                        setBusy(true);
+                        void api
+                          .cancelRun(run)
+                          .then(replace)
+                          .catch((e) => setError(e.message))
+                          .finally(() => setBusy(false));
+                      }}
+                    >
+                      {run.cancel_requested ? "취소 요청됨" : "모의 실행 취소"}
+                    </button>
+                  )}
+                </>
+              )}
+            </>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}

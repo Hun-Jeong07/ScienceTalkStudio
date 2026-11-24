@@ -1,0 +1,207 @@
+"""외부 ASR 계약. 앱 실행 경로는 모의 제공자만 사용한다."""
+import base64
+import math
+import re
+from typing import Literal
+from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
+
+import httpx
+from pydantic import BaseModel
+
+from app.schemas.models import CanonicalSegment
+
+PROVIDERS = {"cloudflare": "Cloudflare Whisper", "google": "Google STT V2", "openrouter": "OpenRouter Qwen"}
+
+
+class ProviderTranscript(BaseModel):
+    provider: str
+    model: str
+    mode: Literal["mock", "live"] = "live"
+    language: str | None = None
+    text: str
+    segments: list[CanonicalSegment]
+    source_offset_ms: int | None = None
+    chunk_index: int | None = None
+
+
+@dataclass
+class ProviderFailure(Exception):
+    code: str
+    uncertain: bool = False
+
+
+class GuardedHTTP:
+    """명시적인 허용 없이는 요청조차 만들지 않는다. 서버 팩토리에 연결하지 않음."""
+
+    def __init__(self, client: httpx.Client, *, allow_external=False):
+        self.client = client
+        self.allow_external = allow_external
+
+    def json(self, method, url, **kwargs):
+        if not self.allow_external:
+            raise ProviderFailure("EXTERNAL_CALLS_DISABLED")
+        try:
+            with self.client.stream(method, url, timeout=60, follow_redirects=False, **kwargs) as response:
+                if not 200 <= response.status_code < 300:
+                    code = "RATE_LIMIT" if response.status_code == 429 else "AUTH" if response.status_code in {401, 403} else "UPSTREAM" if response.status_code >= 500 else "REQUEST_REJECTED"
+                    raise ProviderFailure(code, uncertain=response.status_code >= 500)
+                body = bytearray()
+                for chunk in response.iter_bytes(chunk_size=65536):
+                    body.extend(chunk)
+                    if len(body) > 2 * 1024 * 1024:
+                        raise ProviderFailure("RESPONSE_TOO_LARGE", uncertain=True)
+                import json
+                def invalid_constant(value):
+                    raise ValueError("Non-finite JSON number")
+                result = json.loads(body, parse_constant=invalid_constant)
+                if not isinstance(result, dict):
+                    raise ValueError()
+                return result
+        except ProviderFailure:
+            raise
+        except (httpx.TimeoutException, httpx.TransportError):
+            # 서버가 접수했는지 알 수 없으므로 자동 재호출 근거로 쓰지 않는다.
+            raise ProviderFailure("RESULT_UNCONFIRMED", uncertain=True) from None
+        except (ValueError, TypeError):
+            raise ProviderFailure("INVALID_RESPONSE", uncertain=True) from None
+
+
+def audio_base64(audio: bytes):
+    # 제공자 공식 최대치를 주장하지 않는, 이 어댑터의 보수적인 단일 조각 제한.
+    if not 0 < len(audio) <= 2 * 1024 * 1024:
+        raise ProviderFailure("CHUNK_SIZE_LIMIT")
+    return base64.b64encode(audio).decode("ascii")
+
+
+def milliseconds(value):
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        number = Decimal(str(value).removesuffix("s"))
+        return int(number * 1000) if number.is_finite() and 0 <= number <= 86400 else None
+    except (InvalidOperation, ValueError, TypeError):
+        return None
+
+
+def segment(index, text, start=None, end=None, confidence=None):
+    if not isinstance(text, str):
+        raise ProviderFailure("INVALID_RESPONSE", uncertain=True)
+    start_ms, end_ms = milliseconds(start), milliseconds(end)
+    if start_ms is None or end_ms is None or end_ms < start_ms:
+        start_ms = end_ms = None
+    if isinstance(confidence, bool) or not isinstance(confidence, (int, float)) or not math.isfinite(confidence) or not 0 <= confidence <= 1:
+        confidence = None
+    return CanonicalSegment(id=f"s{index + 1}", text=text, start_ms=start_ms, end_ms=end_ms, confidence=confidence,
+                            timestamp_source="provider" if start_ms is not None else "unknown")
+
+
+def normalize(provider, model, raw):
+    if provider not in PROVIDERS:
+        raise ProviderFailure("UNKNOWN_PROVIDER")
+    try:
+        if provider == "google":
+            files = raw.get("results", {})
+            if not isinstance(files, dict) or len(files) != 1:
+                raise ValueError()
+            file_result = next(iter(files.values()))
+            if file_result.get("error"):
+                raise ProviderFailure("FILE_RECOGNITION_FAILED")
+            results = file_result["inlineResult"]["transcript"]["results"]
+            parts, texts = [], []
+            for i, result in enumerate(results):
+                alternatives = result.get("alternatives", [])
+                if not alternatives:
+                    continue
+                alternative = alternatives[0]
+                text = alternative["transcript"]
+                words = alternative.get("words", [])
+                parts.append(segment(i, text, words[0].get("startOffset") if words else None,
+                                     words[-1].get("endOffset") if words else None, alternative.get("confidence")))
+                texts.append(text)
+            # 원문을 교정하거나 정규화하지 않는다. 별도 full text가 없는 API이므로 단순 연결.
+            return ProviderTranscript(provider=provider, model=model, text="".join(texts), segments=parts)
+        data = raw["result"] if provider == "cloudflare" else raw
+        if provider == "cloudflare" and raw.get("success") is False:
+            raise ProviderFailure("UPSTREAM_REJECTED")
+        text = data["text"]
+        if not isinstance(text, str):
+            raise ValueError()
+        parts = [segment(i, item["text"], item.get("start"), item.get("end")) for i, item in enumerate(data.get("segments", []))]
+        if not parts and text:
+            parts = [segment(0, text)]
+        return ProviderTranscript(provider=provider, model=model, text=text, segments=parts)
+    except ProviderFailure:
+        raise
+    except (KeyError, TypeError, ValueError, AttributeError):
+        raise ProviderFailure("INVALID_RESPONSE", uncertain=True) from None
+
+
+class CloudflareAdapter:
+    model = "@cf/openai/whisper-large-v3-turbo"
+
+    def __init__(self, http: GuardedHTTP, account_id: str, token: str):
+        if not re.fullmatch(r"[a-fA-F0-9]{32}", account_id):
+            raise ValueError("잘못된 Cloudflare 계정 ID")
+        self.http, self.account_id, self.token = http, account_id, token
+
+    def transcribe(self, audio: bytes):
+        raw = self.http.json("POST", f"https://api.cloudflare.com/client/v4/accounts/{self.account_id}/ai/run/{self.model}",
+                             headers={"Authorization": f"Bearer {self.token}"},
+                             json={"audio": audio_base64(audio), "language": "ko", "task": "transcribe", "vad_filter": False})
+        return raw, normalize("cloudflare", self.model, raw)
+
+
+class OpenRouterAdapter:
+    model = "qwen/qwen3-asr-1.7b"
+
+    def __init__(self, http: GuardedHTTP, token: str):
+        self.http, self.token = http, token
+
+    def transcribe(self, audio: bytes, format="wav"):
+        if format not in {"wav", "mp3"}:
+            raise ProviderFailure("UNSUPPORTED_FORMAT")
+        raw = self.http.json("POST", "https://openrouter.ai/api/v1/audio/transcriptions",
+                             headers={"Authorization": f"Bearer {self.token}"},
+                             json={"model": self.model, "input_audio": {"data": audio_base64(audio), "format": format},
+                                   "language": "ko", "response_format": "verbose_json", "timestamp_granularities": ["segment"],
+                                   "provider": {"zdr": True, "data_collection": "deny"}})
+        return raw, normalize("openrouter", self.model, raw)
+
+
+class GoogleBatchAdapter:
+    """서명된 ADC 토큰은 호출자가 제공한다. 제출과 Operation 조회를 분리한다."""
+
+    def __init__(self, http: GuardedHTTP, recognizer: str, model: str, token: str):
+        if not re.fullmatch(r"projects/[a-z0-9-]+/locations/[a-z0-9-]+/recognizers/[A-Za-z0-9_-]+", recognizer):
+            raise ValueError("잘못된 recognizer")
+        if not re.fullmatch(r"[a-z0-9_-]+", model):
+            raise ValueError("모델을 명시하세요.")
+        self.http, self.recognizer, self.model, self.token = http, recognizer, model, token
+        self.location = recognizer.split("/")[3]
+        self.root = "https://speech.googleapis.com/v2/" if self.location == "global" else f"https://{self.location}-speech.googleapis.com/v2/"
+
+    def submit(self, uri: str):
+        if not re.fullmatch(r"gs://[a-z0-9_.-]+/[^\s?#]+", uri):
+            raise ProviderFailure("GCS_URI_REQUIRED")
+        raw = self.http.json("POST", self.root + self.recognizer + ":batchRecognize", headers={"Authorization": f"Bearer {self.token}"},
+                             json={"config": {"autoDecodingConfig": {}, "languageCodes": ["ko-KR"], "model": self.model,
+                                              "features": {"enableWordTimeOffsets": True}}, "files": [{"uri": uri}],
+                                   "recognitionOutputConfig": {"inlineResponseConfig": {}}, "processingStrategy": "DYNAMIC_BATCHING"})
+        name = raw.get("name", "")
+        self._operation(name)
+        return name, raw
+
+    def _operation(self, name):
+        prefix = self.recognizer.split("/recognizers/")[0] + "/operations/"
+        if not isinstance(name, str) or not name.startswith(prefix) or not re.fullmatch(r"[A-Za-z0-9_-]+", name[len(prefix):]):
+            raise ProviderFailure("INVALID_OPERATION", uncertain=True)
+
+    def poll(self, name: str):
+        self._operation(name)
+        raw = self.http.json("GET", self.root + name, headers={"Authorization": f"Bearer {self.token}"})
+        if not raw.get("done", False):
+            return raw, None
+        if raw.get("error"):
+            raise ProviderFailure("OPERATION_FAILED")
+        return raw, normalize("google", self.model, raw.get("response", {}))
