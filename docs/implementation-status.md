@@ -1,6 +1,6 @@
 # 개발 상태
 
-업데이트: 2026-11-25. **UI 간소화와 Phase 2 구현 완료. 승인된 실제 Firebase 웹 앱·Google 인증·서울 Firestore·규칙을 적용했고, 서버 ADC 동의와 최종 연결 검증을 진행 중입니다. Spark 유지.**
+업데이트: 2026-11-25. **UI 간소화, Phase 2 구현, 실제 Firebase 연결 검증 완료. Google 로그인·서울 Firestore·규칙·로컬 ADC·본인 최초 관리자·프로젝트 저장/수정/서버 재시작 후 복원 확인. Spark 유지.**
 
 ## 이번 변경
 
@@ -32,7 +32,9 @@
 
 사용자 승인으로 `sciencetalk-studio`에 `ScienceTalk Studio Web`을 등록하고 Google 로그인 활성화, 기존 localhost 승인 도메인 확인, Standard 기본 Firestore 서울 `asia-northeast3` 생성, 저장소의 접근 규칙 게시를 완료했습니다. 비로그인 Firestore 읽기는 실제 HTTP 403으로 거부됨을 확인했습니다. Spark 무료 요금제를 유지하며 유료 기능·배포·VM은 변경하지 않았습니다.
 
-실제 웹 공개 설정과 서버 프로젝트 ID는 Git 제외 환경 파일에만 저장했습니다. Google 팝업에서 본인 계정 로그인 후 Firebase 모드의 프런트엔드가 서버 모드 불일치를 정상 탐지했습니다. 서버용 공식 CLI를 준비하고 Google Auth Library의 Cloud 접근 동의를 대기 중입니다. ADC·최초 관리자·실제 프로젝트 저장 검증은 아직 완료하지 않았습니다. 세부 안내는 `docs/firebase-setup.md`에 있습니다.
+실제 웹 공개 설정과 서버 프로젝트 ID는 Git 제외 환경 파일에만 저장했습니다. Google Auth Library의 필요한 Cloud 범위를 포함한 ADC를 표준 로컬 자격 증명 위치에 저장했습니다. 본인 계정의 이메일 검증·Google 제공업체를 Admin SDK로 확인했고, 첫 접속 pending 사용자 문서를 운영자 CLI로 admin/approved=true로 지정했습니다. 관리자 메뉴와 사용자 목록 API 접근을 실제 브라우저에서 확인했습니다.
+
+브라우저에서 `Firebase 연결 확인` 프로젝트를 생성·수정했고, 독립 Admin SDK 프로세스로 실제 Firestore의 소유권 일치·공유 없음·revision=2를 확인했습니다. API 서버 프로세스를 재시작한 뒤 브라우저 새로고침으로 로그인과 수정 내용이 복원됐습니다. 비로그인과 Mock 토큰 API 요청은 모두 HTTP 401로 거부됩니다. 연결 상태 화면의 API/Auth/Firestore는 연결됨이며 ASR은 미연결입니다. 검증용 프로젝트 1개만 본인 소유로 남겼습니다. 세부 안내는 `docs/firebase-setup.md`에 있습니다.
 
 ## 보존된 기능
 
@@ -40,8 +42,9 @@ React/TypeScript/Vite, FastAPI, `/health`, OpenAPI, 입력 검증, 명시 CORS, 
 
 ## 한계와 미구현
 
-- 실제 서버 ADC와 최초 관리자 연결 검증, 외부 운영 배포는 미완료. production 기동 차단 유지.
-- Google Cloud CLI는 공식 아카이브와 SHA-256 검증 후 작업 폴더에 준비했습니다. ADC 동의 대기. 서비스 계정 JSON 비밀키를 만들지 않았습니다.
+- 외부 운영 배포는 미완료. production 기동 차단 유지. 현재 실제 Firebase를 사용하는 로컬 개발 서버입니다.
+- Google Cloud CLI는 공식 아카이브와 SHA-256 검증 후 작업 폴더에 준비했습니다. ADC 연결 완료. 서비스 계정 JSON 비밀키와 Google Cloud IAM 역할 변경은 없습니다.
+- 실제 다중 Google 계정의 공유/철회는 미검증이며 해당 권한은 Emulator 테스트로 확인했습니다.
 - 실제 음성 업로드·GCS·Cloud Tasks·세 ASR 어댑터·ROVER·VAD·파형·오디오 재생·비용 예약/정산·보존/삭제 정책은 후속 단계.
 - 합성 전사문은 Firebase 인증 모드에서도 개발 PC의 로컬 JSON에 저장. 실제 전사 저장소는 Phase 3 이후 별도 구현.
 - 프로젝트 목록 API는 페이지 단위이고 현재 UI 검색은 불러온 프로젝트 범위에서 동작합니다.
@@ -52,8 +55,7 @@ React/TypeScript/Vite, FastAPI, `/health`, OpenAPI, 입력 검증, 명시 CORS, 
 
 ## 다음 단계
 
-1. Google Auth Library의 서버용 ADC 동의 완료.
-2. 서버를 Firebase 모드로 재시작하고 본인 최초 관리자 설정, 실제 로그인/프로젝트 저장 복원 검증.
-3. Phase 3: 비공개 업로드 세션, 파일 검증, 작업 ID와 비동기 상태 복원.
+1. Phase 3: 비공개 업로드 세션, 파일 검증, 작업 ID와 비동기 상태 복원.
+2. 실제 업로드 저장소·비동기 작업 인프라·유료 제공자는 별도 범위와 비용 조건을 확인한 뒤 연결.
 
 학생 녹음이나 비밀키를 개발 테스트나 GitHub에 넣지 않습니다. 유료 API·배포·기존 VM 변경은 수행하지 않았습니다.

@@ -1,6 +1,6 @@
 # ScienceTalk Studio
 
-과학 교실 담화 전사·검토 도구. **Phase 2 구현과 로컬 검증 완료**. 실제 `sciencetalk-studio`에 웹 앱·Google 인증·서울 Firestore·보안 규칙을 적용했고, 서버 ADC 인증을 마무리하고 있습니다. Spark 요금제는 유지합니다.
+과학 교실 담화 전사·검토 도구. **Phase 2 구현과 실제 Firebase 연결 검증 완료**. `sciencetalk-studio`의 Google 로그인·서울 Firestore·보안 규칙·로컬 ADC를 연결했고, 본인 계정 관리자 지정과 프로젝트 저장·수정·서버 재시작 후 복원을 확인했습니다. Spark 요금제를 유지합니다.
 
 ## 기능
 
@@ -38,6 +38,8 @@ npm.cmd --prefix frontend ci
 - API 문서: http://127.0.0.1:8000/docs
 
 환경변수가 없으면 Mock입니다. 이 작업 폴더의 Git 제외 환경 파일에는 실제 Firebase 모드가 설정되어 있어 서버 ADC가 필요합니다. 이 개발 PC의 `.venv`는 Codex 번들 Python 3.12.14로 생성되어 번들 제거 시 재생성이 필요할 수 있습니다.
+
+이 PC의 ADC 연결은 완료했습니다. `/health`의 `auth_mode=firebase`는 실제 인증, `mode=mock`은 아직 연결하지 않은 음성 전사를 뜻합니다. 화면의 연결 상태에서 Auth·Firestore는 연결됨, 음성 제공자는 미연결로 표시됩니다.
 
 ## 인증 모드
 
