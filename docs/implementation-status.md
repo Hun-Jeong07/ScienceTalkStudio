@@ -36,6 +36,7 @@
 - 실제 브라우저에서 프로젝트 생성 → 샘플 후보 비교 → 텍스트 수정 → 연구자 확인 → 새로고침 후 프로젝트/수정 확인 유지 검증.
 - JSON 다운로드 파일을 직접 읽어 Mock 표기, 세 원본 후보, 6개 구간, 수정 이력과 수정 텍스트 포함 확인. TXT/CSV는 API 테스트로 검증.
 - 390px 모바일 화면 조회 및 가로 넘침 없음 확인. 데스크톱 편집 화면 캡처 확인.
+- GitHub Actions Linux CI **backend/frontend 모두 성공**: 코드 커밋 `7794abb`, [실행 결과](https://github.com/Hun-Jeong07/ScienceTalkStudio/actions/runs/45411705392). 로컬과 원격 main의 코드 커밋 일치 확인.
 
 ## 미구현과 알려진 한계
 
@@ -48,7 +49,7 @@
 - `.local` JSON은 다중 프로세스 잠금을 제공하지 않으며 자동 삭제하지 않음. 합성 자료만 사용.
 - Firestore 규칙은 준비용 기본 거부. 기존 프로젝트에 배포하지 않음.
 - Python 테스트에 Starlette의 httpx 테스트 클라이언트 전환 관련 deprecation 경고 1개. 기능 실패는 아니며 후속 의존성 정리 대상.
-- Docker 빌드, Linux CI, 실제 Firebase/GCP 권한, 실전 음성 품질은 로컬 성공으로 보장하지 않음.
+- Docker 빌드, 실제 Firebase/GCP 권한, 실전 음성 품질은 검증하지 않았음. Linux CI는 위 실행에서 검증함.
 - Vercel 팀 범위 403으로 기존 프로젝트 목록 미확인. Firebase/GCP는 사용 가능한 로컬 설정/CLI가 없어 계정 내부 상태 미확인.
 - 공식 문서와 실제 API 반환을 구분. Cloudflare 가격 표시 차이 및 모델별 파일 제한/기능 조합은 실제 연결 전 재확인.
 
