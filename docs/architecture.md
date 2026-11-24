@@ -10,7 +10,7 @@
 
 Vite `127.0.0.1:5173` → 개발 proxy → FastAPI `127.0.0.1:8000`. 인증 모드에 따라 Mock JSON 또는 공식 Firebase Auth/Firestore SDK를 선택합니다. Emulator는 로컬 demo- 프로젝트에만 연결하며, 실제 Firebase 모드는 기존 프로젝트 설정과 ADC가 필수입니다. 외부 음성 전송 코드는 아직 없습니다.
 
-Phase 2에서 Google 로그인 → ID Token 검증 → 서버 users 역할 확인 → 승인/프로젝트 소유·공유 권한 검사 → Firestore 트랜잭션 경로를 구현했습니다. 클라이언트 custom claims를 관리자 역할 근거로 쓰지 않습니다. 현재 실제 클라우드 설정 변경은 승인 대기이고 로컬 Emulator에서 검증했습니다.
+Phase 2에서 Google 로그인 → ID Token 검증 → 서버 users 역할 확인 → 승인/프로젝트 소유·공유 권한 검사 → Firestore 트랜잭션 경로를 구현했습니다. 클라이언트 custom claims를 관리자 역할 근거로 쓰지 않습니다. 실제 `sciencetalk-studio`에 웹 앱·Google 인증·서울 Firestore·Rules를 적용했습니다. 로컬 ADC 동의와 서버 최종 검증은 진행 중입니다.
 
 전사 샘플은 인증 모드와 별개로 합성 데이터이며 개발 PC 로컬 JSON에 저장합니다. 실제 전사/파일 저장소는 후속 단계입니다.
 

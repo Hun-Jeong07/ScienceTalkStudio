@@ -2,19 +2,21 @@
 
 ## 현재 확인한 프로젝트
 
-2026-11-24 Firebase 콘솔에서 **ScienceTalk Studio / `sciencetalk-studio` / Spark**를 읽기 전용으로 확인했습니다.
+2026-11-25 사용자 승인에 따라 **ScienceTalk Studio / `sciencetalk-studio` / Spark**에 다음 설정을 적용했습니다.
 
-- 웹 앱: 미등록
-- Authentication: 시작 전
-- Firestore: 미생성
-- 현재 코드: Mock 또는 로컬 `demo-sciencetalk` Emulator로 동작
-- 실제 계정·데이터·결제·기존 VM 변경: 없음
+- 웹 앱: `ScienceTalk Studio Web` 등록, 공개 설정은 Git에서 제외되는 `frontend/.env.local`에 저장
+- Authentication: Google만 활성화, 공개 이름 `ScienceTalk Studio`, 기존 `localhost` 승인 도메인 확인
+- Firestore: Standard 기본 데이터베이스, 서울 `asia-northeast3`, 프로덕션 잠금 모드로 생성
+- Rules: 저장소의 `firebase/firestore.rules` 게시 완료. 승인된 소유·공유 사용자만 읽고 브라우저 쓰기는 거부
+- 로컬 환경 파일: Firebase 모드로 설정, ASR은 Mock 유지
+- 결제: Spark 무료 요금제 유지. Hosting·버킷·큐·VM·Cloud Run·유료 ASR 변경 없음
+- 로컬 ADC: 공식 Google Cloud CLI 594.0.1 준비, 사용자 OAuth 동의 대기
 
-## 실제 프로젝트에 적용할 변경안 (아직 실행하지 않음)
+## 승인된 연결 범위
 
 1. 기존 `sciencetalk-studio`에 웹 앱 `ScienceTalk Studio Web` 등록. Hosting·Analytics 추가 없음.
 2. Authentication 시작, Google 로그인 활성화, 지원 이메일은 사용자가 확인한 본인 계정. 로컬 개발 도메인 `localhost`를 허용하고 실제 로그인은 `http://localhost:5173`에서 검증.
-3. Firestore Standard / Native 모드의 기본 데이터베이스 생성. 제안 위치는 서울 `asia-northeast3`. 위치는 생성 후 쉽게 바꿀 수 없으므로 생성 전에 확인.
+3. Firestore Standard / Native 모드의 기본 데이터베이스 생성. 위치는 서울 `asia-northeast3`으로 확정.
 4. `firebase/firestore.rules`의 승인·소유권·공유 읽기 정책 적용. 브라우저 직접 쓰기는 모두 거부하며 변경은 서버만 처리.
 5. 로컬 ADC 로그인과 서버 설정. 본인 계정으로 최초 로그인한 후 확인된 Firebase UID를 서버 운영자가 관리자에 지정.
 
@@ -51,6 +53,14 @@ VITE_FIREBASE_AUTH_EMULATOR_URL=
 
 실제 서버는 Firebase Admin SDK의 ADC를 사용합니다. Google Cloud CLI가 설치되고 사용자가 로그인 흐름을 완료하면 로컬에서 `gcloud auth application-default login`을 사용합니다. 서버 자격 증명이 없으면 실행/접근 오류로 처리하며 Mock으로 넘어가지 않습니다. JSON 서비스 계정 비밀키는 만들지 않습니다.
 
+이 PC에는 공식 배포 파일과 SHA-256을 대조한 CLI를 작업 폴더에 풀었습니다. 전역 PATH를 바꾸지 않았습니다. 프로젝트 루트에서 다음처럼 실행할 수 있습니다.
+
+```powershell
+& '..\..\work\google-cloud-cli\google-cloud-sdk\bin\gcloud.cmd' auth application-default login --project=sciencetalk-studio --scopes=openid,https://www.googleapis.com/auth/userinfo.email,https://www.googleapis.com/auth/cloud-platform
+```
+
+OAuth 동의는 Google Auth Library에 현재 계정의 IAM 범위 내 Cloud 접근을 허용합니다. 인증 코드는 채팅이나 Git에 남기지 않습니다. ADC는 표준 사용자 자격 증명 위치에 저장되며, 결제 계정 연결이나 요금제 변경을 수행하지 않습니다. 인증 뒤 개발 서버 두 개를 재시작하고 `http://localhost:5173`을 사용하세요.
+
 ## 최초 관리자
 
 검증된 Google 로그인의 UID만 신뢰합니다. 클라이언트가 보낸 role/admin/approved 값은 권한 근거로 쓰지 않습니다.
@@ -68,6 +78,6 @@ cd backend
 
 - Emulator: 실제 웹 SDK Google 팝업, 서버 ID Token 검증, 승인 대기, 운영자 초기 관리자 명령, Firestore 프로젝트 저장과 브라우저 새로고침 복원 확인.
 - 자동 테스트: 승인·철회, 프로젝트 격리, 공유 추가/해제, revision 충돌, Rules 역할 상승 차단 검증.
-- 실제 `sciencetalk-studio`: 아직 웹 앱 등록·Google 로그인·ADC·Firestore·규칙 배포를 검증하지 않았습니다.
+- 실제 `sciencetalk-studio`: 웹 앱·Google 제공업체 활성화·localhost·서울 Firestore·규칙 게시·Spark 유지 확인. ADC 동의와 최초 관리자 지정, 서버를 통한 실제 프로젝트 저장 검증은 남아 있습니다.
 
 참고: [Firebase Google 로그인](https://firebase.google.com/docs/auth/web/google-signin), [ID Token 검증](https://firebase.google.com/docs/auth/admin/verify-id-tokens), [Emulator 연결](https://firebase.google.com/docs/emulator-suite/connect_auth), [보안 규칙 테스트](https://firebase.google.com/docs/rules/unit-tests).

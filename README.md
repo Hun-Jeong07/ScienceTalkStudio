@@ -1,6 +1,6 @@
 # ScienceTalk Studio
 
-과학 교실 담화 전사·검토 도구. 현재 **Phase 2 코드와 로컬 검증 완료**, 실제 Firebase 연결 승인 대기 상태입니다.
+과학 교실 담화 전사·검토 도구. **Phase 2 구현과 로컬 검증 완료**. 실제 `sciencetalk-studio`에 웹 앱·Google 인증·서울 Firestore·보안 규칙을 적용했고, 서버 ADC 인증을 마무리하고 있습니다. Spark 요금제는 유지합니다.
 
 ## 기능
 
@@ -33,11 +33,11 @@ npm.cmd --prefix frontend ci
 .\scripts\dev.ps1 frontend
 ```
 
-- 화면: http://127.0.0.1:5173
+- 화면: http://localhost:5173 (Firebase 승인 도메인)
 - API: http://127.0.0.1:8000/health
 - API 문서: http://127.0.0.1:8000/docs
 
-환경변수가 없으면 Mock입니다. 이 개발 PC의 `.venv`는 Codex 번들 Python 3.12.14로 생성되어 번들 제거 시 재생성이 필요할 수 있습니다.
+환경변수가 없으면 Mock입니다. 이 작업 폴더의 Git 제외 환경 파일에는 실제 Firebase 모드가 설정되어 있어 서버 ADC가 필요합니다. 이 개발 PC의 `.venv`는 Codex 번들 Python 3.12.14로 생성되어 번들 제거 시 재생성이 필요할 수 있습니다.
 
 ## 인증 모드
 
