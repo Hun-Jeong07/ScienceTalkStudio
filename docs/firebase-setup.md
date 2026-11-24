@@ -1,0 +1,73 @@
+# Phase 2 Firebase 연결 안내
+
+## 현재 확인한 프로젝트
+
+2026-11-24 Firebase 콘솔에서 **ScienceTalk Studio / `sciencetalk-studio` / Spark**를 읽기 전용으로 확인했습니다.
+
+- 웹 앱: 미등록
+- Authentication: 시작 전
+- Firestore: 미생성
+- 현재 코드: Mock 또는 로컬 `demo-sciencetalk` Emulator로 동작
+- 실제 계정·데이터·결제·기존 VM 변경: 없음
+
+## 실제 프로젝트에 적용할 변경안 (아직 실행하지 않음)
+
+1. 기존 `sciencetalk-studio`에 웹 앱 `ScienceTalk Studio Web` 등록. Hosting·Analytics 추가 없음.
+2. Authentication 시작, Google 로그인 활성화, 지원 이메일은 사용자가 확인한 본인 계정. 로컬 개발 도메인 `localhost`를 허용하고 실제 로그인은 `http://localhost:5173`에서 검증.
+3. Firestore Standard / Native 모드의 기본 데이터베이스 생성. 제안 위치는 서울 `asia-northeast3`. 위치는 생성 후 쉽게 바꿀 수 없으므로 생성 전에 확인.
+4. `firebase/firestore.rules`의 승인·소유권·공유 읽기 정책 적용. 브라우저 직접 쓰기는 모두 거부하며 변경은 서버만 처리.
+5. 로컬 ADC 로그인과 서버 설정. 본인 계정으로 최초 로그인한 후 확인된 Firebase UID를 서버 운영자가 관리자에 지정.
+
+요금제 업그레이드, 유료 API, Cloud Run 배포, 버킷/큐/서비스 계정 키 생성은 이 변경안에 포함되지 않습니다. Spark도 사용 한도가 있으므로 실제 사용량 조건을 별도 확인합니다.
+
+## 로컬 설정
+
+기존 파일이 없다면 각 `.env.example`을 복사합니다. 기존 `.env`는 덮어쓰지 않습니다.
+
+backend/.env:
+
+```dotenv
+AUTH_MODE=firebase
+FIREBASE_PROJECT_ID=sciencetalk-studio
+ASR_MODE=mock
+FIREBASE_AUTH_EMULATOR_HOST=
+FIRESTORE_EMULATOR_HOST=
+BOOTSTRAP_ADMIN_UIDS=[]
+```
+
+frontend/.env.local:
+
+```dotenv
+VITE_AUTH_MODE=firebase
+VITE_API_BASE_URL=
+VITE_FIREBASE_PROJECT_ID=sciencetalk-studio
+VITE_FIREBASE_API_KEY=<Firebase 웹 앱의 공개 설정>
+VITE_FIREBASE_AUTH_DOMAIN=<Firebase 웹 앱의 공개 설정>
+VITE_FIREBASE_APP_ID=<Firebase 웹 앱의 공개 설정>
+VITE_FIREBASE_AUTH_EMULATOR_URL=
+```
+
+웹 설정은 Firebase 콘솔의 프로젝트 설정 → 일반 → 내 앱에서 확인해 로컬 파일에 넣습니다. ASR 서버 비밀키는 VITE_ 변수에 넣지 않습니다. 프로젝트 ID만으로 로그인 설정이 완료되지는 않습니다.
+
+실제 서버는 Firebase Admin SDK의 ADC를 사용합니다. Google Cloud CLI가 설치되고 사용자가 로그인 흐름을 완료하면 로컬에서 `gcloud auth application-default login`을 사용합니다. 서버 자격 증명이 없으면 실행/접근 오류로 처리하며 Mock으로 넘어가지 않습니다. JSON 서비스 계정 비밀키는 만들지 않습니다.
+
+## 최초 관리자
+
+검증된 Google 로그인의 UID만 신뢰합니다. 클라이언트가 보낸 role/admin/approved 값은 권한 근거로 쓰지 않습니다.
+
+사용자가 아직 users 문서에 생성되기 전이면 서버 환경변수 `BOOTSTRAP_ADMIN_UIDS`에 확인된 UID를 지정해 첫 프로필 생성 시에만 관리자로 만들 수 있습니다. 이미 승인 대기 프로필이 있다면 서버 운영자 권한으로 아래 명령을 실행합니다.
+
+```powershell
+cd backend
+..\.venv\Scripts\python.exe -m app.cli bootstrap-admin --uid <콘솔에서 확인한 본인 UID>
+```
+
+이 명령은 명시된 Firebase/Emulator 모드와 ADC/로컬 자격을 사용하고, 이미 로그인해 생성된 프로필만 변경합니다. HTTP로 관리자 권한을 만들거나 일반 사용자가 자신을 승인하는 API는 없습니다. 사용자 승인 화면은 연구자·협업자·승인 대기 상태만 변경합니다. 관리자 계정의 승격/강등은 이 화면에서 처리하지 않습니다.
+
+## 검증한 범위와 남은 검증
+
+- Emulator: 실제 웹 SDK Google 팝업, 서버 ID Token 검증, 승인 대기, 운영자 초기 관리자 명령, Firestore 프로젝트 저장과 브라우저 새로고침 복원 확인.
+- 자동 테스트: 승인·철회, 프로젝트 격리, 공유 추가/해제, revision 충돌, Rules 역할 상승 차단 검증.
+- 실제 `sciencetalk-studio`: 아직 웹 앱 등록·Google 로그인·ADC·Firestore·규칙 배포를 검증하지 않았습니다.
+
+참고: [Firebase Google 로그인](https://firebase.google.com/docs/auth/web/google-signin), [ID Token 검증](https://firebase.google.com/docs/auth/admin/verify-id-tokens), [Emulator 연결](https://firebase.google.com/docs/emulator-suite/connect_auth), [보안 규칙 테스트](https://firebase.google.com/docs/rules/unit-tests).

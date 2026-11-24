@@ -1,5 +1,6 @@
 from pathlib import Path
 from typing import Literal
+from urllib.parse import urlsplit
 
 from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -15,6 +16,10 @@ class Settings(BaseSettings):
     )
     app_env: Literal["local", "test", "production"] = "local"
     asr_mode: Literal["mock"] = "mock"
+    auth_mode: Literal["mock", "emulator", "firebase"] = "mock"
+    firebase_auth_emulator_host: str = ""
+    firestore_emulator_host: str = ""
+    bootstrap_admin_uids: list[str] = []
     allowed_origins: list[str] = ["http://localhost:5173", "http://127.0.0.1:5173"]
     local_data_dir: Path = BACKEND_ROOT / ".local"
     monthly_budget_krw: int = Field(default=500, ge=0)
@@ -33,7 +38,19 @@ class Settings(BaseSettings):
     @model_validator(mode="after")
     def prevent_mock_deployment(self):
         if self.app_env == "production":
-            raise ValueError("운영 인증·저장소 미구현: Mock 서버의 운영 실행을 차단합니다.")
+            raise ValueError("운영 배포 검증 전에는 로컬에서만 실행합니다.")
         if "*" in self.allowed_origins:
             raise ValueError("CORS에는 명시적인 로컬 출처를 지정하세요.")
+        if self.auth_mode == "firebase":
+            if not self.firebase_project_id or self.firebase_project_id.startswith("demo-"):
+                raise ValueError("기존 Firebase 프로젝트 ID를 설정하세요.")
+            if self.firebase_auth_emulator_host or self.firestore_emulator_host:
+                raise ValueError("Firebase 모드에는 Emulator 설정을 사용할 수 없습니다.")
+        if self.auth_mode == "emulator":
+            if not self.firebase_project_id.startswith("demo-"):
+                raise ValueError("Emulator는 demo- 프로젝트만 사용합니다.")
+            for host in (self.firebase_auth_emulator_host, self.firestore_emulator_host):
+                parsed = urlsplit("//" + host)
+                if parsed.hostname not in {"localhost", "127.0.0.1", "::1"} or not parsed.port or parsed.path:
+                    raise ValueError("Emulator는 포트가 지정된 루프백 주소만 사용합니다.")
         return self

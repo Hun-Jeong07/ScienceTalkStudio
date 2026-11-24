@@ -6,7 +6,8 @@ from uuid import uuid4
 from fastapi import HTTPException
 
 from app.providers.mock_asr import PROVIDERS, MockASRProvider
-from app.schemas.models import ProjectInput, SegmentEdit, now
+from app.schemas.models import Project, ProjectInput, SegmentEdit, now
+from app.security.permissions import check_revision, project_access
 
 
 class LocalRepository:
@@ -18,8 +19,10 @@ class LocalRepository:
 
     def read(self):
         if self.path.exists():
-            return json.loads(self.path.read_text(encoding="utf-8"))
-        return {"projects": [], "transcripts": {}}
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+            data.setdefault("users", {})
+            return data
+        return {"projects": [], "transcripts": {}, "users": {}}
 
     def write(self, data):
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -27,23 +30,70 @@ class LocalRepository:
         temporary.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
         temporary.replace(self.path)
 
-    def list_projects(self, uid):
+    def list_projects(self, uid, archived=False):
         with self.lock:
-            return [p for p in self.read()["projects"] if p["owner_uid"] == uid]
+            return [Project.model_validate(p).model_dump() for p in reversed(self.read()["projects"])
+                    if (p["owner_uid"] == uid or uid in p.get("collaborator_uids", [])) and p.get("archived", False) == archived]
 
     def create_project(self, uid: str, payload: ProjectInput):
         with self.lock:
             data = self.read()
-            project = {"id": str(uuid4()), "owner_uid": uid, "created_at": now(), **payload.model_dump()}
+            project = Project(id=str(uuid4()), owner_uid=uid, created_at=now(), updated_at=now(), **payload.model_dump()).model_dump()
             data["projects"].append(project)
             self.write(data)
             return project
 
     def get_project(self, uid, project_id):
-        project = next((p for p in self.list_projects(uid) if p["id"] == project_id), None)
-        if project is None:
-            raise HTTPException(404, "프로젝트를 찾을 수 없습니다.")
-        return project
+        with self.lock:
+            project = next((p for p in self.read()["projects"] if p["id"] == project_id), None)
+            return Project.model_validate(project_access(project, uid)).model_dump()
+
+    def ensure_user(self, claims, initial_role="pending"):
+        with self.lock:
+            data = self.read()
+            uid = claims["uid"]
+            if uid not in data["users"]:
+                data["users"][uid] = {"uid": uid, "display_name": claims.get("name") or "연구자", "email": claims.get("email", "").casefold(), "role": initial_role, "approved": initial_role != "pending", "created_at": now()}
+                self.write(data)
+            return data["users"][uid]
+
+    def list_users(self, offset=0, limit=20):
+        with self.lock:
+            return list(self.read()["users"].values())[offset:offset+limit]
+
+    def approve_user(self, actor_uid, uid, role):
+        with self.lock:
+            data = self.read()
+            actor = data["users"].get(actor_uid, {})
+            target = data["users"].get(uid)
+            if actor.get("role") != "admin" or not actor.get("approved"):
+                raise HTTPException(403, "관리자 권한이 필요합니다.")
+            if not target:
+                raise HTTPException(404, "사용자를 찾을 수 없습니다.")
+            if target.get("role") == "admin":
+                raise HTTPException(403, "관리자 계정은 이 화면에서 변경할 수 없습니다.")
+            target.update(role=role, approved=role != "pending")
+            self.write(data)
+            return target
+
+    def mutate(self, uid, project_id, revision, changes):
+        with self.lock:
+            data = self.read()
+            project = next((p for p in data["projects"] if p["id"] == project_id), None)
+            project_access(project, uid, owner_only=True)
+            check_revision(project, revision)
+            project.update(**changes, revision=revision + 1, updated_at=now())
+            self.write(data)
+            return Project.model_validate(project).model_dump()
+
+    def find_user(self, email):
+        with self.lock:
+            return next((u for u in self.read()["users"].values() if u["email"] == email.casefold()), None)
+
+    def members(self, project):
+        with self.lock:
+            users = self.read()["users"]
+            return [users[uid] for uid in [project["owner_uid"], *project.get("collaborator_uids", [])] if uid in users]
 
     async def transcript(self, uid):
         # 샘플 생성만 비동기이며 원본 ASR fixture와 수정 세그먼트는 분리한다.

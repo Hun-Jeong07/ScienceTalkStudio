@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Check, CircleAlert, Download, FileText, Save, X } from "lucide-react";
+import { Check, Download, FileText, Save, X } from "lucide-react";
 import type { Segment, SegmentDraft, Transcript } from "../types";
 import { api } from "../services/api";
 
@@ -14,11 +14,13 @@ export function time(ms: number) {
 function EditPanel({
   segment,
   onSaved,
+  draftScope,
 }: {
   segment: Segment;
   onSaved: (segment: Segment) => void;
+  draftScope: string;
 }) {
-  const draftKey = `sciencetalk-draft-${segment.id}`;
+  const draftKey = `sciencetalk-v2-${draftScope}-${segment.id}`;
   const [draft, setDraft] = useState<SegmentDraft>(() => {
     try {
       const saved = JSON.parse(localStorage.getItem(draftKey) || "null");
@@ -40,9 +42,9 @@ function EditPanel({
     setDraft(updated);
     try {
       localStorage.setItem(draftKey, JSON.stringify(updated));
-      setMessage("이 브라우저에 초안 보관 중 · 서버 저장 필요");
+      setMessage("초안 보관 중 · 저장 필요");
     } catch {
-      setMessage("브라우저 초안을 보관할 수 없습니다. 서버에 저장하세요.");
+      setMessage("초안 보관 실패 · 저장하세요.");
     }
   }
   async function save(status = draft.status) {
@@ -58,12 +60,10 @@ function EditPanel({
         revision: result.revision,
       });
       localStorage.removeItem(draftKey);
-      setMessage("로컬 서버에 저장 완료");
+      setMessage("저장됨");
     } catch (error) {
       setMessage(
-        error instanceof Error
-          ? error.message
-          : "저장 실패 · 초안은 이 브라우저에 남아 있습니다.",
+        error instanceof Error ? error.message : "저장 실패 · 초안 유지",
       );
     } finally {
       setBusy(false);
@@ -72,23 +72,17 @@ function EditPanel({
   return (
     <aside className="edit-panel" aria-label="발화 검토">
       <div className="panel-heading">
-        <span className="eyebrow">RESEARCHER REVIEW</span>
         <span className="tiny-pill">
           {time(segment.start_ms)}–{time(segment.end_ms)}
         </span>
       </div>
-      <h3>원문을 비교하고 검토하세요</h3>
-      <p className="muted small">
-        세 후보는 합성 데이터입니다. 다수결 후보가 정확한 전사를 의미하지
-        않습니다.
-      </p>
+      <h3>전사 후보</h3>
       <div className="candidates">
         {segment.candidates.map((c, i) => (
           <div className="candidate" key={c.provider}>
             <span>
               <i className={`provider-dot provider-${i}`} />
               {c.provider}
-              <small>MOCK</small>
             </span>
             <p>{c.text}</p>
           </div>
@@ -103,7 +97,7 @@ function EditPanel({
         />
       </label>
       <label className="field">
-        연구자 전사문
+        전사문
         <textarea
           rows={4}
           maxLength={5000}
@@ -120,7 +114,7 @@ function EditPanel({
           }
         >
           <option value="NEEDS_REVIEW">검토 전</option>
-          <option value="REVIEWED">연구자 확인 완료</option>
+          <option value="REVIEWED">확인 완료</option>
           <option value="UNRESOLVED">확인 불가능</option>
         </select>
       </label>
@@ -143,7 +137,7 @@ function EditPanel({
         </button>
       </div>
       <p className="save-message" role="status">
-        {message || `서버 저장본 · 수정 버전 ${segment.revision}`}
+        {message || `저장본 · v${segment.revision}`}
       </p>
     </aside>
   );
@@ -153,10 +147,12 @@ export default function TranscriptEditor({
   transcript,
   setTranscript,
   onClose,
+  draftScope,
 }: {
   transcript: Transcript;
   setTranscript: (t: Transcript) => void;
   onClose: () => void;
+  draftScope: string;
 }) {
   const [selected, setSelected] = useState(transcript.segments[0].id);
   const [filter, setFilter] = useState("all");
@@ -176,27 +172,20 @@ export default function TranscriptEditor({
     <>
       <div className="page-heading editor-heading">
         <div>
-          <div className="eyebrow">TRANSCRIPT WORKSPACE · MOCK</div>
-          <h1>전사 검토실</h1>
+          <h1>전사 검토</h1>
           <p>{transcript.title}</p>
         </div>
         <button className="button secondary" onClick={onClose}>
           <X size={17} />
-          검토실 닫기
+          닫기
         </button>
       </div>
-      <div className="editor-notice">
-        <CircleAlert size={18} />
-        <span>
-          합성 전사문 체험입니다. 연결된 원본 음성이 없어 재생 기능은 제공하지
-          않습니다. 실제 녹음은 전송되지 않습니다.
-        </span>
-      </div>
+      <p className="sample-note">합성 전사문 · 원본 음성 없음</p>
       <div className="editor-toolbar">
         <div>
           <FileText size={18} />
           <strong>샘플 전사문</strong>
-          <span className="muted">36초 · 6개 구간 · 합성 화자 3명</span>
+          <span className="muted">{transcript.segments.length}개 구간</span>
         </div>
         <div className="export-controls">
           <span>내보내기</span>
@@ -221,10 +210,22 @@ export default function TranscriptEditor({
       )}
       <div className="review-progress">
         <span>
-          연구자 확인 <strong>{reviewed}/6</strong>
+          연구자 확인{" "}
+          <strong>
+            {reviewed}/{transcript.segments.length}
+          </strong>
         </span>
-        <progress aria-label="연구자 확인율" value={reviewed} max={6} />
-        <span>{Math.round((reviewed / 6) * 100)}%</span>
+        <progress
+          aria-label="연구자 확인율"
+          value={reviewed}
+          max={transcript.segments.length}
+        />
+        <span>
+          {Math.round(
+            (reviewed / Math.max(transcript.segments.length, 1)) * 100,
+          )}
+          %
+        </span>
       </div>
       <div className="editor-layout">
         <section className="segments-panel">
@@ -260,10 +261,12 @@ export default function TranscriptEditor({
                     className={`tag ${s.status === "REVIEWED" ? "green" : s.agreement === "DISAGREEMENT" ? "amber" : ""}`}
                   >
                     {s.status === "REVIEWED"
-                      ? "연구자 확인"
-                      : s.agreement === "DISAGREEMENT"
-                        ? "불일치 · 검토 필요"
-                        : "자동 합의 후보"}
+                      ? "확인 완료"
+                      : s.status === "UNRESOLVED"
+                        ? "확인 불가"
+                        : s.agreement === "DISAGREEMENT"
+                          ? "검토 필요"
+                          : "AI 합의"}
                   </span>
                 </div>
                 <p>{s.text}</p>
@@ -275,13 +278,10 @@ export default function TranscriptEditor({
               </div>
             )}
           </div>
-          <p className="segment-footnote">
-            과학적으로 틀린 설명도 연구 자료입니다. 학생의 발화를 그대로
-            보존하세요.
-          </p>
         </section>
         <EditPanel
           key={segment.id}
+          draftScope={draftScope}
           segment={segment}
           onSaved={(updated) =>
             setTranscript({

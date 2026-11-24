@@ -1,8 +1,11 @@
 {
   "name": "sciencetalk-studio",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
+  "overrides": {
+    "@grpc/grpc-js": "1.14.7"
+  },
   "scripts": {
     "dev": "vite --host 127.0.0.1",
     "build": "tsc -b && vite build",
@@ -10,6 +13,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "firebase": "13.4.0",
     "lucide-react": "0.511.0",
     "react": "19.1.0",
     "react-dom": "19.1.0"

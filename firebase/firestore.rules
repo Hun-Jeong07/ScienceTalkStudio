@@ -1,8 +1,23 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Phase 1은 Firestore를 사용하지 않는다. 미완성 운영 권한을 배포하지 않도록 기본 거부.
-    // Phase 2에서 사용자 승인과 프로젝트 공유 정책을 구현하고 Emulator에서 검증한다.
+    function active() {
+      return request.auth != null
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.approved == true
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role != 'pending';
+    }
+    match /users/{uid} {
+      allow get: if request.auth != null && request.auth.uid == uid;
+      // 역할·승인 및 프로필 생성은 검증된 서버만 처리한다.
+      allow list, create, update, delete: if false;
+    }
+    match /projects/{projectId} {
+      allow read: if active() && (resource.data.owner_uid == request.auth.uid
+        || request.auth.uid in resource.data.get('collaborator_uids', []));
+      // 모든 변경은 서버 권한 검사와 revision 트랜잭션을 거친다.
+      allow write: if false;
+    }
     match /{document=**} { allow read, write: if false; }
   }
 }

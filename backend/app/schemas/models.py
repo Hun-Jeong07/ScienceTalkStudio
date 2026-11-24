@@ -15,9 +15,10 @@ class StrictModel(BaseModel):
 class User(BaseModel):
     uid: str
     display_name: str
-    role: Literal["researcher"] = "researcher"
-    approved: bool = True
-    mode: Literal["mock"] = "mock"
+    email: str = ""
+    role: Literal["admin", "researcher", "collaborator", "pending"] = "pending"
+    approved: bool = False
+    mode: Literal["mock", "emulator", "firebase"] = "mock"
 
 
 class ProjectInput(StrictModel):
@@ -36,6 +37,26 @@ class Project(ProjectInput):
     id: str
     owner_uid: str
     created_at: str
+    updated_at: str = ""
+    collaborator_uids: list[str] = []
+    revision: int = 1
+    archived: bool = False
+
+
+class ProjectUpdate(ProjectInput):
+    revision: int = Field(ge=1)
+
+
+class RevisionInput(StrictModel):
+    revision: int = Field(ge=1)
+
+
+class InviteInput(RevisionInput):
+    email: str = Field(min_length=3, max_length=254, pattern=r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
+
+
+class ApprovalInput(StrictModel):
+    role: Literal["researcher", "collaborator", "pending"]
 
 
 class CanonicalSegment(BaseModel):

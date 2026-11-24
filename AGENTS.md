@@ -16,3 +16,7 @@
 - 서버의 소유권 검사, revision 충돌, 입력 검증을 유지한다.
 - 단계별로 개발한다. Phase 0·1 이후 상태는 docs/implementation-status.md에 기록한다.
 - 다음 작업 전 README.md와 docs/implementation-status.md를 먼저 읽는다.
+- Phase 2 인증은 AUTH_MODE/VITE_AUTH_MODE로 mock·emulator·firebase를 명시한다. 실패 시 Mock으로 자동 전환하지 않는다.
+- Emulator는 demo- 프로젝트·루프백으로 제한한다. 운영 Firebase에 Emulator 환경변수를 섞지 않는다.
+- 역할·승인은 서버 users 문서만 신뢰한다. 관리자 승격 HTTP API를 만들지 않는다.
+- Firestore Rules와 서버 승인·소유·공유 검사를 함께 유지하고 Emulator 테스트를 실행한다.

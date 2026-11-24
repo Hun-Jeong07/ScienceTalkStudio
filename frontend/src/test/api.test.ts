@@ -1,0 +1,56 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { api } from "../services/api";
+import { setTokenProvider } from "../services/auth-token";
+afterEach(() => {
+  vi.unstubAllGlobals();
+  setTokenProvider(async () => null);
+});
+describe("인증 API 요청", () => {
+  it("ID Token을 헤더에 보내고 만료 시 한 번만 갱신한다", async () => {
+    const token = vi.fn(async (force = false) =>
+      force ? "renewed" : "initial",
+    );
+    setTokenProvider(token);
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ detail: "expired" }), { status: 401 }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ uid: "verified" }), { status: 200 }),
+      );
+    vi.stubGlobal("fetch", fetch);
+    expect(await api.me()).toEqual({ uid: "verified" });
+    expect(token.mock.calls).toEqual([[false], [true]]);
+    expect(fetch.mock.calls[1][1].headers.Authorization).toBe("Bearer renewed");
+  });
+  it("갱신 후에도 401이면 세션 만료를 알린다", async () => {
+    setTokenProvider(async () => "invalid");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation(() =>
+        Promise.resolve(
+          new Response(JSON.stringify({ detail: "로그인 만료" }), {
+            status: 401,
+          }),
+        ),
+      ),
+    );
+    const expired = vi.fn();
+    window.addEventListener("sciencetalk:unauthorized", expired);
+    await expect(api.me()).rejects.toThrow("로그인 만료");
+    expect(expired).toHaveBeenCalledTimes(1);
+    window.removeEventListener("sciencetalk:unauthorized", expired);
+  });
+  it("승인 대기 403을 로그인 만료로 처리하지 않는다", async () => {
+    setTokenProvider(async () => "valid");
+    const fetch = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ detail: "관리자 승인 대기 중입니다." }), {
+        status: 403,
+      }),
+    );
+    vi.stubGlobal("fetch", fetch);
+    await expect(api.projects()).rejects.toThrow("관리자 승인 대기");
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+});

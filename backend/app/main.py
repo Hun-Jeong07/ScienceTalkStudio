@@ -1,22 +1,40 @@
 from typing import Literal
 
-from fastapi import Depends, FastAPI, Query
+from fastapi import Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import Response
+from fastapi.responses import JSONResponse, Response
 
+from app.api.projects import approved_user, router as projects_router
+from app.api.users import router as users_router
 from app.config import Settings
 from app.repositories.local import LocalRepository
-from app.schemas.models import Project, ProjectInput, SegmentEdit, User
-from app.security.auth import current_user
+from app.schemas.models import SegmentEdit, User
 from app.services.export import export_transcript
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+def create_app(settings: Settings | None = None, repository=None, identity=None) -> FastAPI:
     settings = settings or Settings()
-    repo = LocalRepository(settings.local_data_dir)
-    api = FastAPI(title="ScienceTalk Studio", version="0.1.0", description="Phase 1 · 로컬 Mock 개발 API. 외부 음성 전송 없음.")
+    samples = LocalRepository(settings.local_data_dir)
+    if settings.auth_mode == "mock":
+        repo = repository or samples
+    else:
+        from app.repositories.firestore import FirestoreRepository
+        from app.services.firebase import FirebaseIdentity, firebase_app, firestore_client
+        if repository is None or identity is None:
+            sdk = firebase_app(settings)
+            repo = repository or FirestoreRepository(firestore_client(sdk))
+            identity = identity or FirebaseIdentity(sdk, settings.auth_mode)
+        else:
+            repo = repository
+
+    api = FastAPI(title="ScienceTalk Studio", version="0.2.0", description="인증·승인·프로젝트 관리 API")
+    api.state.settings = settings
+    api.state.repo = repo
+    api.state.identity = identity
+    api.include_router(projects_router)
+    api.include_router(users_router)
     api.add_middleware(CORSMiddleware, allow_origins=settings.allowed_origins,
-                       allow_credentials=False, allow_methods=["GET", "POST", "PATCH"],
+                       allow_credentials=False, allow_methods=["GET", "POST", "PATCH", "DELETE"],
                        allow_headers=["Authorization", "Content-Type"])
 
     @api.middleware("http")
@@ -28,43 +46,38 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @api.get("/health")
     def health():
-        return {"status": "ok", "service": "sciencetalk-api", "mode": "mock", "version": "0.1.0"}
-
-    @api.get("/api/v1/me", response_model=User)
-    def me(user: User = Depends(current_user)):
-        return user
+        return {"status": "ok", "service": "sciencetalk-api", "mode": "mock", "auth_mode": settings.auth_mode, "version": "0.2.0"}
 
     @api.get("/api/v1/system")
-    def system(user: User = Depends(current_user)):
-        return {"mode": "mock", "external_calls_enabled": False, "monthly_budget_krw": settings.monthly_budget_krw,
-                "services": [{"name": name, "status": "not_connected"} for name in
-                             ["Firebase Authentication", "Cloud Firestore", "Google Cloud Storage", "Cloud Tasks", "Cloudflare Whisper", "Google STT V2", "OpenRouter Qwen"]]}
+    def system(user: User = Depends(approved_user)):
+        status = "mock" if settings.auth_mode == "mock" else "emulator" if settings.auth_mode == "emulator" else "connected"
+        return {"mode": "mock", "auth_mode": settings.auth_mode, "external_calls_enabled": False, "monthly_budget_krw": settings.monthly_budget_krw,
+                "services": [{"name": "Firebase Authentication", "status": status}, {"name": "Cloud Firestore", "status": status},
+                             *[{"name": name, "status": "not_connected"} for name in ["Google Cloud Storage", "Cloud Tasks", "Cloudflare Whisper", "Google STT V2", "OpenRouter Qwen"]]]}
 
-    @api.get("/api/v1/projects")
-    def projects(offset: int = Query(0, ge=0), limit: int = Query(20, ge=1, le=100), user: User = Depends(current_user)):
-        items = repo.list_projects(user.uid)
-        return {"items": items[offset:offset+limit], "total": len(items), "mode": "mock"}
-
-    @api.post("/api/v1/projects", response_model=Project, status_code=201)
-    def create_project(payload: ProjectInput, user: User = Depends(current_user)):
-        return repo.create_project(user.uid, payload)
-
-    @api.get("/api/v1/projects/{project_id}", response_model=Project)
-    def project(project_id: str, user: User = Depends(current_user)):
-        return repo.get_project(user.uid, project_id)
+    @api.post("/api/v1/jobs", status_code=501)
+    def start_job(user: User = Depends(approved_user)):
+        raise HTTPException(501, "음성 전사는 아직 연결되지 않았습니다.")
 
     @api.get("/api/v1/transcripts/demo")
-    async def transcript(user: User = Depends(current_user)):
-        return await repo.transcript(user.uid)
+    async def transcript(user: User = Depends(approved_user)):
+        return await samples.transcript(user.uid)
 
     @api.patch("/api/v1/transcripts/demo/segments/{segment_id}")
-    def edit(segment_id: str, payload: SegmentEdit, user: User = Depends(current_user)):
-        return repo.edit(user.uid, segment_id, payload)
+    def edit(segment_id: str, payload: SegmentEdit, user: User = Depends(approved_user)):
+        return samples.edit(user.uid, segment_id, payload)
 
     @api.get("/api/v1/exports/demo")
-    async def export(format: Literal["txt", "csv", "json"] = "txt", user: User = Depends(current_user)):
-        content, mime = export_transcript(await repo.transcript(user.uid), format)
+    async def export(format: Literal["txt", "csv", "json"] = "txt", user: User = Depends(approved_user)):
+        content, mime = export_transcript(await samples.transcript(user.uid), format)
         return Response(content, media_type=mime, headers={"Content-Disposition": f'attachment; filename="sciencetalk-mock.{format}"'})
+
+    if settings.auth_mode != "mock":
+        from google.api_core.exceptions import GoogleAPICallError
+
+        @api.exception_handler(GoogleAPICallError)
+        async def storage_unavailable(request, error):
+            return JSONResponse({"detail": "저장소에 연결할 수 없습니다. 잠시 후 다시 시도하세요."}, status_code=503)
 
     return api
 

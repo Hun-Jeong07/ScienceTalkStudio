@@ -16,6 +16,11 @@ coverage/
 test-results/
 playwright-report/
 *.log
+*-debug.log*
+.firebase/
+.local-emulator/
+firebase-export-*/
+ui-debug.log
 *.mp3
 *.wav
 *.m4a

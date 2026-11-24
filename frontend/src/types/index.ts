@@ -4,6 +4,24 @@ export interface Project {
   description: string;
   created_at: string;
   owner_uid: string;
+  updated_at: string;
+  collaborator_uids: string[];
+  revision: number;
+  archived: boolean;
+}
+export type AuthMode = "mock" | "emulator" | "firebase";
+export interface AppUser {
+  uid: string;
+  display_name: string;
+  email: string;
+  role: "pending" | "researcher" | "collaborator" | "admin";
+  approved: boolean;
+  mode: AuthMode;
+}
+export interface Member {
+  uid: string;
+  display_name: string;
+  email: string;
 }
 export interface Segment {
   id: string;
@@ -28,6 +46,7 @@ export interface Transcript {
 }
 export interface System {
   mode: "mock";
+  auth_mode: AuthMode;
   external_calls_enabled: boolean;
   monthly_budget_krw: number;
   services: { name: string; status: string }[];

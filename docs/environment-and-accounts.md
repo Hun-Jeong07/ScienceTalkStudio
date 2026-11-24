@@ -1,5 +1,7 @@
 # 환경 및 계정 점검
 
+**Phase 2 추가 확인:** Firebase 콘솔에서 기존 `sciencetalk-studio`(ScienceTalk Studio, Spark)를 읽기 전용 확인했습니다. 웹 앱/Authentication/Firestore는 아직 초기 설정 전이며 실제 변경은 승인 대기입니다. Node 24와 Java 21로 공식 로컬 Emulator를 실행·검증했습니다. 아래 도구/계정 내용은 Phase 0 당시 기록입니다. 현재 절차는 `docs/firebase-setup.md`를 우선합니다.
+
 확인일: 2026-11-24 (Asia/Seoul).
 
 ## 실행 환경

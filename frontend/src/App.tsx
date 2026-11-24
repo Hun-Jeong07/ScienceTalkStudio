@@ -1,96 +1,93 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState } from "react";
 import {
-  Activity,
   AudioLines,
-  BookOpen,
-  Check,
-  ChevronRight,
   CircleHelp,
-  FlaskConical,
-  FolderClosed,
   FolderOpen,
   LayoutDashboard,
+  LogOut,
   Plus,
   Search,
   Settings2,
-  ShieldCheck,
-  Sparkles,
+  Users,
   X,
 } from "lucide-react";
 import { api } from "./services/api";
+import { AuthProvider, useAuth } from "./features/auth/AuthProvider";
+import ProjectDialog from "./features/projects/ProjectDialog";
+import AdminPanel from "./features/admin/AdminPanel";
 import type { Project, System, Transcript } from "./types";
 import TranscriptEditor from "./components/TranscriptEditor";
-import Modal from "./components/Modal";
 
-type Page = "projects" | "review" | "system" | "guide";
-export default function App() {
+type Page = "projects" | "review" | "system" | "guide" | "admin";
+const roles = {
+  admin: "관리자",
+  researcher: "연구자",
+  collaborator: "협업자",
+  pending: "승인 대기",
+};
+function Workspace() {
+  const auth = useAuth();
   const [page, setPage] = useState<Page>("projects");
   const [projects, setProjects] = useState<Project[]>([]);
+  const [total, setTotal] = useState(0);
+  const [archived, setArchived] = useState(false);
   const [system, setSystem] = useState<System | null>(null);
   const [transcript, setTranscript] = useState<Transcript | null>(null);
   const [query, setQuery] = useState("");
-  const [connected, setConnected] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [modal, setModal] = useState(false);
   const [detail, setDetail] = useState<Project | null>(null);
-  const [creating, setCreating] = useState(false);
+  const user = auth.user!;
+  const approved = user.approved && user.role !== "pending";
   async function load() {
     setLoading(true);
     setError("");
     try {
-      await api.health();
-      setConnected(true);
       const [p, s, t] = await Promise.all([
-        api.projects(),
+        api.projects(archived),
         api.system(),
         api.transcript(),
       ]);
       setProjects(p.items);
+      setTotal(p.total);
       setSystem(s);
       setTranscript(t);
-    } catch {
-      setConnected(false);
-      setError(
-        "로컬 API에 연결할 수 없습니다. FastAPI 서버가 8000 포트에서 실행 중인지 확인하세요.",
-      );
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "불러오지 못했습니다.");
     } finally {
       setLoading(false);
     }
   }
   useEffect(() => {
-    void load();
-  }, []);
-  async function create(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const data = new FormData(event.currentTarget);
-    setCreating(true);
-    try {
-      const p = await api.createProject(
-        String(data.get("title")),
-        String(data.get("description")),
-      );
-      setProjects((previous) => [p, ...previous]);
-      setModal(false);
-      setError("");
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "프로젝트 생성 실패");
-    } finally {
-      setCreating(false);
-    }
-  }
+    if (approved) void load();
+  }, [approved, archived]);
+  const nav: { id: Page; label: string; icon: typeof AudioLines }[] = [
+    { id: "projects", label: "프로젝트", icon: LayoutDashboard },
+    { id: "review", label: "전사 검토", icon: AudioLines },
+    { id: "system", label: "연결 상태", icon: Settings2 },
+  ];
+  if (user.role === "admin")
+    nav.push({ id: "admin", label: "사용자 승인", icon: Users });
   const filtered = projects.filter((p) =>
-    `${p.title} ${p.description}`.toLowerCase().includes(query.toLowerCase()),
+    `${p.title} ${p.description}`
+      .toLocaleLowerCase()
+      .includes(query.toLocaleLowerCase()),
   );
-  const reviewed =
-    transcript?.segments.filter((s) => s.status === "REVIEWED").length || 0;
-  const nav = [
-    { id: "projects", label: "연구 프로젝트", icon: LayoutDashboard },
-    { id: "review", label: "샘플 전사 검토", icon: AudioLines },
-    { id: "system", label: "연결 및 환경", icon: Settings2 },
-  ] as const;
+  function saved(project: Project) {
+    if (!detail || detail.archived !== project.archived) {
+      setModal(false);
+      setDetail(null);
+      void load();
+      return;
+    }
+    setDetail(project);
+    setProjects((previous) =>
+      previous.map((p) => (p.id === project.id ? project : p)),
+    );
+  }
   return (
-    <div className="app-shell">
+    <div className="app-shell compact-ui">
       <a className="skip-link" href="#main">
         본문으로 이동
       </a>
@@ -104,527 +101,387 @@ export default function App() {
           }}
         >
           <span className="brand-symbol">
-            <AudioLines size={24} strokeWidth={2} />
+            <AudioLines size={24} />
           </span>
           <span>
             ScienceTalk<small>STUDIO</small>
           </span>
         </a>
-        <div className="workspace-label">RESEARCH WORKSPACE</div>
-        <nav aria-label="주 메뉴">
-          {nav.map((item) => (
-            <button
-              key={item.id}
-              className={`nav-item ${page === item.id ? "active" : ""}`}
-              onClick={() => setPage(item.id)}
-            >
-              <item.icon size={19} />
-              {item.label}
-              {item.id === "review" && <span className="nav-count">6</span>}
-            </button>
-          ))}
-        </nav>
-        <div className="sidebar-note">
-          <ShieldCheck size={21} />
-          <strong>
-            발화는 그대로,
-            <br />
-            검토는 더 정교하게.
-          </strong>
-          <p>
-            학생의 과학적 오류도
-            <br />
-            소중한 연구 자료입니다.
-          </p>
-        </div>
+        {approved && (
+          <nav aria-label="주 메뉴">
+            {nav.map((item) => (
+              <button
+                key={item.id}
+                className={`nav-item ${page === item.id ? "active" : ""}`}
+                onClick={() => setPage(item.id)}
+              >
+                <item.icon size={19} />
+                {item.label}
+              </button>
+            ))}
+          </nav>
+        )}
         <div className="sidebar-bottom">
-          <button
-            className={`nav-item ${page === "guide" ? "active" : ""}`}
-            onClick={() => setPage("guide")}
-          >
-            <CircleHelp size={19} />
-            이용 안내
-          </button>
+          {approved && (
+            <button
+              className={`nav-item ${page === "guide" ? "active" : ""}`}
+              onClick={() => setPage("guide")}
+            >
+              <CircleHelp size={19} />
+              도움말
+            </button>
+          )}
           <div className="profile">
-            <span className="profile-avatar">연</span>
+            <span className="profile-avatar">
+              {user.display_name.slice(0, 1)}
+            </span>
             <div>
-              <strong>로컬 연구자</strong>
-              <small>Mock 세션 · Google 로그인 미연결</small>
+              <strong>{user.display_name}</strong>
+              {user.display_name !== roles[user.role] && (
+                <small>{roles[user.role]}</small>
+              )}
             </div>
+            <button
+              className="icon-button signout"
+              aria-label="로그아웃"
+              onClick={() => void auth.logout()}
+            >
+              <LogOut size={17} />
+            </button>
           </div>
         </div>
       </aside>
       <div className="main-shell">
         <header className="topbar">
-          <div>
-            <span className="breadcrumb">내 작업 공간</span>
-            <ChevronRight size={14} />
-            <strong>
-              {page === "projects"
-                ? "연구 프로젝트"
+          <strong>
+            {!approved
+              ? "승인 대기"
+              : page === "projects"
+                ? "프로젝트"
                 : page === "review"
-                  ? "전사 검토실"
+                  ? "전사 검토"
                   : page === "system"
-                    ? "연결 및 환경"
-                    : "이용 안내"}
-            </strong>
-          </div>
+                    ? "연결 상태"
+                    : page === "admin"
+                      ? "사용자 승인"
+                      : "도움말"}
+          </strong>
           <div className="topbar-status">
-            <span className={`connection-dot ${connected ? "online" : ""}`} />
-            {connected
-              ? "로컬 API 연결됨"
-              : loading
-                ? "API 연결 확인 중"
-                : "API 연결 안 됨"}
-            <span className="mode-badge">MOCK MODE</span>
+            {auth.mode !== "firebase" && (
+              <span className="mode-badge">
+                {auth.mode === "mock" ? "체험 모드" : "로컬 인증"}
+              </span>
+            )}
           </div>
         </header>
         <main id="main">
-          <div className="mock-banner">
-            <FlaskConical size={17} />
-            <span>
-              <strong>안전한 로컬 체험 모드</strong> · 합성 데이터로 작업 흐름을
-              확인합니다. 실제 음성 전송과 API 비용은 발생하지 않습니다.
-            </span>
-          </div>
-          {error && (
-            <div className="error" role="alert">
-              {error} <button onClick={() => void load()}>다시 연결</button>
-            </div>
-          )}
-          {page === "projects" && (
+          {!approved ? (
+            <section className="account-state">
+              <Users size={30} />
+              <h1>승인 대기</h1>
+              <p>관리자 승인 후 이용할 수 있습니다.</p>
+              <p className="muted">{user.email}</p>
+              <button
+                className="button primary"
+                disabled={auth.loading}
+                onClick={() => void auth.refresh()}
+              >
+                승인 상태 확인
+              </button>
+              {auth.mode === "mock" && <MockAccountSelect />}
+            </section>
+          ) : (
             <>
-              <div className="page-heading">
-                <div>
-                  <div className="eyebrow">YOUR RESEARCH, IN FOCUS</div>
-                  <h1>연구 프로젝트</h1>
-                  <p>교실의 작은 대화에서, 과학적 사고의 흐름을 발견하세요.</p>
+              {error && (
+                <div className="error" role="alert">
+                  {error}
+                  <button onClick={() => void load()}>다시 시도</button>
                 </div>
-                <button
-                  className="button primary"
-                  disabled={!connected}
-                  onClick={() => setModal(true)}
-                >
-                  <Plus size={18} />새 프로젝트
-                </button>
-              </div>
-              <section className="welcome-card">
-                <div className="welcome-copy">
-                  <span className="feature-label">
-                    <Sparkles size={15} />
-                    SCIENCETALK WORKFLOW
-                  </span>
-                  <h2>
-                    전사에 쏟던 시간,
-                    <br />
-                    <span>담화를 이해하는 시간으로.</span>
-                  </h2>
-                  <p>
-                    세 AI의 전사 후보를 비교하고, 차이가 있는 구간을 검토하세요.
-                    <br />
-                    마지막 판단은 언제나 연구자의 몫입니다.
-                  </p>
-                  <button
-                    className="button hero-button"
-                    disabled={!transcript}
-                    onClick={() => setPage("review")}
-                  >
-                    <AudioLines size={18} />
-                    샘플 전사문 검토하기
-                  </button>
-                  <small>합성 전사문 6개 · 외부 API 연결 없이 체험</small>
-                </div>
-                <div className="workflow-art" aria-hidden="true">
-                  <div className="art-caption">
-                    ONE CONVERSATION. THREE PERSPECTIVES.
-                  </div>
-                  <div className="wave-bars">
-                    {Array.from({ length: 43 }, (_, i) => (
-                      <i
-                        key={i}
-                        style={{
-                          height: `${12 + Math.abs(Math.sin(i * 1.4) * Math.cos(i * 0.45)) * 64}px`,
+              )}
+              {page === "projects" && (
+                <>
+                  <div className="page-heading">
+                    <h1>프로젝트</h1>
+                    {user.role !== "collaborator" && (
+                      <button
+                        className="button primary"
+                        onClick={() => {
+                          setDetail(null);
+                          setModal(true);
                         }}
+                      >
+                        <Plus size={18} />새 프로젝트
+                      </button>
+                    )}
+                  </div>
+                  <div className="project-controls">
+                    <div className="project-tabs">
+                      <button
+                        className={!archived ? "active" : ""}
+                        onClick={() => setArchived(false)}
+                      >
+                        전체 {archived ? "" : total}
+                      </button>
+                      <button
+                        className={archived ? "active" : ""}
+                        onClick={() => setArchived(true)}
+                      >
+                        보관함
+                      </button>
+                    </div>
+                    <label className="search-box">
+                      <Search size={17} />
+                      <input
+                        aria-label="프로젝트 검색"
+                        placeholder="검색"
+                        value={query}
+                        onChange={(e) => setQuery(e.target.value)}
                       />
-                    ))}
+                      {query && (
+                        <button
+                          aria-label="검색 초기화"
+                          onClick={() => setQuery("")}
+                        >
+                          <X size={14} />
+                        </button>
+                      )}
+                    </label>
                   </div>
-                  <div className="model-chips">
-                    <span>Whisper</span>
-                    <span>Google STT</span>
-                    <span>Qwen ASR</span>
-                  </div>
-                  <div className="art-connector" />
-                  <div className="consensus-chip">
-                    <Check size={15} />
-                    비교 · 검토 · 연구자 확인
-                  </div>
-                  <span className="art-mock">
-                    워크플로 개념도 · 실제 분석 결과 아님
-                  </span>
-                </div>
-              </section>
-              <section className="stats-grid" aria-label="작업 현황">
-                <div className="stat-card">
-                  <span className="stat-icon mint">
-                    <FolderClosed size={20} />
-                  </span>
-                  <div>
-                    <span>내 프로젝트</span>
-                    <strong>
-                      {loading ? "—" : projects.length}
-                      <small>개</small>
-                    </strong>
-                  </div>
-                  <span className="stat-note">로컬에 저장</span>
-                </div>
-                <div className="stat-card">
-                  <span className="stat-icon lavender">
-                    <AudioLines size={20} />
-                  </span>
-                  <div>
-                    <span>체험 가능한 발화</span>
-                    <strong>
-                      {transcript ? 6 : "—"}
-                      <small>개</small>
-                    </strong>
-                  </div>
-                  <span className="stat-note">합성 샘플</span>
-                </div>
-                <div className="stat-card">
-                  <span className="stat-icon peach">
-                    <ShieldCheck size={20} />
-                  </span>
-                  <div>
-                    <span>샘플 연구자 확인</span>
-                    <strong>
-                      {reviewed}
-                      <small>/ 6 구간</small>
-                    </strong>
-                  </div>
-                  <span className="stat-note">AI 합의와 별도</span>
-                </div>
-              </section>
-              <section className="projects-section">
-                <div className="section-heading">
-                  <div>
-                    <h2>
-                      나의 연구 공간 <span>{projects.length}</span>
-                    </h2>
-                    <p>프로젝트별로 연구 주제와 메모를 정리하세요.</p>
-                  </div>
-                  <label className="search-box">
-                    <Search size={17} />
-                    <input
-                      aria-label="프로젝트 검색"
-                      placeholder="프로젝트 검색"
-                      value={query}
-                      onChange={(e) => setQuery(e.target.value)}
-                    />
-                    {query && (
-                      <button
-                        aria-label="검색 초기화"
-                        onClick={() => setQuery("")}
-                      >
-                        <X size={14} />
-                      </button>
-                    )}
-                  </label>
-                </div>
-                {filtered.length ? (
-                  <div className="project-grid">
-                    {filtered.map((p) => (
-                      <button
-                        className="project-card"
-                        key={p.id}
-                        onClick={() => setDetail(p)}
-                      >
-                        <div className="project-card-top">
-                          <span className="project-icon">
-                            <FolderOpen size={23} />
-                          </span>
-                          <span className="tag">로컬 Mock</span>
-                        </div>
-                        <h3>{p.title}</h3>
-                        <p>
-                          {p.description || "연구 메모를 추가하지 않았습니다."}
-                        </p>
-                        <div className="project-card-footer">
-                          <span>
-                            {new Date(p.created_at).toLocaleDateString("ko-KR")}
-                          </span>
-                          <span>
-                            프로젝트 보기 <ChevronRight size={14} />
-                          </span>
-                        </div>
-                      </button>
-                    ))}
-                  </div>
-                ) : (
-                  <div className="empty-projects">
-                    <span className="empty-icon">
-                      <FolderOpen size={29} />
-                    </span>
-                    <h3>
-                      {query
-                        ? "검색 결과가 없습니다"
-                        : "첫 연구 공간을 만들어 보세요"}
-                    </h3>
-                    <p>
-                      {query
-                        ? "다른 제목이나 연구 메모로 검색해 보세요."
-                        : "프로젝트를 만들고 연구 주제와 메모를 로컬에 저장할 수 있습니다."}
+                  {loading ? (
+                    <p className="muted loading-line" role="status">
+                      불러오는 중…
                     </p>
-                    {!query && (
-                      <button
-                        className="button secondary"
-                        disabled={!connected}
-                        onClick={() => setModal(true)}
-                      >
-                        <Plus size={16} />
-                        프로젝트 만들기
-                      </button>
-                    )}
+                  ) : filtered.length ? (
+                    <div className="project-grid">
+                      {filtered.map((p) => (
+                        <button
+                          className="project-card"
+                          key={p.id}
+                          onClick={() => {
+                            setDetail(p);
+                            setModal(true);
+                          }}
+                        >
+                          <div className="project-card-top">
+                            <span className="project-icon">
+                              <FolderOpen size={23} />
+                            </span>
+                            {p.owner_uid !== user.uid && (
+                              <span className="tag">공유받음</span>
+                            )}
+                          </div>
+                          <h3>{p.title}</h3>
+                          {p.description && <p>{p.description}</p>}
+                          <div className="project-card-footer">
+                            <span>
+                              {new Date(p.created_at).toLocaleDateString(
+                                "ko-KR",
+                              )}
+                            </span>
+                            {p.collaborator_uids.length > 0 && (
+                              <span>공유 {p.collaborator_uids.length}명</span>
+                            )}
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="empty-projects">
+                      <FolderOpen size={30} />
+                      <p>
+                        {query
+                          ? "검색 결과가 없습니다."
+                          : archived
+                            ? "보관된 프로젝트가 없습니다."
+                            : "프로젝트가 없습니다."}
+                      </p>
+                    </div>
+                  )}
+                  {projects.length < total && (
+                    <button
+                      className="button secondary load-more"
+                      onClick={() =>
+                        void api
+                          .projects(archived, projects.length)
+                          .then((p) =>
+                            setProjects((previous) => [
+                              ...previous,
+                              ...p.items,
+                            ]),
+                          )
+                          .catch((e) => setError(e.message))
+                      }
+                    >
+                      더 보기
+                    </button>
+                  )}
+                  <section className="sample-shortcut">
+                    <span className="stat-icon mint">
+                      <AudioLines size={21} />
+                    </span>
+                    <div>
+                      <strong>샘플 전사문</strong>
+                      <span>
+                        합성 발화 {transcript?.segments.length || 0}개
+                      </span>
+                    </div>
+                    <button
+                      className="button secondary"
+                      disabled={!transcript}
+                      onClick={() => setPage("review")}
+                    >
+                      검토하기
+                    </button>
+                  </section>
+                </>
+              )}
+              {page === "review" && transcript && (
+                <TranscriptEditor
+                  key={`${auth.mode}-${user.uid}`}
+                  draftScope={`${auth.mode}-${user.uid}`}
+                  transcript={transcript}
+                  setTranscript={setTranscript}
+                  onClose={() => setPage("projects")}
+                />
+              )}
+              {page === "system" && (
+                <>
+                  <div className="page-heading">
+                    <h1>연결 상태</h1>
+                    <button
+                      className="button secondary"
+                      onClick={() => void load()}
+                    >
+                      새로고침
+                    </button>
                   </div>
-                )}
-              </section>
-              <div className="principle-strip">
-                <BookOpen size={21} />
-                <div>
-                  <strong>학생의 생각을 고치지 않습니다.</strong>
-                  <span>
-                    과학 용어는 전사 오류의 검토를 돕는 단서입니다. 학생의
-                    개념을 정답에 맞춰 바꾸지 않습니다.
-                  </span>
-                </div>
-                <span className="principle-label">OUR RESEARCH PRINCIPLE</span>
-              </div>
-            </>
-          )}
-          {page === "review" &&
-            (transcript ? (
-              <TranscriptEditor
-                transcript={transcript}
-                setTranscript={setTranscript}
-                onClose={() => setPage("projects")}
-              />
-            ) : (
-              <div className="empty-projects">
-                로컬 API 연결 후 샘플을 불러올 수 있습니다.
-              </div>
-            ))}
-          {page === "system" && (
-            <>
-              <div className="page-heading">
-                <div>
-                  <div className="eyebrow">CONNECTIONS & ENVIRONMENT</div>
-                  <h1>연결 및 환경</h1>
-                  <p>현재 연결 상태를 정확하게 확인하세요.</p>
-                </div>
-                <button
-                  className="button secondary"
-                  onClick={() => void load()}
-                >
-                  <Activity size={17} />
-                  상태 새로고침
-                </button>
-              </div>
-              <section className="settings-card">
-                <h2>로컬 개발 환경</h2>
-                <p>
-                  FastAPI와 브라우저가 통신합니다. 프로젝트와 샘플 수정본은 개발
-                  PC에 저장됩니다.
-                </p>
-                <div className="service-row">
-                  <span>FastAPI</span>
-                  <span className={`tag ${connected ? "green" : "amber"}`}>
-                    {connected ? "연결됨" : "연결 안 됨"}
-                  </span>
-                </div>
-                {system?.services.map((s) => (
-                  <div className="service-row" key={s.name}>
-                    <span>{s.name}</span>
-                    <span className="tag">미연결</span>
+                  <section className="settings-card">
+                    <div className="service-row">
+                      <span>API 서버</span>
+                      <span className="tag green">연결됨</span>
+                    </div>
+                    {system?.services.map((service) => (
+                      <div className="service-row" key={service.name}>
+                        <span>{service.name}</span>
+                        <span
+                          className={`tag ${service.status === "connected" ? "green" : ""}`}
+                        >
+                          {{
+                            connected: "연결됨",
+                            mock: "체험",
+                            emulator: "로컬",
+                            not_connected: "미연결",
+                          }[service.status] || "미연결"}
+                        </span>
+                      </div>
+                    ))}
+                  </section>
+                  {auth.mode === "mock" && (
+                    <section className="settings-card">
+                      <h2>테스트 계정</h2>
+                      <MockAccountSelect />
+                    </section>
+                  )}
+                </>
+              )}
+              {page === "admin" && user.role === "admin" && <AdminPanel />}
+              {page === "guide" && (
+                <>
+                  <div className="page-heading">
+                    <h1>도움말</h1>
                   </div>
-                ))}
-              </section>
-              <section className="settings-card">
-                <h2>외부 전송 및 예산</h2>
-                <p>
-                  실제 녹음 업로드와 외부 ASR 호출은 비활성화되어 있습니다. 현재
-                  버전은 Mock 모드만 지원합니다.
-                </p>
-                <div className="service-row">
-                  <span>Mock ASR 비용</span>
-                  <strong>0원</strong>
-                </div>
-                <div className="service-row">
-                  <span>개발 목표 월 예산</span>
-                  <strong>{system?.monthly_budget_krw ?? "—"}원</strong>
-                </div>
-                <p className="muted small">
-                  목표 예산은 클라우드 청구 상한이 아닙니다. 실제 비용
-                  예약·정산과 운영 인증은 후속 단계입니다.
-                </p>
-              </section>
+                  <section className="settings-card guide">
+                    <ol>
+                      <li>프로젝트를 만들고 메모를 정리합니다.</li>
+                      <li>샘플 전사문에서 후보를 비교하고 수정합니다.</li>
+                      <li>저장 후 TXT·CSV·JSON으로 내려받습니다.</li>
+                    </ol>
+                    <p>실제 음성 업로드는 준비 중입니다.</p>
+                    <details>
+                      <summary>전사 원칙</summary>
+                      <p>
+                        학생의 과학적 오류도 원발화대로 보존합니다. AI 합의는
+                        연구자 확인과 구분합니다.
+                      </p>
+                    </details>
+                  </section>
+                </>
+              )}
             </>
           )}
-          {page === "guide" && (
-            <>
-              <div className="page-heading">
-                <div>
-                  <div className="eyebrow">GETTING STARTED</div>
-                  <h1>작은 대화에서 시작하는 연구</h1>
-                  <p>현재 사용할 수 있는 기능과 다음 단계를 안내합니다.</p>
-                </div>
-              </div>
-              <section className="settings-card guide">
-                <h2>지금 확인할 수 있어요</h2>
-                <ol>
-                  <li>
-                    연구 프로젝트에서 제목과 메모를 입력해 새 프로젝트를
-                    만드세요.
-                  </li>
-                  <li>
-                    샘플 전사 검토에서 발화를 선택하고 세 Mock 후보를
-                    비교하세요.
-                  </li>
-                  <li>
-                    전사문과 화자를 수정한 후 저장하거나 연구자 확인을
-                    완료하세요.
-                  </li>
-                  <li>
-                    TXT·CSV·JSON으로 내려받으세요. JSON에는 원본 후보와 수정
-                    이력이 포함됩니다.
-                  </li>
-                </ol>
-                <h2>이후 연결할 기능</h2>
-                <p>
-                  Google 로그인과 사용자 승인, Firestore, 실제 녹음 업로드,
-                  Cloud Tasks, 세 외부 ASR API, 원본 음성 재생은 아직 연결되지
-                  않았습니다.
-                </p>
-                <h2>연구 자료를 안전하게</h2>
-                <p>
-                  이 버전에는 실제 학생 녹음을 입력하지 마세요. 브라우저 초안과
-                  서버 수정본은 개발용이며 자동 삭제 정책이 아직 적용되지
-                  않았습니다.
-                </p>
-              </section>
-            </>
-          )}
-          <footer className="page-footer">
-            <span>ScienceTalk Studio</span>
-            <span>과학 교실 담화 연구를 위한 전사·검토 작업 공간</span>
-            <span>Phase 1 · v0.1.0</span>
-          </footer>
         </main>
       </div>
       {modal && (
-        <Modal onClose={() => setModal(false)}>
-          <section
-            className="modal"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="new-project-heading"
-            onKeyDown={(e) => {
-              if (e.key === "Escape") setModal(false);
-            }}
-          >
-            <div className="modal-heading">
-              <h2 id="new-project-heading">새 연구 프로젝트</h2>
-              <button
-                className="icon-button"
-                aria-label="닫기"
-                onClick={() => setModal(false)}
-              >
-                <X size={20} />
-              </button>
-            </div>
-            <p className="muted">
-              연구 주제를 정리하는 로컬 Mock 프로젝트입니다.
-            </p>
-            <form onSubmit={(e) => void create(e)}>
-              <label className="field">
-                프로젝트 제목
-                <input
-                  autoFocus
-                  name="title"
-                  required
-                  maxLength={100}
-                  pattern=".*\S.*"
-                  placeholder="예: 힘과 운동에 대한 소집단 담화"
-                />
-              </label>
-              <label className="field">
-                연구 메모 <span className="muted">선택</span>
-                <textarea
-                  name="description"
-                  maxLength={1000}
-                  rows={4}
-                  placeholder="연구 목적이나 분석하고 싶은 장면을 적어 보세요."
-                />
-              </label>
-              <p className="small muted">
-                학생의 실명 등 개인정보는 입력하지 마세요.
-              </p>
-              <div className="modal-actions">
-                <button
-                  className="button secondary"
-                  type="button"
-                  onClick={() => setModal(false)}
-                >
-                  취소
-                </button>
-                <button
-                  className="button primary"
-                  disabled={creating}
-                  type="submit"
-                >
-                  {creating ? "만드는 중…" : "프로젝트 만들기"}
-                </button>
-              </div>
-            </form>
-          </section>
-        </Modal>
-      )}
-      {detail && (
-        <Modal onClose={() => setDetail(null)}>
-          <section
-            className="modal"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="detail-heading"
-          >
-            <div className="modal-heading">
-              <h2 id="detail-heading">{detail.title}</h2>
-              <button
-                className="icon-button"
-                autoFocus
-                aria-label="닫기"
-                onClick={() => setDetail(null)}
-              >
-                <X size={20} />
-              </button>
-            </div>
-            <p className="project-description">
-              {detail.description || "연구 메모가 없습니다."}
-            </p>
-            <div className="editor-notice">
-              현재는 프로젝트 제목·메모 저장까지 지원합니다. 녹음 업로드와 전사
-              작업은 후속 단계에서 연결됩니다.
-            </div>
-            <button
-              className="button primary"
-              onClick={() => {
-                setDetail(null);
-                setPage("review");
-              }}
-            >
-              공통 샘플로 검토 체험
-            </button>
-          </section>
-        </Modal>
+        <ProjectDialog
+          key={detail?.id || "new"}
+          project={detail}
+          uid={user.uid}
+          onClose={() => {
+            setModal(false);
+            setDetail(null);
+          }}
+          onSaved={saved}
+        />
       )}
     </div>
+  );
+}
+function MockAccountSelect() {
+  const auth = useAuth();
+  return (
+    <label className="mock-account">
+      <span className="sr-only">테스트 계정</span>
+      <select
+        aria-label="테스트 계정"
+        value={
+          sessionStorage.getItem("sciencetalk.mock-user") || "mock-researcher"
+        }
+        onChange={(event) => auth.switchMock(event.target.value)}
+      >
+        <option value="mock-researcher">연구자</option>
+        <option value="mock-other">다른 연구자</option>
+        <option value="mock-pending">신규 연구자</option>
+        <option value="mock-admin">관리자</option>
+      </select>
+    </label>
+  );
+}
+function SessionScreen() {
+  const auth = useAuth();
+  if (auth.loading && !auth.user)
+    return (
+      <div className="login-screen">
+        <p role="status">로그인 확인 중…</p>
+      </div>
+    );
+  if (auth.user) return <Workspace key={`${auth.mode}-${auth.user.uid}`} />;
+  return (
+    <main className="login-screen">
+      <div className="login-card">
+        <span className="brand-symbol">
+          <AudioLines size={27} />
+        </span>
+        <h1>ScienceTalk Studio</h1>
+        <p>과학 교실 담화 전사·검토</p>
+        {auth.error && (
+          <p className="error" role="alert">
+            {auth.error}
+          </p>
+        )}
+        <button className="button primary" onClick={() => void auth.login()}>
+          {auth.mode === "mock" ? "체험 시작" : "Google로 로그인"}
+        </button>
+        {auth.mode !== "firebase" && (
+          <small>{auth.mode === "mock" ? "체험 모드" : "로컬 인증"}</small>
+        )}
+      </div>
+    </main>
+  );
+}
+export default function App() {
+  return (
+    <AuthProvider>
+      <SessionScreen />
+    </AuthProvider>
   );
 }

@@ -1,0 +1,144 @@
+import { readFile } from "node:fs/promises";
+import { after, before, beforeEach, test } from "node:test";
+import {
+  assertFails,
+  assertSucceeds,
+  initializeTestEnvironment,
+} from "@firebase/rules-unit-testing";
+import {
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  query,
+  setDoc,
+  updateDoc,
+  where,
+} from "firebase/firestore";
+const projectId = "demo-sciencetalk";
+let env;
+before(async () => {
+  env = await initializeTestEnvironment({
+    projectId,
+    firestore: {
+      host: "127.0.0.1",
+      port: 8080,
+      rules: await readFile(
+        new URL("../firestore.rules", import.meta.url),
+        "utf8",
+      ),
+    },
+  });
+});
+beforeEach(async () => {
+  await env.clearFirestore();
+  await env.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    for (const uid of ["owner", "member", "other", "pending", "admin"])
+      await setDoc(doc(db, "users", uid), {
+        uid,
+        role:
+          uid === "pending"
+            ? "pending"
+            : uid === "admin"
+              ? "admin"
+              : "researcher",
+        approved: uid !== "pending",
+      });
+    await setDoc(doc(db, "projects", "p1"), {
+      owner_uid: "owner",
+      collaborator_uids: ["member"],
+      title: "합성 프로젝트",
+    });
+  });
+});
+after(async () => {
+  await env?.cleanup();
+});
+test("비로그인과 승인 대기는 프로젝트를 읽을 수 없다", async () => {
+  await assertFails(
+    getDoc(doc(env.unauthenticatedContext().firestore(), "projects", "p1")),
+  );
+  await assertFails(
+    getDoc(
+      doc(env.authenticatedContext("pending").firestore(), "projects", "p1"),
+    ),
+  );
+});
+test("소유자와 공유받은 사용자만 읽을 수 있다", async () => {
+  await assertSucceeds(
+    getDoc(
+      doc(env.authenticatedContext("owner").firestore(), "projects", "p1"),
+    ),
+  );
+  await assertSucceeds(
+    getDoc(
+      doc(env.authenticatedContext("member").firestore(), "projects", "p1"),
+    ),
+  );
+  await assertFails(
+    getDoc(
+      doc(env.authenticatedContext("other").firestore(), "projects", "p1"),
+    ),
+  );
+  await assertFails(
+    getDoc(
+      doc(env.authenticatedContext("admin").firestore(), "projects", "p1"),
+    ),
+  );
+});
+test("사용자는 자신을 승인하거나 역할을 올릴 수 없다", async () => {
+  const db = env
+    .authenticatedContext("pending", { admin: true, role: "admin" })
+    .firestore();
+  await assertFails(
+    updateDoc(doc(db, "users", "pending"), { approved: true, role: "admin" }),
+  );
+  await assertFails(getDoc(doc(db, "projects", "p1")));
+  await assertFails(
+    setDoc(doc(db, "users", "fake"), { role: "admin", approved: true }),
+  );
+});
+test("프로필은 자기 정보만 읽는다", async () => {
+  const db = env.authenticatedContext("owner").firestore();
+  await assertSucceeds(getDoc(doc(db, "users", "owner")));
+  await assertFails(getDoc(doc(db, "users", "member")));
+  await assertFails(getDocs(collection(db, "users")));
+});
+test("프로젝트 직접 생성과 수정은 소유자라도 금지한다", async () => {
+  const db = env.authenticatedContext("owner").firestore();
+  await assertFails(setDoc(doc(db, "projects", "new"), { owner_uid: "owner" }));
+  await assertFails(
+    updateDoc(doc(db, "projects", "p1"), { owner_uid: "other" }),
+  );
+});
+test("프로젝트 전체 조회는 막고 자기 프로젝트 쿼리만 허용한다", async () => {
+  const db = env.authenticatedContext("owner").firestore();
+  await assertFails(getDocs(collection(db, "projects")));
+  await assertSucceeds(
+    getDocs(
+      query(collection(db, "projects"), where("owner_uid", "==", "owner")),
+    ),
+  );
+});
+test("초대 해제와 승인 철회는 기존 세션에도 즉시 적용된다", async () => {
+  const db = env.authenticatedContext("member").firestore();
+  await assertSucceeds(getDoc(doc(db, "projects", "p1")));
+  await env.withSecurityRulesDisabled((context) =>
+    updateDoc(doc(context.firestore(), "projects", "p1"), {
+      collaborator_uids: [],
+    }),
+  );
+  await assertFails(getDoc(doc(db, "projects", "p1")));
+  await env.withSecurityRulesDisabled((context) =>
+    updateDoc(doc(context.firestore(), "users", "owner"), {
+      approved: false,
+      role: "pending",
+    }),
+  );
+  await assertFails(
+    getDoc(
+      doc(env.authenticatedContext("owner").firestore(), "projects", "p1"),
+    ),
+  );
+});
