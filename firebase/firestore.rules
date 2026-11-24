@@ -1,0 +1,8 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Phase 1은 Firestore를 사용하지 않는다. 미완성 운영 권한을 배포하지 않도록 기본 거부.
+    // Phase 2에서 사용자 승인과 프로젝트 공유 정책을 구현하고 Emulator에서 검증한다.
+    match /{document=**} { allow read, write: if false; }
+  }
+}
