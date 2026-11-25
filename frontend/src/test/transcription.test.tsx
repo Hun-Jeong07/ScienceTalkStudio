@@ -56,6 +56,30 @@ beforeEach(() => {
 });
 
 describe("모의 전사 실행과 결과", () => {
+  it("완료된 실제 실행을 올바른 편집기 범위로 연다", async () => {
+    vi.mocked(api.runs).mockResolvedValue({
+      items: [{ ...run, mode: "live", scenario: null }],
+    });
+    const onOpenReview = vi.fn();
+    render(
+      <TranscriptionPanel
+        job={job}
+        writable
+        cloudflareEnabled
+        onOpenReview={onOpenReview}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "전사·결과" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "편집기에서 열기" }),
+    );
+    expect(onOpenReview).toHaveBeenCalledWith({
+      project_id: "p1",
+      job_id: "j1",
+      run_id: "run1",
+    });
+    expect(api.createCloudflareRun).not.toHaveBeenCalled();
+  });
   it("실제 전사는 외부 전송 확인 후에만 접수한다", async () => {
     vi.mocked(api.runs).mockResolvedValue({ items: [] });
     vi.mocked(api.createCloudflareRun).mockResolvedValue({

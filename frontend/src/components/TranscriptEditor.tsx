@@ -1,9 +1,16 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Check, Download, FileText, Save, X } from "lucide-react";
-import type { Segment, SegmentDraft, Transcript } from "../types";
-import { api } from "../services/api";
+import type {
+  ReviewContext,
+  ReviewEvent,
+  Segment,
+  SegmentDraft,
+  Transcript,
+} from "../types";
+import { api, ApiError } from "../services/api";
 
-export function time(ms: number) {
+export function time(ms: number | null) {
+  if (ms === null) return "시간 미상";
   return `${Math.floor(ms / 60000)
     .toString()
     .padStart(2, "0")}:${Math.floor((ms / 1000) % 60)
@@ -15,16 +22,31 @@ function EditPanel({
   segment,
   onSaved,
   draftScope,
+  context,
+  writable,
+  onReload,
+  onDirty,
 }: {
   segment: Segment;
   onSaved: (segment: Segment) => void;
   draftScope: string;
+  context?: ReviewContext;
+  writable: boolean;
+  onReload?: () => Promise<void>;
+  onDirty: (dirty: boolean) => void;
 }) {
   const draftKey = `sciencetalk-v2-${draftScope}-${segment.id}`;
   const [draft, setDraft] = useState<SegmentDraft>(() => {
     try {
       const saved = JSON.parse(localStorage.getItem(draftKey) || "null");
-      if (saved?.revision === segment.revision) return saved;
+      if (
+        writable &&
+        Number.isInteger(saved?.revision) &&
+        typeof saved.text === "string" &&
+        typeof saved.speaker === "string" &&
+        ["NEEDS_REVIEW", "REVIEWED", "UNRESOLVED"].includes(saved.status)
+      )
+        return saved;
     } catch {
       /* 복구할 초안이 없으면 서버 값을 사용한다. */
     }
@@ -37,9 +59,16 @@ function EditPanel({
   });
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
+  const pending = useRef({ key: "", id: "" });
+  const outdated = draft.revision !== segment.revision;
   function change(next: Partial<SegmentDraft>) {
     const updated = { ...draft, ...next };
     setDraft(updated);
+    onDirty(
+      updated.text !== segment.text ||
+        updated.speaker !== segment.speaker ||
+        updated.status !== segment.status,
+    );
     try {
       localStorage.setItem(draftKey, JSON.stringify(updated));
       setMessage("초안 보관 중 · 저장 필요");
@@ -48,23 +77,48 @@ function EditPanel({
     }
   }
   async function save(status = draft.status) {
+    if (!writable || busy || outdated) return;
     setBusy(true);
     setMessage("저장 중…");
     try {
-      const result = await api.save(segment.id, { ...draft, status });
+      const payload = { ...draft, status };
+      const fingerprint = JSON.stringify(payload);
+      if (pending.current.key !== fingerprint)
+        pending.current = { key: fingerprint, id: crypto.randomUUID() };
+      const result = context
+        ? await api.saveRunSegment(
+            context,
+            segment.id,
+            payload,
+            pending.current.id,
+          )
+        : await api.save(segment.id, payload);
       onSaved(result);
+      onDirty(false);
       setDraft({
         text: result.text,
         speaker: result.speaker,
         status: result.status,
         revision: result.revision,
       });
-      localStorage.removeItem(draftKey);
+      pending.current = { key: "", id: "" };
+      try {
+        localStorage.removeItem(draftKey);
+      } catch {
+        /* 서버 저장은 완료됨 */
+      }
       setMessage("저장됨");
     } catch (error) {
       setMessage(
         error instanceof Error ? error.message : "저장 실패 · 초안 유지",
       );
+      if (error instanceof ApiError && error.status === 409 && onReload) {
+        try {
+          await onReload();
+        } catch {
+          /* 초안과 오류 안내 유지 */
+        }
+      }
     } finally {
       setBusy(false);
     }
@@ -76,7 +130,7 @@ function EditPanel({
           {time(segment.start_ms)}–{time(segment.end_ms)}
         </span>
       </div>
-      <h3>전사 후보</h3>
+      <h3>{context ? "제공자 원문" : "전사 후보"}</h3>
       <div className="candidates">
         {segment.candidates.map((c, i) => (
           <div className="candidate" key={c.provider}>
@@ -88,11 +142,26 @@ function EditPanel({
           </div>
         ))}
       </div>
+      {outdated && writable && (
+        <div className="error" role="alert">
+          <p>저장본이 바뀌었습니다. 초안을 유지했습니다.</p>
+          <p>
+            최신 저장본: {segment.speaker} · {segment.text}
+          </p>
+          <button
+            className="button secondary"
+            onClick={() => change({ revision: segment.revision })}
+          >
+            최신 저장본 확인 · 내 초안으로 검토
+          </button>
+        </div>
+      )}
       <label className="field">
         화자
         <input
           maxLength={30}
-          value={draft.speaker}
+          value={writable ? draft.speaker : segment.speaker}
+          disabled={!writable || busy}
           onChange={(e) => change({ speaker: e.target.value })}
         />
       </label>
@@ -101,14 +170,16 @@ function EditPanel({
         <textarea
           rows={4}
           maxLength={5000}
-          value={draft.text}
+          value={writable ? draft.text : segment.text}
+          disabled={!writable || busy}
           onChange={(e) => change({ text: e.target.value })}
         />
       </label>
       <label className="field">
         검토 상태
         <select
-          value={draft.status}
+          value={writable ? draft.status : segment.status}
+          disabled={!writable || busy}
           onChange={(e) =>
             change({ status: e.target.value as SegmentDraft["status"] })
           }
@@ -118,28 +189,121 @@ function EditPanel({
           <option value="UNRESOLVED">확인 불가능</option>
         </select>
       </label>
-      <div className="edit-actions">
-        <button
-          className="button secondary"
-          disabled={busy || !draft.speaker.trim()}
-          onClick={() => void save()}
-        >
-          <Save size={16} />
-          저장
-        </button>
-        <button
-          className="button primary"
-          disabled={busy || !draft.speaker.trim()}
-          onClick={() => void save("REVIEWED")}
-        >
-          <Check size={17} />
-          확인 완료
-        </button>
-      </div>
+      {writable && (
+        <div className="edit-actions">
+          <button
+            className="button secondary"
+            disabled={busy || outdated || !draft.speaker.trim()}
+            onClick={() => void save()}
+          >
+            <Save size={16} />
+            저장
+          </button>
+          <button
+            className="button primary"
+            disabled={busy || outdated || !draft.speaker.trim()}
+            onClick={() => void save("REVIEWED")}
+          >
+            <Check size={17} />
+            확인 완료
+          </button>
+        </div>
+      )}
       <p className="save-message" role="status">
-        {message || `저장본 · v${segment.revision}`}
+        {!writable ? "읽기 전용" : message || `저장본 · v${segment.revision}`}
       </p>
     </aside>
+  );
+}
+
+function RunHistory({
+  context,
+  version,
+}: {
+  context: ReviewContext;
+  version: number;
+}) {
+  const [open, setOpen] = useState(false);
+  const [items, setItems] = useState<ReviewEvent[]>([]);
+  const [next, setNext] = useState<number | null>(null);
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    let alive = true;
+    setLoading(true);
+    setError("");
+    void api
+      .runHistory(context)
+      .then((data) => {
+        if (alive) {
+          setItems(data.items);
+          setNext(data.next_offset);
+        }
+      })
+      .catch((e) => {
+        if (alive) setError(e.message);
+      })
+      .finally(() => {
+        if (alive) setLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [open, context.project_id, context.job_id, context.run_id, version]);
+  return (
+    <details
+      className="review-history settings-card"
+      onToggle={(e) => setOpen(e.currentTarget.open)}
+    >
+      <summary>수정 이력</summary>
+      {error && (
+        <p role="alert" className="error">
+          {error}
+        </p>
+      )}
+      {!loading && !items.length && <p>저장된 수정 이력이 없습니다.</p>}
+      {items.map((event) => (
+        <article key={event.id}>
+          <strong>
+            {event.editor_name} ·{" "}
+            {new Date(event.created_at).toLocaleString("ko-KR")}
+          </strong>
+          <p>
+            {event.segment_id} · v{event.before.revision} → v
+            {event.after.revision}
+          </p>
+          <p>
+            이전: {event.before.speaker} · {event.before.text} ·{" "}
+            {event.before.status}
+          </p>
+          <p>
+            이후: {event.after.speaker} · {event.after.text} ·{" "}
+            {event.after.status}
+          </p>
+        </article>
+      ))}
+      {loading && <p role="status">이력 불러오는 중…</p>}
+      {next !== null && (
+        <button
+          className="button secondary"
+          disabled={loading}
+          onClick={() => {
+            setLoading(true);
+            void api
+              .runHistory(context, next)
+              .then((data) => {
+                setItems((old) => [...old, ...data.items]);
+                setNext(data.next_offset);
+              })
+              .catch((e) => setError(e.message))
+              .finally(() => setLoading(false));
+          }}
+        >
+          이력 더 보기
+        </button>
+      )}
+    </details>
   );
 }
 
@@ -148,16 +312,70 @@ export default function TranscriptEditor({
   setTranscript,
   onClose,
   draftScope,
+  context,
+  onReload,
 }: {
   transcript: Transcript;
   setTranscript: (t: Transcript) => void;
   onClose: () => void;
   draftScope: string;
+  context?: ReviewContext;
+  onReload?: () => Promise<void>;
 }) {
-  const [selected, setSelected] = useState(transcript.segments[0].id);
+  const [selected, setSelected] = useState(transcript.segments[0]?.id || "");
   const [filter, setFilter] = useState("all");
   const [error, setError] = useState("");
-  const segment = transcript.segments.find((s) => s.id === selected)!;
+  const segment = transcript.segments.find((s) => s.id === selected);
+  const writable = transcript.writable !== false;
+  const [dirtyIds, setDirtyIds] = useState<Set<string>>(() => new Set());
+  const latest = useRef(transcript);
+  latest.current = transcript;
+  const [downloadLink, setDownloadLink] = useState<{
+    url: string;
+    filename: string;
+    format: string;
+  } | null>(null);
+  useEffect(
+    () => () => {
+      if (downloadLink) URL.revokeObjectURL(downloadLink.url);
+    },
+    [downloadLink?.url],
+  );
+  async function download(format: "txt" | "csv" | "json") {
+    setError("");
+    try {
+      const dirty =
+        writable &&
+        (dirtyIds.size > 0 ||
+          transcript.segments.some((s) => {
+            try {
+              const saved = JSON.parse(
+                localStorage.getItem(`sciencetalk-v2-${draftScope}-${s.id}`) ||
+                  "null",
+              );
+              return (
+                saved &&
+                (saved.text !== s.text ||
+                  saved.speaker !== s.speaker ||
+                  saved.status !== s.status)
+              );
+            } catch {
+              return false;
+            }
+          }));
+      if (dirty) {
+        setError("저장하지 않은 초안이 있습니다. 저장 후 내보내세요.");
+        return;
+      }
+      const receipt = context
+        ? await api.downloadRun(context, format)
+        : await api.download(format);
+      if (receipt)
+        setDownloadLink({ ...receipt, format: format.toUpperCase() });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "내보내기 실패");
+    }
+  }
   const reviewed = transcript.segments.filter(
     (s) => s.status === "REVIEWED",
   ).length;
@@ -179,23 +397,33 @@ export default function TranscriptEditor({
           <X size={17} />
           닫기
         </button>
+        {context && onReload && (
+          <button
+            className="button secondary"
+            onClick={() => void onReload().catch((e) => setError(e.message))}
+          >
+            저장본 새로고침
+          </button>
+        )}
       </div>
-      <p className="sample-note">합성 전사문 · 원본 음성 없음</p>
+      <p className="sample-note">
+        {context
+          ? "Cloudflare 실제 전사 · 단일 제공자 · 연구자 검토 필요"
+          : "합성 전사문 · 원본 음성 없음"}
+      </p>
       <div className="editor-toolbar">
         <div>
           <FileText size={18} />
-          <strong>샘플 전사문</strong>
+          <strong>{context ? "실제 전사문" : "샘플 전사문"}</strong>
           <span className="muted">{transcript.segments.length}개 구간</span>
         </div>
         <div className="export-controls">
-          <span>내보내기</span>
+          <span>저장본 내보내기</span>
           {(["txt", "csv", "json"] as const).map((format) => (
             <button
               key={format}
               className="button export"
-              onClick={() =>
-                void api.download(format).catch((e) => setError(e.message))
-              }
+              onClick={() => void download(format)}
             >
               <Download size={14} />
               {format.toUpperCase()}
@@ -203,6 +431,13 @@ export default function TranscriptEditor({
           ))}
         </div>
       </div>
+      {downloadLink && (
+        <p role="status">
+          <a href={downloadLink.url} download={downloadLink.filename}>
+            {downloadLink.format} 파일 받기
+          </a>
+        </p>
+      )}
       {error && (
         <p className="error" role="alert">
           {error}
@@ -234,15 +469,17 @@ export default function TranscriptEditor({
               ["all", "전체 발화"],
               ["disagreement", "모델 불일치"],
               ["unreviewed", "미확인"],
-            ].map(([id, label]) => (
-              <button
-                key={id}
-                className={filter === id ? "active" : ""}
-                onClick={() => setFilter(id)}
-              >
-                {label}
-              </button>
-            ))}
+            ]
+              .filter(([id]) => !context || id !== "disagreement")
+              .map(([id, label]) => (
+                <button
+                  key={id}
+                  className={filter === id ? "active" : ""}
+                  onClick={() => setFilter(id)}
+                >
+                  {label}
+                </button>
+              ))}
           </div>
           <div className="segment-list">
             {visible.map((s, i) => (
@@ -266,7 +503,9 @@ export default function TranscriptEditor({
                         ? "확인 불가"
                         : s.agreement === "DISAGREEMENT"
                           ? "검토 필요"
-                          : "AI 합의"}
+                          : s.agreement === "SINGLE_PROVIDER"
+                            ? "미확인"
+                            : "AI 합의"}
                   </span>
                 </div>
                 <p>{s.text}</p>
@@ -279,20 +518,42 @@ export default function TranscriptEditor({
             )}
           </div>
         </section>
-        <EditPanel
-          key={segment.id}
-          draftScope={draftScope}
-          segment={segment}
-          onSaved={(updated) =>
-            setTranscript({
-              ...transcript,
-              segments: transcript.segments.map((s) =>
-                s.id === updated.id ? updated : s,
-              ),
-            })
-          }
-        />
+        {segment && (
+          <EditPanel
+            key={segment.id}
+            draftScope={draftScope}
+            segment={segment}
+            context={context}
+            writable={writable}
+            onReload={onReload}
+            onDirty={(dirty) =>
+              setDirtyIds((previous) => {
+                const next = new Set(previous);
+                if (dirty) next.add(segment.id);
+                else next.delete(segment.id);
+                return next;
+              })
+            }
+            onSaved={(updated) => {
+              setError("");
+              const next = {
+                ...latest.current,
+                segments: latest.current.segments.map((s) =>
+                  s.id === updated.id ? updated : s,
+                ),
+              };
+              latest.current = next;
+              setTranscript(next);
+            }}
+          />
+        )}
       </div>
+      {context && (
+        <RunHistory
+          context={context}
+          version={transcript.segments.reduce((sum, s) => sum + s.revision, 0)}
+        />
+      )}
     </>
   );
 }

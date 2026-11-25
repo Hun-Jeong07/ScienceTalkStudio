@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
 import { api } from "../../services/api";
-import type { AudioJob, Project } from "../../types";
+import type { AudioJob, Project, ReviewContext } from "../../types";
 import TranscriptionPanel from "./TranscriptionPanel";
 
 const labels: Record<AudioJob["status"], string> = {
@@ -43,10 +43,12 @@ export default function UploadJobs({
   projects,
   uid,
   cloudflareEnabled = false,
+  onOpenReview,
 }: {
   projects: Project[];
   uid: string;
   cloudflareEnabled?: boolean;
+  onOpenReview?: (context: ReviewContext) => void;
 }) {
   const [projectId, setProjectId] = useState(
     () =>
@@ -362,6 +364,7 @@ export default function UploadJobs({
                 job={job}
                 writable={!!writable}
                 cloudflareEnabled={cloudflareEnabled}
+                onOpenReview={onOpenReview}
               />
             )}
             {job.status === "UPLOADING" && writable && (

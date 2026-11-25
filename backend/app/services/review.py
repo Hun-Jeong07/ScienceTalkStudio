@@ -1,0 +1,60 @@
+import hashlib
+import json
+
+from fastapi import HTTPException
+
+from app.providers.contracts import ProviderTranscript
+from app.repositories.review import ReviewRepository
+
+
+class ReviewService:
+    def __init__(self, transcription):
+        self.transcription = transcription
+        self.jobs = transcription.jobs
+        self.repo = ReviewRepository(transcription.repo)
+
+    def source(self, project_id, job_id, run_id, user, write=False):
+        project = self.jobs.access(project_id, user, write)
+        job = self.jobs.repo.get(project_id, job_id)
+        run = self.transcription.repo.get(project_id, job_id, run_id)
+        if run["mode"] != "live" or run["providers"]["cloudflare"]["status"] != "SUCCEEDED":
+            raise HTTPException(409, "완료된 실제 Cloudflare 결과를 선택하세요.")
+        result = self.transcription.read_result(run, "cloudflare")
+        if result.get("mode") != "live" or result.get("source_sha256") != run["source_sha256"] or job["sha256"] != run["source_sha256"]:
+            raise HTTPException(409, "전사 원본 참조를 확인할 수 없습니다.")
+        canonical = ProviderTranscript.model_validate(result["transcript"])
+        segments = [{"id": s.id, "start_ms": s.start_ms, "end_ms": s.end_ms, "timestamp_source": s.timestamp_source,
+                     "speaker": "화자 미지정", "original_text": s.text, "text": s.text,
+                     "candidates": [{"provider": "Cloudflare Whisper", "text": s.text}], "agreement": "SINGLE_PROVIDER",
+                     "status": "NEEDS_REVIEW", "revision": 1, "reviewed_by": None, "modified_by": None,
+                     "updated_at": None, "reasons": []} for s in canonical.segments]
+        return project, job, run, canonical, segments
+
+    def get(self, project_id, job_id, run_id, user):
+        project, job, run, canonical, segments = self.source(project_id, job_id, run_id, user)
+        saved = self.repo.segments(run)
+        source_hash = run["providers"]["cloudflare"]["result_sha256"]
+        return {"id": run_id, "project_id": project_id, "job_id": job_id, "run_id": run_id,
+                "mode": "live", "title": job["file_name"], "project_title": project["title"],
+                "writable": project["owner_uid"] == user.uid and user.role in {"admin", "researcher"} and not project["archived"],
+                "source": {"provider": canonical.provider, "model": canonical.model, "source_sha256": run["source_sha256"],
+                           "result_sha256": source_hash},
+                "segments": [self.repo.current(base, saved.get(base["id"]), source_hash) for base in segments], "edits": []}
+
+    def save(self, project_id, job_id, run_id, segment_id, payload, user):
+        _, _, run, _, segments = self.source(project_id, job_id, run_id, user, write=True)
+        base = next((s for s in segments if s["id"] == segment_id), None)
+        if base is None:
+            raise HTTPException(404, "발화를 찾을 수 없습니다.")
+        fingerprint = hashlib.sha256(json.dumps(payload.model_dump(mode="json", exclude={"request_id"}), ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+        return self.repo.save(run, base, payload, user, fingerprint)
+
+    def history(self, project_id, job_id, run_id, user, offset=0, limit=20):
+        _, _, run, _, _ = self.source(project_id, job_id, run_id, user)
+        return self.repo.history(run, offset, limit)
+
+    def export(self, project_id, job_id, run_id, user):
+        transcript = self.get(project_id, job_id, run_id, user)
+        transcript.pop("writable")
+        transcript["export_scope"] = "server_saved"
+        return transcript

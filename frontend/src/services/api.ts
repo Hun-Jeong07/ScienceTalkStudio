@@ -12,6 +12,8 @@ import type {
   SegmentDraft,
   System,
   Transcript,
+  ReviewContext,
+  ReviewEvent,
 } from "../types";
 import { getToken } from "./auth-token";
 const base = (import.meta.env.VITE_API_BASE_URL || "").replace(/\/$/, "");
@@ -56,7 +58,43 @@ async function request<T>(path: string, init: RequestInit = {}) {
   return (await response(path, init)).json() as Promise<T>;
 }
 const body = (data: unknown) => JSON.stringify(data);
+const reviewPath = (run: ReviewContext) =>
+  `/api/v1/projects/${encodeURIComponent(run.project_id)}/jobs/${encodeURIComponent(run.job_id)}/runs/${encodeURIComponent(run.run_id)}/transcript`;
+async function downloadFile(
+  path: string,
+  filename: string,
+): Promise<{ url: string; filename: string } | undefined> {
+  const result = await response(path);
+  const url = URL.createObjectURL(await result.blob());
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  return { url, filename };
+}
 export const api = {
+  runTranscript: (run: ReviewContext) => request<Transcript>(reviewPath(run)),
+  saveRunSegment: (
+    run: ReviewContext,
+    segmentId: string,
+    draft: SegmentDraft,
+    requestId: string,
+  ) =>
+    request<Segment>(
+      `${reviewPath(run)}/segments/${encodeURIComponent(segmentId)}`,
+      { method: "PATCH", body: body({ ...draft, request_id: requestId }) },
+    ),
+  runHistory: (run: ReviewContext, offset = 0) =>
+    request<{ items: ReviewEvent[]; next_offset: number | null }>(
+      `${reviewPath(run)}/history?offset=${offset}`,
+    ),
+  downloadRun: (run: ReviewContext, format: "txt" | "csv" | "json") =>
+    downloadFile(
+      `${reviewPath(run)}/export?format=${format}`,
+      `sciencetalk-${run.run_id}.${format}`,
+    ),
   createCloudflareRun: (job: AudioJob, requestId: string) =>
     request<TranscriptionRun>(
       `/api/v1/projects/${encodeURIComponent(job.project_id)}/jobs/${job.id}/runs/cloudflare`,
@@ -192,12 +230,9 @@ export const api = {
       { method: "PATCH", body: body(draft) },
     ),
   async download(format: "txt" | "csv" | "json") {
-    const result = await response(`/api/v1/exports/demo?format=${format}`);
-    const url = URL.createObjectURL(await result.blob());
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `sciencetalk-mock.${format}`;
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    return downloadFile(
+      `/api/v1/exports/demo?format=${format}`,
+      `sciencetalk-mock.${format}`,
+    );
   },
 };

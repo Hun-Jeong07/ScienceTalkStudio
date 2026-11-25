@@ -9,15 +9,23 @@ def safe_cell(value: str) -> str:
 
 
 def export_transcript(transcript, format: str) -> tuple[str, str]:
+    mode = transcript.get("mode", "mock")
+    def seconds(value):
+        return "" if value is None else value / 1000
+
+    def stamp(value):
+        return "시간 미상" if value is None else f"{value/1000:.1f}"
     if format == "json":
         return json.dumps(transcript, ensure_ascii=False, indent=2), "application/json"
     if format == "txt":
-        lines = ["[MOCK · 합성 전사문 · 실제 음성 인식 결과 아님]"]
-        lines += [f"[{s['start_ms']/1000:.1f}–{s['end_ms']/1000:.1f}] {s['speaker']}: {s['text']}" for s in transcript["segments"]]
+        lines = ["[MOCK · 합성 전사문 · 실제 음성 인식 결과 아님]" if mode == "mock" else "[LIVE · Cloudflare 전사 · 연구자 확인 별도]", *([transcript["title"]] if mode == "live" else [])]
+        lines += [f"[{stamp(s['start_ms'])}–{stamp(s['end_ms'])}] {s['speaker']}: {s['text']}" + (f" [{s['status']}]" if mode == "live" else "") for s in transcript["segments"]]
         return "\n".join(lines), "text/plain"
     stream = io.StringIO(newline="")
     writer = csv.writer(stream)
-    writer.writerow(["start_time", "end_time", "speaker", "transcript", "verification_status", "reviewed_by", "mode"])
+    extra = ["segment_id", "revision", "original_transcript", "timestamp_source", "run_id"] if mode == "live" else []
+    writer.writerow(["start_time", "end_time", "speaker", "transcript", "verification_status", "reviewed_by", "mode", *extra])
     for s in transcript["segments"]:
-        writer.writerow([s["start_ms"]/1000, s["end_ms"]/1000, safe_cell(s["speaker"]), safe_cell(s["text"]), s["status"], s["reviewed_by"] or "", "mock"])
+        values = [safe_cell(s["id"]), s["revision"], safe_cell(s["original_text"]), s.get("timestamp_source", "unknown"), transcript["id"]] if mode == "live" else []
+        writer.writerow([seconds(s["start_ms"]), seconds(s["end_ms"]), safe_cell(s["speaker"]), safe_cell(s["text"]), s["status"], safe_cell(s["reviewed_by"] or ""), mode, *values])
     return "\ufeff" + stream.getvalue(), "text/csv"

@@ -77,8 +77,38 @@ def test_auth_approval_firestore_projects_and_isolation(tmp_path):
     assert recovered.post(runs,headers=outsider,json={"request_id":str(uuid4()),"scenario":"success"}).status_code == 404
     assert recovered.get(jobs,headers=outsider).status_code == 200
     assert recovered.post(f"{jobs}/{jid}/cancel",headers=outsider).status_code == 404
+    # 실제 모드 경로를 가짜 HTTP 응답으로 완료하고 수정본/이력 트랜잭션을 SDK로 검증한다.
+    from pydantic import SecretStr
+    from app.providers.contracts import normalize
+    settings.asr_mode="cloudflare"
+    settings.cloudflare_account_id="a"*32
+    settings.cloudflare_api_token=SecretStr("emulator-test-only")
+    raw={"success":True,"result":{"text":"어, 3 kg이 아니야.","segments":[{"text":"어, 3 kg이 아니야.","start":0,"end":1}]}}
+    recovered_app.state.transcription.live.call=lambda _: (raw, normalize("cloudflare","test",raw))
+    live=recovered.post(runs+"/cloudflare",headers=researcher,json={"request_id":str(uuid4()),"consent":"cloudflare_authorized_non_student"})
+    assert live.status_code == 202
+    live_id=live.json()["id"]
+    for marker in recovered_app.state.jobs.storage.root.glob("*/runs/*/queue.json"):
+        recovered_app.state.transcription.process_one(marker)
+    review=f"{runs}/{live_id}/transcript"
+    source=recovered.get(review,headers=researcher).json()
+    segment=source["segments"][0]
+    payload={"request_id":str(uuid4()),"revision":1,"text":"  어, 3 kg이 아니야.  ","speaker":"화자 A","status":"REVIEWED"}
+    saved=recovered.patch(f"{review}/segments/{segment['id']}",headers=researcher,json=payload)
+    assert saved.status_code == 200 and saved.json()["revision"] == 2
+    assert recovered.patch(f"{review}/segments/{segment['id']}",headers=researcher,json=payload).json() == saved.json()
+    review_restarted=TestClient(create_app(settings))
+    assert review_restarted.get(review,headers=researcher).json()["segments"][0] == saved.json()
+    assert len(review_restarted.get(review+"/history",headers=researcher).json()["items"]) == 1
+    exported=review_restarted.get(review+"/export?format=json",headers=researcher).json()
+    assert exported["segments"][0]["text"] == payload["text"] and exported["segments"][0]["original_text"] == segment["text"]
+    assert exported["source"]["result_sha256"] == source["source"]["result_sha256"]
+    assert review_restarted.get(review,headers=outsider).json()["writable"] is False
+    assert review_restarted.patch(f"{review}/segments/{segment['id']}",headers=outsider,json=payload).status_code == 404
     assert client.get("/api/v1/me",headers={"Authorization":"Bearer mock-admin"}).status_code == 401
     assert client.patch(f"/api/v1/admin/users/{uid}",json={"role":"pending"},headers=admin).status_code == 200
     assert client.get(f"/api/v1/projects/{pid}",headers=researcher).status_code == 403
     assert client.get(f"{jobs}/{jid}/audio",headers=researcher).status_code == 403
     assert recovered.get(f"{runs}/{rid}/results/cloudflare",headers=researcher).status_code == 403
+    assert review_restarted.get(review,headers=researcher).status_code == 403
+    assert review_restarted.get(review+"/export",headers=researcher).status_code == 403

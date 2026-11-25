@@ -6,6 +6,7 @@ import type {
   ProviderResult,
   RunScenario,
   TranscriptionRun,
+  ReviewContext,
 } from "../../types";
 
 const names: Record<ProviderKey, string> = {
@@ -42,10 +43,12 @@ export default function TranscriptionPanel({
   job,
   writable,
   cloudflareEnabled = false,
+  onOpenReview,
 }: {
   job: AudioJob;
   writable: boolean;
   cloudflareEnabled?: boolean;
+  onOpenReview?: (context: ReviewContext) => void;
 }) {
   const [open, setOpen] = useState(() => hashParams().get("job") === job.id);
   const [runs, setRuns] = useState<TranscriptionRun[]>([]);
@@ -348,6 +351,22 @@ export default function TranscriptionPanel({
                       </button>
                     ))}
                   </div>
+                  {run.mode === "live" &&
+                    run.providers.cloudflare.status === "SUCCEEDED" &&
+                    onOpenReview && (
+                      <button
+                        className="button primary"
+                        onClick={() =>
+                          onOpenReview({
+                            project_id: job.project_id,
+                            job_id: job.id,
+                            run_id: run.id,
+                          })
+                        }
+                      >
+                        편집기에서 열기
+                      </button>
+                    )}
                   {run.providers[provider].inherited &&
                     run.providers[provider].status === "SUCCEEDED" && (
                       <p className="muted">이전 성공 결과 유지</p>

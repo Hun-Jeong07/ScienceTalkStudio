@@ -1,6 +1,6 @@
 # ScienceTalk Studio
 
-과학 교실 담화 전사·검토 도구. **Cloudflare Whisper 실제 전사 연결**을 구현했습니다. Google 인증과 작업·실행 메타데이터는 실제 Firebase, 원본 음성과 제공자별 결과 파일은 현재 서버의 비공개 디스크를 사용합니다. Firebase Spark와 Cloudflare Workers Free를 유지하며 Google STT·OpenRouter는 미연결입니다.
+과학 교실 담화 전사·검토 도구. **Cloudflare 실제 전사 → 편집 → Firestore 수정 저장 → TXT·CSV·JSON 내보내기**를 구현했습니다. 인증·작업·수정본·이력은 실제 Firebase, 원본 음성과 제공자 응답은 서버 비공개 디스크에 보존합니다. Firebase Spark와 Cloudflare Workers Free를 유지하며 Google STT·OpenRouter는 미연결입니다.
 
 ## 기능
 
@@ -16,7 +16,7 @@
 
 GCS·Cloud Tasks·Google STT·OpenRouter 실제 호출·파형·ROVER·비용 정산·운영 배포는 후속 단계입니다. 모의 실행과 편집기의 기존 전사 샘플은 합성 데이터이며 실제 결과와 별개입니다.
 
-실제 전사는 **음성·작업 → 업로드 완료 항목 → 전사·결과**에서 Cloudflare 전송 확인 후 시작합니다. 원본 발화를 교정하지 않으며 결과는 연구자 검토가 필요합니다. 실제 결과를 기존 샘플 편집기에 자동 연결하지는 않았습니다. 설정·한도·복구 경계는 [Cloudflare 연결 안내](docs/cloudflare-live.md)를 참조하세요.
+실제 전사는 **음성·작업 → 업로드 완료 항목 → 전사·결과**에서 Cloudflare 전송 확인 후 시작합니다. 완료 결과의 **편집기에서 열기**로 원문과 수정본을 비교하고, 저장/확인 완료 후 저장본을 내보냅니다. 단일 제공자를 AI 합의로 표시하지 않습니다. 설정·한도는 [Cloudflare 연결 안내](docs/cloudflare-live.md), 저장·충돌·내보내기는 [실제 편집 안내](docs/live-review.md)를 참조하세요.
 
 업로드 완료된 작업에서 **모의 전사·결과**를 열어 정상·불일치·부분 실패·전체 실패·미확정 시나리오를 실행할 수 있습니다. 모의 실행은 업로드 음성을 읽지 않으며 외부 ASR 호출은 0회입니다. 원본 응답은 덮어쓰지 않고 SHA-256으로 확인합니다. 자세한 저장 경계와 미구현 범위는 [Phase 4 안내](docs/phase4-transcription.md)를 참조하세요.
 

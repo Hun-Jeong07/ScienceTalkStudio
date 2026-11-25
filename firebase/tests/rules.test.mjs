@@ -88,6 +88,19 @@ test("전사 실행과 결과 참조는 브라우저 직접 접근을 거부한�
     await assertFails(setDoc(ref, { status: "SUCCEEDED", mode: "live" }));
   }
 });
+test("수정본과 감사 이력도 브라우저 직접 읽기와 쓰기를 거부한다", async () => {
+  for (const kind of ["segments", "edits"]) {
+    const parts = ["projects", "p1", "jobs", "job1", "runs", "run1", kind, "entry1"];
+    await env.withSecurityRulesDisabled(async (context) => {
+      await setDoc(doc(context.firestore(), ...parts), {text: "합성 발화", revision: 2});
+    });
+    for (const uid of ["owner", "member", "admin"]) {
+      const ref = doc(env.authenticatedContext(uid).firestore(), ...parts);
+      await assertFails(getDoc(ref));
+      await assertFails(setDoc(ref, {text: "changed", revision: 3}));
+    }
+  }
+});
 test("비로그인과 승인 대기는 프로젝트를 읽을 수 없다", async () => {
   await assertFails(
     getDoc(doc(env.unauthenticatedContext().firestore(), "projects", "p1")),

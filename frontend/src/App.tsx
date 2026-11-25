@@ -16,9 +16,10 @@ import { api } from "./services/api";
 import { AuthProvider, useAuth } from "./features/auth/AuthProvider";
 import ProjectDialog from "./features/projects/ProjectDialog";
 import AdminPanel from "./features/admin/AdminPanel";
-import type { Project, System, Transcript } from "./types";
+import type { Project, ReviewContext, System, Transcript } from "./types";
 import TranscriptEditor from "./components/TranscriptEditor";
 import UploadJobs from "./features/uploads/UploadJobs";
+import RunReview from "./features/uploads/RunReview";
 
 type Page = "projects" | "uploads" | "review" | "system" | "guide" | "admin";
 const roles = {
@@ -30,8 +31,43 @@ const roles = {
 function Workspace() {
   const auth = useAuth();
   const [page, setPage] = useState<Page>(() =>
-    window.location.hash.startsWith("#uploads") ? "uploads" : "projects",
+    window.location.hash.startsWith("#uploads")
+      ? "uploads"
+      : window.location.hash.startsWith("#review?")
+        ? "review"
+        : "projects",
   );
+  const [reviewContext, setReviewContext] = useState<ReviewContext | null>(
+    () => {
+      if (!window.location.hash.startsWith("#review?")) return null;
+      const params = new URLSearchParams(window.location.hash.split("?")[1]);
+      const project_id = params.get("project"),
+        job_id = params.get("job"),
+        run_id = params.get("run");
+      return project_id && job_id && run_id
+        ? { project_id, job_id, run_id }
+        : null;
+    },
+  );
+  function openReview(context: ReviewContext) {
+    setReviewContext(context);
+    window.history.replaceState(
+      null,
+      "",
+      `#review?${new URLSearchParams({ project: context.project_id, job: context.job_id, run: context.run_id })}`,
+    );
+    setPage("review");
+  }
+  function closeReview() {
+    if (reviewContext) {
+      window.history.replaceState(
+        null,
+        "",
+        `#uploads?${new URLSearchParams({ project: reviewContext.project_id, job: reviewContext.job_id, run: reviewContext.run_id })}`,
+      );
+      setPage("uploads");
+    } else setPage("projects");
+  }
   const [projects, setProjects] = useState<Project[]>([]);
   const [total, setTotal] = useState(0);
   const [archived, setArchived] = useState(false);
@@ -51,12 +87,12 @@ function Workspace() {
       const [p, s, t] = await Promise.all([
         api.projects(archived),
         api.system(),
-        api.transcript(),
+        reviewContext ? Promise.resolve(null) : api.transcript(),
       ]);
       setProjects(p.items);
       setTotal(p.total);
       setSystem(s);
-      setTranscript(t);
+      if (t) setTranscript(t);
     } catch (e) {
       setError(e instanceof Error ? e.message : "불러오지 못했습니다.");
     } finally {
@@ -74,6 +110,12 @@ function Workspace() {
   ];
   useEffect(() => {
     if (page !== "uploads" && window.location.hash.startsWith("#uploads"))
+      window.history.replaceState(null, "", "#");
+    if (
+      page !== "review" &&
+      page !== "uploads" &&
+      window.location.hash.startsWith("#review?")
+    )
       window.history.replaceState(null, "", "#");
   }, [page]);
   if (user.role === "admin")
@@ -338,8 +380,20 @@ function Workspace() {
                     </div>
                     <button
                       className="button secondary"
-                      disabled={!transcript}
-                      onClick={() => setPage("review")}
+                      disabled={loading}
+                      onClick={() => {
+                        setReviewContext(null);
+                        window.history.replaceState(null, "", "#");
+                        if (transcript) setPage("review");
+                        else
+                          void api
+                            .transcript()
+                            .then((data) => {
+                              setTranscript(data);
+                              setPage("review");
+                            })
+                            .catch((e) => setError(e.message));
+                      }}
                     >
                       검토하기
                     </button>
@@ -354,17 +408,37 @@ function Workspace() {
                     system?.external_calls_enabled === true &&
                     system.mode === "cloudflare"
                   }
+                  onOpenReview={openReview}
                 />
               )}
-              {page === "review" && transcript && (
-                <TranscriptEditor
-                  key={`${auth.mode}-${user.uid}`}
-                  draftScope={`${auth.mode}-${user.uid}`}
-                  transcript={transcript}
-                  setTranscript={setTranscript}
-                  onClose={() => setPage("projects")}
+              {page === "review" && reviewContext && (
+                <RunReview
+                  key={`${auth.mode}-${user.uid}-${reviewContext.run_id}`}
+                  context={reviewContext}
+                  uid={user.uid}
+                  authMode={auth.mode}
+                  onClose={closeReview}
                 />
               )}
+              {page === "review" &&
+                !reviewContext &&
+                window.location.hash.startsWith("#review?") && (
+                  <p role="alert" className="error">
+                    전사 링크를 확인하세요.
+                  </p>
+                )}
+              {page === "review" &&
+                !reviewContext &&
+                !window.location.hash.startsWith("#review?") &&
+                transcript && (
+                  <TranscriptEditor
+                    key={`${auth.mode}-${user.uid}`}
+                    draftScope={`${auth.mode}-${user.uid}`}
+                    transcript={transcript}
+                    setTranscript={setTranscript}
+                    onClose={() => setPage("projects")}
+                  />
+                )}
               {page === "system" && (
                 <>
                   <div className="page-heading">

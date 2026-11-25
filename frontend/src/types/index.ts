@@ -25,13 +25,14 @@ export interface Member {
 }
 export interface Segment {
   id: string;
-  start_ms: number;
-  end_ms: number;
+  start_ms: number | null;
+  end_ms: number | null;
+  timestamp_source?: string;
   speaker: string;
   text: string;
   original_text: string;
   candidates: { provider: string; text: string }[];
-  agreement: "AGREED" | "DISAGREEMENT";
+  agreement: "AGREED" | "DISAGREEMENT" | "SINGLE_PROVIDER";
   status: "NEEDS_REVIEW" | "REVIEWED" | "UNRESOLVED";
   revision: number;
   reviewed_by: string | null;
@@ -40,9 +41,33 @@ export interface Segment {
 export interface Transcript {
   id: string;
   title: string;
-  mode: "mock";
+  mode: "mock" | "live";
+  project_id?: string;
+  job_id?: string;
+  run_id?: string;
+  writable?: boolean;
+  source?: {
+    provider: string;
+    model: string;
+    source_sha256: string;
+    result_sha256: string;
+  };
   segments: Segment[];
   edits: unknown[];
+}
+export interface ReviewContext {
+  project_id: string;
+  job_id: string;
+  run_id: string;
+}
+export interface ReviewEvent {
+  id: string;
+  segment_id: string;
+  editor_name: string;
+  editor_uid: string;
+  created_at: string;
+  before: Segment;
+  after: Segment;
 }
 export interface System {
   mode: "mock" | "cloudflare";
