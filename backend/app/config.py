@@ -15,7 +15,10 @@ class Settings(BaseSettings):
         env_file=BACKEND_ROOT / ".env", env_file_encoding="utf-8", extra="ignore"
     )
     app_env: Literal["local", "test", "production"] = "local"
-    asr_mode: Literal["mock"] = "mock"
+    asr_mode: Literal["mock", "cloudflare"] = "mock"
+    cloudflare_daily_call_limit: int = Field(default=240, ge=1, le=240)
+    cloudflare_daily_audio_seconds: int = Field(default=7200, ge=1, le=7200)
+    ffmpeg_path: str = "ffmpeg"
     auth_mode: Literal["mock", "emulator", "firebase"] = "mock"
     firebase_auth_emulator_host: str = ""
     firestore_emulator_host: str = ""
@@ -44,6 +47,12 @@ class Settings(BaseSettings):
     def prevent_mock_deployment(self):
         if self.app_env == "production":
             raise ValueError("운영 배포 검증 전에는 로컬에서만 실행합니다.")
+        if self.asr_mode == "cloudflare":
+            import re
+            if self.auth_mode != "firebase" and self.app_env != "test":
+                raise ValueError("실제 Cloudflare 전사는 Firebase 인증 모드에서만 실행합니다.")
+            if not re.fullmatch(r"[a-fA-F0-9]{32}", self.cloudflare_account_id) or not self.cloudflare_api_token.get_secret_value().strip():
+                raise ValueError("Cloudflare 계정 ID와 서버 토큰을 설정하세요.")
         if "*" in self.allowed_origins:
             raise ValueError("CORS에는 명시적인 로컬 출처를 지정하세요.")
         if self.auth_mode == "firebase":

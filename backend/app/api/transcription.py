@@ -4,9 +4,14 @@ from fastapi import APIRouter, Depends, Request
 
 from app.api.projects import approved_user
 from app.schemas.models import User
-from app.schemas.transcription import ProviderKey, RunInput, TranscriptionRun
+from app.schemas.transcription import LiveRunInput, ProviderKey, RunInput, TranscriptionRun
 
-router = APIRouter(prefix="/api/v1/projects/{project_id}/jobs/{job_id}/runs", tags=["mock transcription"])
+router = APIRouter(prefix="/api/v1/projects/{project_id}/jobs/{job_id}/runs", tags=["transcription"])
+
+
+@router.post("/cloudflare", response_model=TranscriptionRun, status_code=202)
+def cloudflare(project_id: str, job_id: UUID, payload: LiveRunInput, request: Request, user: User = Depends(approved_user)):
+    return request.app.state.transcription.live.create(project_id, str(job_id), payload, user)
 
 
 @router.post("", response_model=TranscriptionRun, status_code=202)

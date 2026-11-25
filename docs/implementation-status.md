@@ -1,6 +1,18 @@
 # 개발 상태
 
-업데이트: 2026-11-25. **Phase 4 모의 전사 실행·결과 저장과 독립 REST 어댑터 준비 구현. 실제 ASR은 미연결. 음성·결과 파일은 서버 비공개 디스크, 작업·실행 메타데이터는 실제 Firestore. Spark 유지.**
+업데이트: 2026-11-25. **Cloudflare Whisper 실제 연결·전사·결과 저장 검증 완료. Firebase Spark와 Cloudflare Workers Free 유지. Google STT·OpenRouter 실제 호출은 미연결.**
+
+## Cloudflare 실제 연결 변경과 검증
+
+- 명시적 실제 전사 API·Cloudflare 전송 확인 UI. 서버 키는 Git 제외 환경 파일에만 있고 클라이언트로 반환하지 않음. 실제 Firebase 인증·승인된 소유자만 접수, 공유자 조회·관리자 우회 금지 유지.
+- 30초 고정 WAV 분할(중첩 0), 원본 해시·시간 오프셋, 조각 응답과 최종 원본 응답 불변 저장. 진행 상태는 Firestore, 파일은 비공개 서버 디스크. 기존 샘플 편집기에는 자동 연결하지 않음.
+- 전송 의도·일일 예약을 먼저 저장. 결과 파일은 복구 시 재사용하고 접수 미확정은 UNKNOWN으로 종료하여 자동 재호출 금지. 기본 UTC 일일 240회/7,200초 한도. 실제 청구액은 null이며 로컬 한도가 청구 보장/공유 계정 전체 사용량은 아님.
+- 실제 Cloudflare Workers Free($0) 대시보드를 읽기 전용 확인. Firebase Spark·결제 계정·VM·IAM·배포·다른 클라우드 자원 변경 없음.
+- 약 9.8초의 Windows 한국어 TTS 합성 WAV를 브라우저로 업로드하고 실제 호출 1회 성공. '안녕하세요… 물체의 질량은 3kg입니다.' 결과 표시. 실제 전사 세그먼트 2개, Google/OpenRouter SKIPPED 확인.
+- 독립 SDK에서 실제 Firestore SUCCEEDED/live·소유자·원본 SHA와 최종 결과 SHA-256 일치 검증. 실제 결과 API의 비로그인·Mock 토큰은 각각 401. 재시작 후 저장된 결과 복원 검증.
+- 백엔드 **83개**, 프런트엔드 **25개**, Rules **9개**, Firebase SDK+Emulator 통합 **1개** 통과(총 **118개**), TypeScript/Vite 빌드. 테스트 환경은 실제 HTTP 실행기를 차단하며 키가 있어도 외부 ASR을 호출하지 않음.
+
+긴 음성 분할은 오프라인 전송 테스트까지이며 실제 긴 녹음·인식 정확도·화자 분리·데이터 처리 지역·학생 자료 사용 승인은 미검증입니다. 상세: `cloudflare-live.md`.
 
 ## Phase 4 변경과 검증
 
@@ -75,7 +87,7 @@ React/TypeScript/Vite, FastAPI, `/health`, OpenAPI, 입력 검증, 명시 CORS, 
 - 외부 운영 배포는 미완료. production 기동 차단 유지. 현재 실제 Firebase를 사용하는 로컬 개발 서버입니다.
 - Google Cloud CLI는 공식 아카이브와 SHA-256 검증 후 작업 폴더에 준비했습니다. ADC 연결 완료. 서비스 계정 JSON 비밀키와 Google Cloud IAM 역할 변경은 없습니다.
 - 실제 다중 Google 계정의 공유/철회는 미검증이며 해당 권한은 Emulator 테스트로 확인했습니다.
-- GCS·Cloud Tasks·실제 ASR 연결·ROVER·VAD·파형·오디오 재생 UI·비용 예약/정산·완료 원본의 보존/삭제 정책은 후속 단계. 세 REST 어댑터는 준비 코드와 오프라인 계약 검증까지 완료.
+- GCS·Cloud Tasks·Google STT/OpenRouter 실제 연결·ROVER·VAD·파형·오디오 재생 UI·비용 예약/정산·보존/삭제 정책은 후속 단계. Cloudflare 단독 실제 전사만 연결.
 - Spark 유지 범위의 로컬 서버 업로드입니다. 디스크를 다른 서버에 복사하지 않으면 Firestore의 작업 문서만으로 원본을 복원할 수 없습니다. 운영 객체 저장소·백업·데이터 암호화·배포는 미구현입니다.
 - 편집기 기존 합성 샘플·수정본은 Firebase 인증 모드에서도 개발 PC 로컬 JSON에 저장. 이번 모의 실행 메타데이터는 Firestore, 원본/정규화 결과 파일은 비공개 디스크이며 편집기와 자동 연동하지 않음.
 - 프로젝트 목록 API는 페이지 단위이고 현재 UI 검색은 불러온 프로젝트 범위에서 동작합니다.
@@ -86,7 +98,7 @@ React/TypeScript/Vite, FastAPI, `/health`, OpenAPI, 입력 검증, 명시 CORS, 
 
 ## 다음 단계
 
-1. Phase 4 실제 연결: 제공자 계정·정책·예산 확인, 실제 음성 분할·원본 응답 저장 연결과 다중 제공자 실행 검증. 유료 호출은 별도 승인 후 진행. 현재는 모의 실행과 오프라인 계약 테스트까지 완료.
+1. Phase 4 나머지 제공자 연결: Google STT/OpenRouter의 계정·정책·예산과 Spark 유지 경계를 확인한 뒤 진행. Cloudflare 실제 단독 호출·저장만 검증했으며 다중 실제 제공자 합의는 아직 불가.
 2. GCS·Cloud Tasks 등의 운영 인프라는 요금제 유지 조건과 충돌하므로 현재 연결하지 않음. 후속 승인 전 자동 전환하지 않음.
 
 학생 녹음이나 비밀키를 개발 테스트나 GitHub에 넣지 않습니다. 유료 API·배포·기존 VM 변경은 수행하지 않았습니다.

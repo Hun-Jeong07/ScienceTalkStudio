@@ -1,6 +1,6 @@
 # 단계별 구현 계획
 
-현재 Phase 2의 실제 Firebase 연결과 Phase 3의 업로드·작업 저장, Phase 4의 모의 실행·불변 결과 저장·부분 재시도를 구현했습니다. 세 제공자 REST 어댑터와 분할 유틸리티는 오프라인 검증까지 완료했고 실제 호출에는 연결하지 않았습니다. Spark 유지로 GCS·Cloud Tasks·운영 배포는 유보했습니다. 구체적 검증과 한계는 `implementation-status.md`, `phase4-transcription.md`를 참조합니다.
+현재 Phase 2 실제 Firebase, Phase 3 업로드·작업 저장, Phase 4 모의 실행과 Cloudflare 단독 실제 전사·불변 결과 저장을 구현했습니다. Google/OpenRouter 어댑터는 오프라인 검증까지입니다. Spark 유지로 GCS·Cloud Tasks·운영 배포는 유보했습니다. 구체적 검증과 한계는 `implementation-status.md`, `cloudflare-live.md`를 참조합니다.
 
 한 번에 전체 기능을 구현하지 않고 각 단계의 동작을 검증합니다.
 

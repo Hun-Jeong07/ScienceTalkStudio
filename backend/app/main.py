@@ -45,7 +45,7 @@ def create_app(settings: Settings | None = None, repository=None, identity=None)
             transcription.stop()
             jobs.stop()
 
-    api = FastAPI(title="ScienceTalk Studio", version="0.4.0", description="인증·업로드·모의 전사 API", lifespan=lifespan)
+    api = FastAPI(title="ScienceTalk Studio", version="0.5.0", description="인증·업로드·Cloudflare 전사 API", lifespan=lifespan)
     api.state.settings = settings
     api.state.repo = repo
     api.state.identity = identity
@@ -68,14 +68,15 @@ def create_app(settings: Settings | None = None, repository=None, identity=None)
 
     @api.get("/health")
     def health():
-        return {"status": "ok", "service": "sciencetalk-api", "mode": "mock", "auth_mode": settings.auth_mode, "version": "0.4.0"}
+        return {"status": "ok", "service": "sciencetalk-api", "mode": settings.asr_mode, "auth_mode": settings.auth_mode, "version": "0.5.0"}
 
     @api.get("/api/v1/system")
     def system(user: User = Depends(approved_user)):
         status = "mock" if settings.auth_mode == "mock" else "emulator" if settings.auth_mode == "emulator" else "connected"
-        return {"mode": "mock", "auth_mode": settings.auth_mode, "external_calls_enabled": False, "monthly_budget_krw": settings.monthly_budget_krw,
+        return {"mode": settings.asr_mode, "auth_mode": settings.auth_mode, "external_calls_enabled": settings.asr_mode == "cloudflare", "monthly_budget_krw": settings.monthly_budget_krw,
                 "services": [{"name": "Firebase Authentication", "status": status}, {"name": "Cloud Firestore", "status": status}, {"name": "서버 음성 저장소", "status": "connected"},
-                             *[{"name": name, "status": "not_connected"} for name in ["Google Cloud Storage", "Cloud Tasks", "Cloudflare Whisper", "Google STT V2", "OpenRouter Qwen"]]]}
+                             {"name": "Cloudflare Whisper", "status": "configured" if settings.asr_mode == "cloudflare" else "not_connected"},
+                             *[{"name": name, "status": "not_connected"} for name in ["Google Cloud Storage", "Cloud Tasks", "Google STT V2", "OpenRouter Qwen"]]]}
 
     @api.post("/api/v1/jobs", status_code=501)
     def start_job(user: User = Depends(approved_user)):

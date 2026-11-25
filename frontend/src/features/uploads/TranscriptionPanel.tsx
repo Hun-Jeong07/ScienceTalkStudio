@@ -21,6 +21,7 @@ const states = {
   FAILED: "실패",
   UNKNOWN: "미확정",
   CANCELLED: "취소",
+  SKIPPED: "미연결",
 };
 const runStates = {
   QUEUED: "대기",
@@ -32,15 +33,19 @@ const runStates = {
 };
 const active = (run?: TranscriptionRun) =>
   !!run && ["QUEUED", "RUNNING"].includes(run.status);
+const runLabel = (run: TranscriptionRun) =>
+  `${run.mode === "live" ? "실제" : "모의"} · ${run.status === "SUCCEEDED" ? "완료" : runStates[run.status]}`;
 const hashParams = () =>
   new URLSearchParams(window.location.hash.split("?")[1]);
 
 export default function TranscriptionPanel({
   job,
   writable,
+  cloudflareEnabled = false,
 }: {
   job: AudioJob;
   writable: boolean;
+  cloudflareEnabled?: boolean;
 }) {
   const [open, setOpen] = useState(() => hashParams().get("job") === job.id);
   const [runs, setRuns] = useState<TranscriptionRun[]>([]);
@@ -55,6 +60,8 @@ export default function TranscriptionPanel({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const pending = useRef({ key: "", id: "" });
+  const liveRequest = useRef("");
+  const [externalConsent, setExternalConsent] = useState(false);
   const run = runs.find((item) => item.id === selected);
   const status = run?.providers[provider].status;
   const inProgress = runs.some(active);
@@ -167,6 +174,21 @@ export default function TranscriptionPanel({
       setBusy(false);
     }
   }
+  async function startLive() {
+    if (!externalConsent || !writable || busy || inProgress) return;
+    setBusy(true);
+    setError("");
+    if (!liveRequest.current) liveRequest.current = crypto.randomUUID();
+    try {
+      replace(await api.createCloudflareRun(job, liveRequest.current));
+      liveRequest.current = "";
+      setExternalConsent(false);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "실제 전사 접수 실패");
+    } finally {
+      setBusy(false);
+    }
+  }
   return (
     <section className="transcription-panel">
       <button
@@ -184,13 +206,34 @@ export default function TranscriptionPanel({
           setOpen((previous) => !previous);
         }}
       >
-        {open ? "모의 결과 닫기" : "모의 전사·결과"}
+        {open
+          ? "결과 닫기"
+          : cloudflareEnabled
+            ? "전사·결과"
+            : "모의 전사·결과"}
       </button>
       {open && (
         <div className="transcription-body" id={`transcription-${job.id}`}>
-          <p className="muted">
-            업로드 음성을 읽지 않습니다. 합성 발화로 처리 흐름만 확인합니다.
-          </p>
+          {cloudflareEnabled && writable && (
+            <div className="live-run-controls">
+              <label className="consent-field">
+                <input
+                  type="checkbox"
+                  checked={externalConsent}
+                  disabled={busy || inProgress}
+                  onChange={(e) => setExternalConsent(e.target.checked)}
+                />
+                학생 녹음이 아닌 이 음성을 Cloudflare로 보내 전사합니다.
+              </label>
+              <button
+                className="button primary"
+                disabled={!externalConsent || busy || inProgress}
+                onClick={() => void startLive()}
+              >
+                Cloudflare 실제 전사
+              </button>
+            </div>
+          )}
           <button
             className="button secondary"
             disabled={busy || loading}
@@ -214,29 +257,38 @@ export default function TranscriptionPanel({
             이력 새로고침
           </button>
           {writable && (
-            <div className="mock-run-controls">
-              <label className="field">
-                모의 실행 유형
-                <select
-                  value={scenario}
+            <details
+              className="mock-run-options"
+              open={cloudflareEnabled ? undefined : true}
+            >
+              <summary>모의 실행</summary>
+              <p className="muted">
+                업로드 음성을 읽지 않습니다. 합성 발화로 처리 흐름만 확인합니다.
+              </p>
+              <div className="mock-run-controls">
+                <label className="field">
+                  모의 실행 유형
+                  <select
+                    value={scenario}
+                    disabled={busy || inProgress}
+                    onChange={(e) => setScenario(e.target.value as RunScenario)}
+                  >
+                    <option value="disagreement">불일치 예시</option>
+                    <option value="success">정상 완료</option>
+                    <option value="partial_failure">일부 실패</option>
+                    <option value="failure">전체 실패</option>
+                    <option value="timeout">시간초과·미확정</option>
+                  </select>
+                </label>
+                <button
+                  className="button primary"
                   disabled={busy || inProgress}
-                  onChange={(e) => setScenario(e.target.value as RunScenario)}
+                  onClick={() => void start()}
                 >
-                  <option value="disagreement">불일치 예시</option>
-                  <option value="success">정상 완료</option>
-                  <option value="partial_failure">일부 실패</option>
-                  <option value="failure">전체 실패</option>
-                  <option value="timeout">시간초과·미확정</option>
-                </select>
-              </label>
-              <button
-                className="button primary"
-                disabled={busy || inProgress}
-                onClick={() => void start()}
-              >
-                모의 실행
-              </button>
-            </div>
+                  모의 실행
+                </button>
+              </div>
+            </details>
           )}
           {loading && <p role="status">모의 실행 불러오는 중…</p>}
           {error && (
@@ -247,7 +299,7 @@ export default function TranscriptionPanel({
           {runs.length > 0 && (
             <>
               <label className="field">
-                모의 실행 이력
+                실행 이력
                 <select
                   value={selected}
                   onChange={(e) => {
@@ -259,7 +311,7 @@ export default function TranscriptionPanel({
                   {runs.map((item) => (
                     <option key={item.id} value={item.id}>
                       {new Date(item.created_at).toLocaleString("ko-KR")} ·{" "}
-                      {runStates[item.status]}
+                      {runLabel(item)}
                     </option>
                   ))}
                 </select>
@@ -267,8 +319,18 @@ export default function TranscriptionPanel({
               {run && (
                 <>
                   <div className="run-summary">
-                    <strong>{runStates[run.status]}</strong>
-                    <span>외부 ASR 호출 0회</span>
+                    <strong>{runLabel(run)}</strong>
+                    <span>
+                      {run.mode === "mock"
+                        ? "외부 ASR 호출 0회"
+                        : `Cloudflare 전송 시도 ${run.external_asr_calls}회`}
+                    </span>
+                    {run.mode === "live" && (
+                      <span>
+                        {run.providers.cloudflare.completed_chunks || 0} /{" "}
+                        {run.providers.cloudflare.total_chunks || 0} 조각 저장
+                      </span>
+                    )}
                     <small>실행 ID: {run.id}</small>
                   </div>
                   <div className="provider-tabs" aria-label="제공자 결과">
@@ -294,21 +356,32 @@ export default function TranscriptionPanel({
                     <p className="error">
                       {run.providers[provider].status === "UNKNOWN"
                         ? "접수·결과 미확정 — 자동 재호출하지 않습니다."
-                        : "모의 제공자 실패"}{" "}
+                        : run.mode === "mock"
+                          ? "모의 제공자 실패"
+                          : "Cloudflare 전사 중단"}{" "}
                       ({run.providers[provider].error_code})
                     </p>
                   )}
                   {result && resultKey === `${selected}:${provider}` && (
                     <div className="provider-result">
-                      <strong>합성 전사문 · 실제 음성 인식 결과 아님</strong>
+                      <strong>
+                        {run.mode === "mock"
+                          ? "합성 전사문 · 실제 음성 인식 결과 아님"
+                          : "Cloudflare 실제 전사 · 검토 필요"}
+                      </strong>
                       <pre>{result.transcript.text || "반환된 발화 없음"}</pre>
                       <details>
-                        <summary>원본 모의 응답</summary>
+                        <summary>
+                          {run.mode === "mock"
+                            ? "원본 모의 응답"
+                            : "원본 제공자 응답"}
+                        </summary>
                         <pre>{JSON.stringify(result.raw, null, 2)}</pre>
                       </details>
                     </div>
                   )}
                   {writable &&
+                    run.mode === "mock" &&
                     ["PARTIAL", "FAILED"].includes(run.status) &&
                     keys.some(
                       (key) => run.providers[key].status === "FAILED",
@@ -334,7 +407,7 @@ export default function TranscriptionPanel({
                           .finally(() => setBusy(false));
                       }}
                     >
-                      {run.cancel_requested ? "취소 요청됨" : "모의 실행 취소"}
+                      {run.cancel_requested ? "취소 요청됨" : "실행 취소"}
                     </button>
                   )}
                 </>

@@ -39,7 +39,7 @@ def plan_chunks(duration_ms: int, chunk_ms=30000, overlap_ms=1000):
 
 
 def extract_chunk(storage, job, piece: AudioSlice, ffmpeg_path="ffmpeg"):
-    """실제 호출 연결 전 준비용. 모의 전사 작업자는 이 함수를 호출하지 않는다."""
+    """실제 Cloudflare용 디코딩 가능한 조각. 모의 실행은 호출하지 않는다."""
     if piece.end_ms <= piece.start_ms or piece.end_ms - piece.start_ms > 60000:
         raise ValueError("조각은 최대 60초입니다.")
     source = storage.folder(job["id"]) / "original.audio"

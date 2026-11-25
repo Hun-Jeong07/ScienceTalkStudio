@@ -6,3 +6,4 @@ import os
 # Emulator 테스트는 자체 Settings(auth_mode="emulator")를 명시한다.
 os.environ["AUTH_MODE"] = "mock"
 os.environ["APP_ENV"] = "test"
+os.environ["ASR_MODE"] = "mock"

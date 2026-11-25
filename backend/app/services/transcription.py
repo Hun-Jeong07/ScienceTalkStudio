@@ -19,7 +19,7 @@ ACTIVE = {"QUEUED", "RUNNING"}
 
 
 class TranscriptionService:
-    """실제 음성을 읽지 않는 모의 실행기. 실호출 어댑터와 구성 경로를 분리한다."""
+    """공유 실행 저장소. 모의 작업자와 Cloudflare 실호출 경로를 명시적으로 분리한다."""
 
     def __init__(self, jobs):
         self.jobs = jobs
@@ -27,6 +27,8 @@ class TranscriptionService:
         self.storage = jobs.storage
         self.stopped = threading.Event()
         self.worker = None
+        from app.services.cloudflare_runs import CloudflareRuns
+        self.live = CloudflareRuns(self)
 
     def folder(self, job_id, run_id):
         directory = self.storage.folder(str(UUID(job_id))) / "runs" / str(UUID(run_id))
@@ -58,8 +60,6 @@ class TranscriptionService:
 
     def create(self, project_id, job_id, payload, user):
         self.jobs.access(project_id, user, True)
-        if self.jobs.settings.asr_mode != "mock":
-            raise HTTPException(503, "실제 ASR 호출은 아직 활성화되지 않았습니다.")
         with self.storage.lock(job_id):
             job = self.jobs.repo.get(project_id, job_id)
             if job["status"] != "READY" or not (self.storage.folder(job_id) / "original.audio").is_file():
@@ -82,7 +82,7 @@ class TranscriptionService:
             providers = {key: ProviderState().model_dump() for key in PROVIDERS}
             if payload.retry_of:
                 source = self.repo.get(project_id, job_id, str(payload.retry_of))
-                if source["status"] not in {"PARTIAL", "FAILED"} or source["source_sha256"] != job["sha256"]:
+                if source["mode"] != "mock" or source["status"] not in {"PARTIAL", "FAILED"} or source["source_sha256"] != job["sha256"]:
                     raise HTTPException(409, "재시도할 수 없는 실행입니다.")
                 if not any(state["status"] == "FAILED" for state in source["providers"].values()):
                     raise HTTPException(409, "미확정 요청은 확인 전 재시도하지 않습니다.")
@@ -105,7 +105,7 @@ class TranscriptionService:
         if run["status"] == "CANCELLED":
             return run
         if run["status"] not in ACTIVE:
-            raise HTTPException(409, "이미 종료된 모의 실행입니다.")
+            raise HTTPException(409, "이미 종료된 실행입니다.")
         (self.folder(job_id, run_id) / "cancel.request").write_bytes(b"1")
         for _ in range(4):
             run = self.repo.get(project_id, job_id, run_id)
@@ -185,8 +185,8 @@ class TranscriptionService:
             if run["status"] not in ACTIVE:
                 marker.unlink(missing_ok=True)
                 return
-            if run["mode"] != "mock" or self.jobs.settings.asr_mode != "mock":
-                raise HTTPException(503, "실제 ASR 실행은 비활성화되어 있습니다.")
+            if run["mode"] == "live":
+                return self.live.process_locked(marker, run)
             run = self.repo.update(run, status="RUNNING", error_code=None)
             for key in PROVIDERS:
                 run = self.repo.get(project_id, job_id, run_id)
@@ -235,7 +235,7 @@ class TranscriptionService:
                 try:
                     self.process_one(marker)
                 except Exception:
-                    logging.warning("Mock transcription will be resumed; storage temporarily unavailable.")
+                    logging.warning("Transcription state will be recovered; storage temporarily unavailable.")
                 if marker.exists():
                     delay = min(300, delay * 2)
                     retries[marker] = (time.monotonic() + delay, delay)
@@ -244,7 +244,7 @@ class TranscriptionService:
             self.stopped.wait(1)
 
     def start(self):
-        self.worker = threading.Thread(target=self.run, name="mock-transcription", daemon=True)
+        self.worker = threading.Thread(target=self.run, name="transcription", daemon=True)
         self.worker.start()
 
     def stop(self):

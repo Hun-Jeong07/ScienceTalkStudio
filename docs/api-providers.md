@@ -1,14 +1,14 @@
 # 외부 ASR 공식 문서 검토
 
-확인일: 2026-11-25. 문서 확인과 실제 호출 검증은 다릅니다. 현재 세 제공자 모두 **실제 미연결**, 유료 호출 **0회**입니다. `backend/app/providers/contracts.py`에 REST 계약 어댑터를 작성하고 MockTransport로 요청·변환·오류를 검증했습니다. 앱 실행 경로에는 모의 제공자만 연결되어 있습니다.
+확인일: 2026-11-25. **Cloudflare 실제 연결 완료**, Google/OpenRouter는 오프라인 계약 검증까지만 완료했습니다. Workers Free에서 합성 한국어 음성 실제 호출 1회와 결과 저장을 확인했습니다. 요금제 변경·유료 호출은 수행하지 않았습니다. 설정·복구 한계는 `cloudflare-live.md`에 있습니다.
 
 ## Cloudflare Workers AI
 
-모델 후보는 `@cf/openai/whisper-large-v3-turbo`. 공식 REST 경로는 `/client/v4/accounts/{account_id}/ai/run/{model}`입니다. [모델 문서](https://developers.cloudflare.com/workers-ai/models/whisper-large-v3-turbo/)는 language, task와 segments/VTT 응답을 설명합니다. [REST 안내](https://developers.cloudflare.com/workers-ai/get-started/rest-api/)와 실제 응답 계약을 어댑터 작성 시 함께 검증합니다.
+선택 모델은 `@cf/openai/whisper-large-v3-turbo`. 공식 REST 경로는 `/client/v4/accounts/{account_id}/ai/run/{model}`입니다. [모델 문서](https://developers.cloudflare.com/workers-ai/models/whisper-large-v3-turbo/)의 language·task와 segments/VTT 응답, [REST 안내](https://developers.cloudflare.com/workers-ai/get-started/rest-api/)를 적용했습니다. 합성 한국어 음성 약 9.8초를 실제 전사해 text와 세그먼트 2개를 확인했습니다.
 
-[입력 스키마](https://developers.cloudflare.com/workers-ai/models/whisper-large-v3-turbo/schema-input.json)의 base64 audio·language·task·vad_filter와 [출력 스키마](https://developers.cloudflare.com/workers-ai/models/whisper-large-v3-turbo/schema-output.json)의 text·segments를 어댑터 계약에 적용했습니다. FFmpeg로 디코딩 가능한 조각과 원본 오프셋을 만드는 유틸리티를 로컬 합성 음성으로 검증했으나 실제 전사 실행에는 미연결입니다. Workers 배포 구조는 채택하지 않습니다.
+[입력 스키마](https://developers.cloudflare.com/workers-ai/models/whisper-large-v3-turbo/schema-input.json)의 base64 audio·language·task·vad_filter와 [출력 스키마](https://developers.cloudflare.com/workers-ai/models/whisper-large-v3-turbo/schema-output.json)의 text·segments를 어댑터 계약에 적용했습니다. 실제 경로는 FFmpeg 30초 WAV 조각·중첩 0·원본 오프셋을 사용합니다. Workers 배포 구조는 채택하지 않습니다.
 
-**미검증**: 실제 계정의 요청 성공·최대 허용 파일/길이, 한국어 실응답, 단어/구간 시간 정보 정밀도와 과금 정책. 내부 2MiB 조각 제한을 공식 제공자 최대치로 설명하지 않습니다. 확인 전 40~60분 파일을 직접 보내지 않습니다.
+**미검증**: 긴 실제 녹음의 정확도·성능, 시간 정보 정밀도, 화자/겹침·분할 경계 인식, 학생 데이터 처리 조건. 내부 2MiB 조각 제한을 공식 제공자 최대치로 설명하지 않습니다. 긴 파일 다중 분할은 오프라인 전송 대역으로만 검증했습니다.
 
 ## Google Speech-to-Text V2
 

@@ -10,6 +10,7 @@ vi.mock("../services/api", () => ({
     createRun: vi.fn(),
     runResult: vi.fn(),
     cancelRun: vi.fn(),
+    createCloudflareRun: vi.fn(),
   },
 }));
 const state: RunProviderState = {
@@ -55,6 +56,71 @@ beforeEach(() => {
 });
 
 describe("모의 전사 실행과 결과", () => {
+  it("실제 전사는 외부 전송 확인 후에만 접수한다", async () => {
+    vi.mocked(api.runs).mockResolvedValue({ items: [] });
+    vi.mocked(api.createCloudflareRun).mockResolvedValue({
+      ...run,
+      mode: "live",
+      scenario: null,
+      status: "QUEUED",
+    });
+    render(<TranscriptionPanel job={job} writable cloudflareEnabled />);
+    fireEvent.click(screen.getByRole("button", { name: "전사·결과" }));
+    const button = await screen.findByRole("button", {
+      name: "Cloudflare 실제 전사",
+    });
+    expect(button).toBeDisabled();
+    fireEvent.click(
+      screen.getByRole("checkbox", {
+        name: "학생 녹음이 아닌 이 음성을 Cloudflare로 보내 전사합니다.",
+      }),
+    );
+    fireEvent.click(button);
+    await waitFor(() =>
+      expect(api.createCloudflareRun).toHaveBeenCalledWith(
+        job,
+        expect.any(String),
+      ),
+    );
+    expect(api.createRun).not.toHaveBeenCalled();
+  });
+  it("실제 결과를 합성 문구 없이 구분하고 자동 모의 재시도를 제공하지 않는다", async () => {
+    vi.mocked(api.runs).mockResolvedValue({
+      items: [
+        {
+          ...run,
+          mode: "live",
+          scenario: null,
+          audio_processed: true,
+          external_asr_calls: 1,
+        },
+      ],
+    });
+    vi.mocked(api.runResult).mockResolvedValue({
+      mode: "live",
+      audio_processed: true,
+      raw: { result: { text: "실제 API 응답" } },
+      transcript: {
+        provider: "cloudflare",
+        model: "whisper",
+        mode: "live",
+        text: "실제 API 응답",
+        segments: [],
+      },
+    });
+    render(<TranscriptionPanel job={job} writable cloudflareEnabled />);
+    fireEvent.click(screen.getByRole("button", { name: "전사·결과" }));
+    expect(
+      await screen.findByText("Cloudflare 실제 전사 · 검토 필요"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Cloudflare 전송 시도 1회")).toBeInTheDocument();
+    expect(
+      screen.queryByText("합성 전사문 · 실제 음성 인식 결과 아님"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "실패 제공자만 모의 재시도" }),
+    ).not.toBeInTheDocument();
+  });
   it("열기 전에는 조회하지 않고 모의 결과임을 명시한다", async () => {
     render(<TranscriptionPanel job={job} writable />);
     expect(api.runs).not.toHaveBeenCalled();

@@ -1,6 +1,6 @@
 # ScienceTalk Studio
 
-과학 교실 담화 전사·검토 도구. 실제 음성 업로드·작업 저장에 이어 **Phase 4의 모의 전사 실행·결과 보존 흐름**을 구현했습니다. Google 인증과 작업·실행 메타데이터는 실제 Firebase, 원본 음성과 제공자별 결과 파일은 현재 서버의 비공개 디스크를 사용합니다. Spark 요금제를 유지하며 실제 음성 전사 제공자는 아직 미연결입니다.
+과학 교실 담화 전사·검토 도구. **Cloudflare Whisper 실제 전사 연결**을 구현했습니다. Google 인증과 작업·실행 메타데이터는 실제 Firebase, 원본 음성과 제공자별 결과 파일은 현재 서버의 비공개 디스크를 사용합니다. Firebase Spark와 Cloudflare Workers Free를 유지하며 Google STT·OpenRouter는 미연결입니다.
 
 ## 기능
 
@@ -11,10 +11,12 @@
 - MP3/WAV 조각 업로드·동일 원본 이어 올리기·해시/형식/길이 검증
 - Firestore 작업 상태·로컬 검증 큐, 서버 재시작 후 상태·원본 복원
 - 모의 전사 이력·제공자별 상태·취소, 성공 결과를 보존한 실패 제공자 재시도
-- 제공자 REST 계약 어댑터와 시간 오프셋·로컬 WAV 분할 준비 코드(실행 경로 미연결)
+- Cloudflare 실제 전사·30초 WAV 분할·원본 시간 오프셋·제공자 응답 보존
 - 합성 전사문 비교·편집·확인·TXT/CSV/JSON 내보내기
 
-GCS·Cloud Tasks·실제 ASR·파형·ROVER·비용 정산·운영 배포는 후속 단계입니다. 모의 실행과 편집기의 전사 샘플은 합성 데이터이며 업로드한 음성의 전사 결과가 아닙니다.
+GCS·Cloud Tasks·Google STT·OpenRouter 실제 호출·파형·ROVER·비용 정산·운영 배포는 후속 단계입니다. 모의 실행과 편집기의 기존 전사 샘플은 합성 데이터이며 실제 결과와 별개입니다.
+
+실제 전사는 **음성·작업 → 업로드 완료 항목 → 전사·결과**에서 Cloudflare 전송 확인 후 시작합니다. 원본 발화를 교정하지 않으며 결과는 연구자 검토가 필요합니다. 실제 결과를 기존 샘플 편집기에 자동 연결하지는 않았습니다. 설정·한도·복구 경계는 [Cloudflare 연결 안내](docs/cloudflare-live.md)를 참조하세요.
 
 업로드 완료된 작업에서 **모의 전사·결과**를 열어 정상·불일치·부분 실패·전체 실패·미확정 시나리오를 실행할 수 있습니다. 모의 실행은 업로드 음성을 읽지 않으며 외부 ASR 호출은 0회입니다. 원본 응답은 덮어쓰지 않고 SHA-256으로 확인합니다. 자세한 저장 경계와 미구현 범위는 [Phase 4 안내](docs/phase4-transcription.md)를 참조하세요.
 
@@ -51,7 +53,7 @@ npm.cmd --prefix frontend ci
 
 환경변수가 없으면 Mock입니다. 이 작업 폴더의 Git 제외 환경 파일에는 실제 Firebase 모드가 설정되어 있어 서버 ADC가 필요합니다. 이 개발 PC의 `.venv`는 Codex 번들 Python 3.12.14로 생성되어 번들 제거 시 재생성이 필요할 수 있습니다.
 
-이 PC의 ADC 연결은 완료했습니다. `/health`의 `auth_mode=firebase`는 실제 인증, `mode=mock`은 아직 연결하지 않은 음성 전사를 뜻합니다. 화면의 연결 상태에서 Auth·Firestore는 연결됨, 음성 제공자는 미연결로 표시됩니다.
+이 PC의 ADC와 Cloudflare 키 설정은 완료했습니다. `/health`의 `auth_mode=firebase`는 실제 인증, `mode=cloudflare`는 Cloudflare 실제 전사 경로가 켜진 상태입니다. 연결 상태의 Cloudflare '설정됨'은 설정 상태이며 페이지를 열 때마다 외부 호출을 수행하지 않습니다. `ASR_MODE=mock`에서는 모의 실행만 가능합니다.
 
 ## 인증 모드
 

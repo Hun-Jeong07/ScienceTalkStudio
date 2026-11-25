@@ -347,7 +347,14 @@ function Workspace() {
                 </>
               )}
               {page === "uploads" && (
-                <UploadJobs projects={projects} uid={user.uid} />
+                <UploadJobs
+                  projects={projects}
+                  uid={user.uid}
+                  cloudflareEnabled={
+                    system?.external_calls_enabled === true &&
+                    system.mode === "cloudflare"
+                  }
+                />
               )}
               {page === "review" && transcript && (
                 <TranscriptEditor
@@ -382,6 +389,7 @@ function Workspace() {
                         >
                           {{
                             connected: "연결됨",
+                            configured: "설정됨",
                             mock: "체험",
                             emulator: "로컬",
                             not_connected: "미연결",

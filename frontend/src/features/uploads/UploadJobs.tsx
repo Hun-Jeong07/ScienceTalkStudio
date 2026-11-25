@@ -42,9 +42,11 @@ export async function hashFile(
 export default function UploadJobs({
   projects,
   uid,
+  cloudflareEnabled = false,
 }: {
   projects: Project[];
   uid: string;
+  cloudflareEnabled?: boolean;
 }) {
   const [projectId, setProjectId] = useState(
     () =>
@@ -265,8 +267,7 @@ export default function UploadJobs({
         </select>
       </label>
       <p className="muted upload-note">
-        음성은 현재 서버에 비공개 저장됩니다. 학생 녹음·자동 전사는 아직
-        지원하지 않습니다.
+        음성은 현재 서버에 비공개 저장됩니다. 학생 녹음은 지원하지 않습니다.
       </p>
       {writable && (
         <form
@@ -357,7 +358,11 @@ export default function UploadJobs({
             )}
             {job.error && <p className="error">{job.error}</p>}
             {job.status === "READY" && (
-              <TranscriptionPanel job={job} writable={!!writable} />
+              <TranscriptionPanel
+                job={job}
+                writable={!!writable}
+                cloudflareEnabled={cloudflareEnabled}
+              />
             )}
             {job.status === "UPLOADING" && writable && (
               <div className="resume-actions">

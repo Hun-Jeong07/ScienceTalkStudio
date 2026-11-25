@@ -1,4 +1,4 @@
-"""외부 ASR 계약. 앱 실행 경로는 모의 제공자만 사용한다."""
+"""외부 ASR 계약. 실제 실행 경로는 Cloudflare만 명시적으로 연결한다."""
 import base64
 import math
 import re
@@ -32,7 +32,7 @@ class ProviderFailure(Exception):
 
 
 class GuardedHTTP:
-    """명시적인 허용 없이는 요청조차 만들지 않는다. 서버 팩토리에 연결하지 않음."""
+    """명시적인 허용 없이는 요청조차 만들지 않는다."""
 
     def __init__(self, client: httpx.Client, *, allow_external=False):
         self.client = client

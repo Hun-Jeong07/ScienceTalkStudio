@@ -57,6 +57,17 @@ async function request<T>(path: string, init: RequestInit = {}) {
 }
 const body = (data: unknown) => JSON.stringify(data);
 export const api = {
+  createCloudflareRun: (job: AudioJob, requestId: string) =>
+    request<TranscriptionRun>(
+      `/api/v1/projects/${encodeURIComponent(job.project_id)}/jobs/${job.id}/runs/cloudflare`,
+      {
+        method: "POST",
+        body: body({
+          request_id: requestId,
+          consent: "cloudflare_authorized_non_student",
+        }),
+      },
+    ),
   runs: (project: string, job: string) =>
     request<{ items: TranscriptionRun[] }>(
       `/api/v1/projects/${encodeURIComponent(project)}/jobs/${job}/runs`,

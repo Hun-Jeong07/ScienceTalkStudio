@@ -45,7 +45,7 @@ export interface Transcript {
   edits: unknown[];
 }
 export interface System {
-  mode: "mock";
+  mode: "mock" | "cloudflare";
   auth_mode: AuthMode;
   external_calls_enabled: boolean;
   monthly_budget_krw: number;
@@ -99,18 +99,21 @@ export interface RunProviderState {
     | "SUCCEEDED"
     | "FAILED"
     | "UNKNOWN"
-    | "CANCELLED";
+    | "CANCELLED"
+    | "SKIPPED";
   inherited: boolean;
   attempts: number;
   error_code: string | null;
   result_run_id: string | null;
   result_sha256: string | null;
+  completed_chunks?: number;
+  total_chunks?: number;
 }
 export interface TranscriptionRun {
   id: string;
   project_id: string;
   job_id: string;
-  scenario: RunScenario;
+  scenario: RunScenario | null;
   status:
     | "QUEUED"
     | "RUNNING"
@@ -118,17 +121,17 @@ export interface TranscriptionRun {
     | "PARTIAL"
     | "FAILED"
     | "CANCELLED";
-  mode: "mock";
-  audio_processed: false;
-  external_asr_calls: 0;
-  provider_charge_krw: 0;
+  mode: "mock" | "live";
+  audio_processed: boolean;
+  external_asr_calls: number;
+  provider_charge_krw: number | null;
   cancel_requested: boolean;
   created_at: string;
   providers: Record<ProviderKey, RunProviderState>;
 }
 export interface ProviderResult {
-  mode: "mock";
-  audio_processed: false;
+  mode: "mock" | "live";
+  audio_processed: boolean;
   raw: unknown;
   transcript: {
     provider: string;

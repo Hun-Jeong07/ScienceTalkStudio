@@ -15,13 +15,20 @@ class RunInput(StrictModel):
     retry_of: UUID | None = None
 
 
+class LiveRunInput(StrictModel):
+    request_id: UUID
+    consent: Literal["cloudflare_authorized_non_student"]
+
+
 class ProviderState(BaseModel):
-    status: Literal["PENDING", "RUNNING", "SUCCEEDED", "FAILED", "UNKNOWN", "CANCELLED"] = "PENDING"
+    status: Literal["PENDING", "RUNNING", "SUCCEEDED", "FAILED", "UNKNOWN", "CANCELLED", "SKIPPED"] = "PENDING"
     error_code: str | None = None
     result_run_id: str | None = None
     result_sha256: str | None = None
     inherited: bool = False
     attempts: int = 0
+    completed_chunks: int = 0
+    total_chunks: int = 0
 
 
 class TranscriptionRun(BaseModel):
@@ -30,13 +37,14 @@ class TranscriptionRun(BaseModel):
     job_id: str
     owner_uid: str
     source_sha256: str
-    scenario: Scenario
+    scenario: Scenario | None
     retry_of: str | None = None
     status: Literal["QUEUED", "RUNNING", "SUCCEEDED", "PARTIAL", "FAILED", "CANCELLED"] = "QUEUED"
-    mode: Literal["mock"] = "mock"
-    audio_processed: Literal[False] = False
-    external_asr_calls: Literal[0] = 0
-    provider_charge_krw: Literal[0] = 0
+    mode: Literal["mock", "live"] = "mock"
+    audio_processed: bool = False
+    external_asr_calls: int = Field(default=0, ge=0)
+    provider_charge_krw: int | None = 0
+    consent: str | None = None
     providers: dict[ProviderKey, ProviderState]
     cancel_requested: bool = False
     revision: int = 1
