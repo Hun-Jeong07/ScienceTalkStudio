@@ -1,6 +1,7 @@
 import { memo, useEffect, useMemo, useState } from "react";
 import type { AudioWaveform as WaveformData, ReviewContext } from "../types";
 import { api } from "../services/api";
+import WaveformTrack from "./WaveformTrack";
 import {
   MAX_WAVEFORM_ZOOM,
   waveformWindow,
@@ -32,7 +33,10 @@ export default memo(function AudioWaveform({
   position,
   selection,
   abSelection,
+  selectionLimit,
   onSeek,
+  onABChange,
+  onABEditStart,
 }: {
   context: ReviewContext;
   sourceHash: string;
@@ -40,7 +44,10 @@ export default memo(function AudioWaveform({
   position: number;
   selection: { start: number; end: number } | null;
   abSelection?: TimeRange | null;
+  selectionLimit: number;
   onSeek: (seconds: number) => void;
+  onABChange: (range: TimeRange) => void;
+  onABEditStart: () => void;
 }) {
   const [data, setData] = useState<WaveformData | null>(null);
   const [error, setError] = useState("");
@@ -48,7 +55,6 @@ export default memo(function AudioWaveform({
   const [zoom, setZoom] = useState(1);
   const [offset, setOffset] = useState(0);
   const view = waveformWindow(duration, zoom, offset);
-  const seekPosition = Math.max(view.start, Math.min(view.end, position));
   function changeZoom(next: number) {
     const anchor =
       position >= view.start && position <= view.end
@@ -102,7 +108,6 @@ export default memo(function AudioWaveform({
       })
       .join("");
   }, [data]);
-  const progress = Math.max(0, Math.min(1000, (position / duration) * 1000));
   return (
     <div className="audio-waveform" aria-label="음성 파형">
       {data ? (
@@ -147,68 +152,18 @@ export default memo(function AudioWaveform({
               재생 위치 보기
             </button>
           </div>
-          <div className="waveform-track">
-            <svg
-              viewBox={`${(view.start / duration) * 1000} 0 ${(view.width / duration) * 1000} 100`}
-              preserveAspectRatio="none"
-              aria-hidden="true"
-            >
-              {selection && (
-                <rect
-                  className="waveform-selection"
-                  x={(selection.start / duration) * 1000}
-                  y="0"
-                  width={((selection.end - selection.start) / duration) * 1000}
-                  height="100"
-                />
-              )}
-              {abSelection && (
-                <rect
-                  className="waveform-ab-selection"
-                  x={(abSelection.start / duration) * 1000}
-                  y="0"
-                  width={
-                    ((abSelection.end - abSelection.start) / duration) * 1000
-                  }
-                  height="100"
-                />
-              )}
-              <path d={path} className="waveform-peaks" />
-              <line
-                className="waveform-cursor"
-                x1={progress}
-                x2={progress}
-                y1="0"
-                y2="100"
-              />
-            </svg>
-            {abSelection &&
-              (["A", "B"] as const).map((label) => {
-                const at = label === "A" ? abSelection.start : abSelection.end;
-                return at >= view.start && at <= view.end ? (
-                  <span
-                    className="waveform-marker"
-                    data-marker={label}
-                    key={label}
-                    style={{
-                      left: `${((at - view.start) / view.width) * 100}%`,
-                    }}
-                  >
-                    {label}
-                  </span>
-                ) : null;
-              })}
-            <input
-              type="range"
-              min={view.start}
-              max={view.end}
-              step="0.01"
-              value={seekPosition}
-              aria-label="파형에서 재생 위치 이동"
-              aria-valuetext={`${seekPosition.toFixed(1)}초 / ${duration.toFixed(1)}초`}
-              onChange={(event) => onSeek(Number(event.target.value))}
-            />
-          </div>
+          <WaveformTrack
+            duration={duration}
+            limit={selectionLimit}
+            view={view}
+            position={position}
+            selection={selection}
+            abSelection={abSelection ?? null}
+            path={path}
+            onSeek={onSeek}
+            onABChange={onABChange}
+            onABEditStart={onABEditStart}
+          />
           <div className="waveform-scale">
             <span>{time(view.start)}</span>
             <span>음성 파형</span>

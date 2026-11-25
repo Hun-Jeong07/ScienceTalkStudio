@@ -196,9 +196,7 @@ export default forwardRef<
       boundary.current = null;
       element.pause();
       onActiveSegment(null);
-      setError(
-        "재생 범위를 확인하세요. 원본 재생은 사용할 수 있습니다.",
-      );
+      setError("재생 범위를 확인하세요. 원본 재생은 사용할 수 있습니다.");
       return;
     }
     finished.current = false;
@@ -389,6 +387,11 @@ export default forwardRef<
         position={position}
         selection={selectedRange}
         abSelection={customRange}
+        selectionLimit={Math.min(duration, info.duration_seconds)}
+        onABEditStart={() => updateAB(a, b)}
+        onABChange={(range) =>
+          updateAB(range.start.toFixed(3), range.end.toFixed(3))
+        }
         onSeek={(seconds) =>
           start({
             kind: "seek",

@@ -1401,6 +1401,8 @@ select {
   border-radius: 8px;
   overflow: hidden;
   background: #f6faf7;
+  touch-action: none;
+  user-select: none;
 }
 .waveform-track svg {
   display: block;
@@ -1487,19 +1489,53 @@ select {
 .waveform-marker {
   position: absolute;
   top: 0;
-  bottom: 0;
+  bottom: auto;
+  height: 50%;
+  width: 26px;
+  border: 0;
   border-left: 2px solid #9b6825;
+  background: transparent;
   color: #6e4718;
   font-size: 11px;
-  padding-left: 3px;
-  pointer-events: none;
+  padding: 3px;
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-start;
+  cursor: ew-resize;
+  z-index: 2;
 }
 .waveform-marker[data-marker="B"] {
+  top: 50%;
   transform: translateX(-100%);
   border-left: 0;
   border-right: 2px solid #9b6825;
   padding-left: 0;
   padding-right: 3px;
+  align-items: flex-end;
+  justify-content: flex-end;
+}
+.waveform-marker::after {
+  content: "";
+  position: absolute;
+  top: 100%;
+  left: -2px;
+  height: 100%;
+  border-left: 2px solid #9b6825;
+  pointer-events: none;
+}
+.waveform-marker[data-marker="B"]::after {
+  top: -100%;
+  left: auto;
+  right: -2px;
+}
+.waveform-marker:hover,
+.waveform-marker:focus-visible {
+  background: #f2dbb0b3;
+}
+.waveform-drag-hint {
+  color: var(--muted);
+  font-size: 0.7rem;
+  min-height: 1em;
 }
 .ab-repeat-controls {
   margin: 12px 0 18px;

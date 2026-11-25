@@ -41,3 +41,53 @@ export function inputSeconds(seconds: number) {
   // Do not round a B marker past the original audio duration.
   return String(Math.floor(Math.max(0, seconds) * 1000) / 1000);
 }
+
+export function pointerSeconds(
+  x: number,
+  left: number,
+  pixels: number,
+  view: TimeRange,
+) {
+  if (
+    ![x, left, pixels, view.start, view.end].every(Number.isFinite) ||
+    pixels <= 0 ||
+    view.end <= view.start
+  )
+    return null;
+  return (
+    view.start +
+    Math.max(0, Math.min(1, (x - left) / pixels)) * (view.end - view.start)
+  );
+}
+
+export type ABDragKind = "new" | "A" | "B";
+export function draggedRange(
+  kind: ABDragKind,
+  anchor: number,
+  point: number,
+  base: TimeRange | null,
+  limit: number,
+): TimeRange | null {
+  if (![anchor, point, limit].every(Number.isFinite) || limit < MIN_AB_SECONDS)
+    return null;
+  const max = Math.floor(limit * 1000),
+    minimum = MIN_AB_SECONDS * 1000;
+  const ms = (value: number) =>
+    Math.max(0, Math.min(max, Math.round(value * 1000)));
+  let start: number, end: number;
+  if (kind === "new")
+    [start, end] = [
+      Math.min(ms(anchor), ms(point)),
+      Math.max(ms(anchor), ms(point)),
+    ];
+  else {
+    if (!base || !abRange(String(base.start), String(base.end), limit))
+      return null;
+    start = ms(base.start);
+    end = ms(base.end);
+    if (kind === "A") start = Math.min(end - minimum, ms(point));
+    else end = Math.max(start + minimum, ms(point));
+  }
+  if (start < 0 || end > max || end - start < minimum) return null;
+  return { start: start / 1000, end: end / 1000 };
+}

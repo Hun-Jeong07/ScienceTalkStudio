@@ -12,6 +12,7 @@ import { bytesToHex } from "@noble/hashes/utils.js";
 import TranscriptEditor from "../components/TranscriptEditor";
 import { api } from "../services/api";
 import type { Transcript } from "../types";
+import { pointerFixture } from "./pointer-fixture";
 
 vi.mock("../services/api", () => ({
   api: { originalAudio: vi.fn(), waveform: vi.fn() },
@@ -52,6 +53,7 @@ let current = 0,
   paused = true,
   ready = 0;
 let play: ReturnType<typeof vi.spyOn>;
+let restorePointer: (() => void) | undefined;
 const response = () =>
   new Response(bytes, { headers: { "Content-Type": "audio/wav" } });
 function open(writable = true) {
@@ -138,11 +140,97 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  restorePointer?.();
+  restorePointer = undefined;
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
 describe("원본과 구간 재생", () => {
+  it("드래그 구간이 시간 입력·반복 재생과 연결되고 경계를 잡으면 기존 반복을 멈춘다", async () => {
+    restorePointer = pointerFixture();
+    open(false);
+    const input = await screen.findByRole("slider", {
+      name: "파형에서 재생 위치 이동",
+    });
+    const track = () => document.querySelector(".waveform-track")!;
+    fireEvent.pointerDown(input, { pointerId: 1, button: 0, clientX: 200 });
+    fireEvent.pointerMove(track(), { pointerId: 1, clientX: 350 });
+    fireEvent.pointerUp(track(), { pointerId: 1, clientX: 350 });
+    expect(screen.getByRole("spinbutton", { name: "A 시작(초)" })).toHaveValue(
+      2,
+    );
+    expect(screen.getByRole("spinbutton", { name: "B 끝(초)" })).toHaveValue(5);
+    expect(api.originalAudio).not.toHaveBeenCalled();
+    expect(play).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "A/B 반복" }));
+    await waitFor(() => expect(current).toBe(2));
+    act(() => {
+      current = 5.1;
+      fireEvent.timeUpdate(element());
+    });
+    expect(current).toBe(2);
+    fireEvent.pointerDown(screen.getByRole("slider", { name: "A 경계" }), {
+      pointerId: 2,
+      button: 0,
+      clientX: 200,
+    });
+    expect(paused).toBe(true);
+    fireEvent.pointerMove(track(), { pointerId: 2, clientX: 250 });
+    expect(screen.getByRole("spinbutton", { name: "A 시작(초)" })).toHaveValue(
+      2,
+    );
+    fireEvent.pointerUp(track(), { pointerId: 2, clientX: 250 });
+    expect(screen.getByRole("spinbutton", { name: "A 시작(초)" })).toHaveValue(
+      3,
+    );
+    expect(screen.getByRole("button", { name: "A/B 반복" })).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "A/B 반복" }));
+    await waitFor(() => expect(current).toBe(3));
+    act(() => {
+      current = 5.1;
+      fireEvent.timeUpdate(element());
+    });
+    expect(current).toBe(3);
+    expect(api.originalAudio).toHaveBeenCalledTimes(1);
+    expect(api.waveform).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("textbox", { name: "전사문" })).toBeDisabled();
+  });
+  it("로딩 중 경계를 잡았다 취소하면 이전 A/B가 보존되고 완료 후 재생하지 않는다", async () => {
+    restorePointer = pointerFixture();
+    let resolve!: (response: Response) => void;
+    vi.mocked(api.originalAudio).mockImplementationOnce(
+      () =>
+        new Promise((done) => {
+          resolve = done;
+        }),
+    );
+    open();
+    custom("2", "5");
+    await screen.findByRole("slider", { name: "A 경계" });
+    fireEvent.click(screen.getByRole("button", { name: "A/B 반복" }));
+    const track = document.querySelector(".waveform-track")!;
+    fireEvent.pointerDown(screen.getByRole("slider", { name: "A 경계" }), {
+      pointerId: 1,
+      button: 0,
+      clientX: 200,
+    });
+    fireEvent.pointerMove(track, { pointerId: 1, clientX: 250 });
+    fireEvent.pointerCancel(track, { pointerId: 1 });
+    await act(async () => resolve(response()));
+    expect(play).not.toHaveBeenCalled();
+    expect(screen.getByRole("spinbutton", { name: "A 시작(초)" })).toHaveValue(
+      2,
+    );
+    expect(screen.getByRole("spinbutton", { name: "B 끝(초)" })).toHaveValue(5);
+    expect(screen.getByRole("button", { name: "A/B 반복" })).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
+  });
   function custom(a = "1.25", b = "1.85") {
     fireEvent.change(screen.getByRole("spinbutton", { name: "A 시작(초)" }), {
       target: { value: a },

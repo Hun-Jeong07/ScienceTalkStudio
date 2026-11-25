@@ -3,9 +3,26 @@ import {
   abRange,
   inputSeconds,
   waveformWindow,
+  draggedRange,
+  pointerSeconds,
 } from "../services/audio-timeline";
 
 describe("A/B 시간과 확대 파형의 원본 좌표", () => {
+  it("화면 밖 포인터는 표시 구간 끝으로 제한하고 잘못된 좌표는 무시한다", () => {
+    expect(pointerSeconds(50, 100, 500, { start: 6, end: 8 })).toBe(6);
+    expect(pointerSeconds(700, 100, 500, { start: 6, end: 8 })).toBe(8);
+    expect(pointerSeconds(200, 100, 0, { start: 6, end: 8 })).toBeNull();
+    expect(pointerSeconds(NaN, 100, 500, { start: 6, end: 8 })).toBeNull();
+  });
+  it("드래그 시각은 밀리초로 제한하되 실제 길이를 넘도록 반올림하지 않는다", () => {
+    expect(draggedRange("new", 10, 0, null, 9.817914)).toEqual({
+      start: 0,
+      end: 9.817,
+    });
+    expect(draggedRange("new", 1, 1.099, null, 10)).toBeNull();
+    expect(draggedRange("A", 0, 0, null, 10)).toBeNull();
+    expect(draggedRange("B", 0, Infinity, { start: 0, end: 1 }, 10)).toBeNull();
+  });
   it.each([
     ["", "2"],
     ["1", ""],
