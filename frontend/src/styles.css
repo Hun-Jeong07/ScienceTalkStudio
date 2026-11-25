@@ -1381,3 +1381,70 @@ select {
   color: #28644e;
   white-space: nowrap;
 }
+.repeat-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.85rem;
+  white-space: nowrap;
+}
+.repeat-control input {
+  accent-color: var(--green);
+}
+.audio-waveform {
+  margin: 12px 0 16px;
+}
+.waveform-track {
+  position: relative;
+  height: 96px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+  background: #f6faf7;
+}
+.waveform-track svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.waveform-peaks {
+  stroke: #628d75;
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+.waveform-selection {
+  fill: #d5e9db;
+}
+.waveform-cursor {
+  stroke: #174b35;
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+}
+.waveform-track input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: crosshair;
+}
+.waveform-track:focus-within {
+  outline: 3px solid #7aaa87;
+  outline-offset: 2px;
+}
+.waveform-scale {
+  display: flex;
+  justify-content: space-between;
+  color: var(--muted);
+  font-size: 0.7rem;
+  margin-top: 5px;
+}
+.waveform-fallback {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  color: var(--muted);
+  font-size: 0.85rem;
+}

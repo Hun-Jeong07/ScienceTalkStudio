@@ -7,6 +7,7 @@ import {
 } from "react";
 import type { OriginalAudioInfo, ReviewContext, Segment } from "../types";
 import { api } from "../services/api";
+import AudioWaveform from "./AudioWaveform";
 import {
   readOriginalAudio,
   segmentRange,
@@ -16,7 +17,10 @@ import {
 export interface AudioPlayback {
   playSegment: (segment: Segment) => void;
 }
-type Action = { kind: "full" } | { kind: "segment"; segment: Segment };
+type Action =
+  | { kind: "full" }
+  | { kind: "segment"; segment: Segment }
+  | { kind: "seek"; seconds: number; resume: boolean };
 function clock(seconds: number) {
   if (!Number.isFinite(seconds)) return "--:--";
   return `${Math.floor(seconds / 60)
@@ -30,9 +34,13 @@ export default forwardRef<
     context: ReviewContext;
     info: OriginalAudioInfo;
     sourceHash: string;
+    selectedSegment?: Segment;
     onActiveSegment: (id: string | null) => void;
   }
->(function OriginalAudio({ context, info, sourceHash, onActiveSegment }, ref) {
+>(function OriginalAudio(
+  { context, info, sourceHash, selectedSegment, onActiveSegment },
+  ref,
+) {
   const audio = useRef<HTMLAudioElement>(null);
   const alive = useRef(true);
   const url = useRef<string | null>(null);
@@ -45,6 +53,8 @@ export default forwardRef<
   const finished = useRef(false);
   const sequence = useRef(0);
   const frame = useRef<number | null>(null);
+  const repeating = useRef(false);
+  const [repeat, setRepeat] = useState(false);
   const [message, setMessage] = useState(
     "전사문을 누르면 해당 구간을 재생합니다.",
   );
@@ -53,6 +63,31 @@ export default forwardRef<
   const [ready, setReady] = useState(false);
   const [position, setPosition] = useState(0);
   const [duration, setDuration] = useState(info.duration_seconds);
+  const selectedRange = selectedSegment
+    ? segmentRange(selectedSegment, duration)
+    : null;
+
+  function changeRepeat(value: boolean) {
+    repeating.current = value;
+    setRepeat(value);
+  }
+  function playElement(element: HTMLAudioElement) {
+    const request = sequence.current;
+    try {
+      void Promise.resolve(element.play()).catch(() => {
+        if (alive.current && request === sequence.current) {
+          element.pause();
+          onActiveSegment(null);
+          setError(
+            "재생을 시작하지 못했습니다. 음성 재생 버튼이나 전사문을 다시 눌러주세요.",
+          );
+        }
+      });
+    } catch {
+      onActiveSegment(null);
+      setError("브라우저에서 이 음성을 재생할 수 없습니다.");
+    }
+  }
 
   function cancelFrame() {
     if (frame.current !== null) cancelAnimationFrame(frame.current);
@@ -80,6 +115,13 @@ export default forwardRef<
     if (!element || !alive.current) return;
     const range = boundary.current;
     if (range && element.currentTime >= range.end) {
+      if (repeating.current) {
+        element.currentTime = range.start;
+        setPosition(range.start);
+        setMessage("구간 반복 중");
+        if (element.paused) playElement(element);
+        return;
+      }
       finished.current = true;
       boundary.current = null;
       element.pause();
@@ -100,7 +142,6 @@ export default forwardRef<
       action = pending.current;
     if (!element || !action || element.readyState < 1 || !alive.current) return;
     pending.current = null;
-    const request = sequence.current;
     const range =
       action.kind === "segment"
         ? segmentRange(action.segment, element.duration)
@@ -119,22 +160,26 @@ export default forwardRef<
       action.kind === "segment" && range
         ? { ...range, id: action.segment.id }
         : null;
-    element.currentTime = range?.start || 0;
+    element.currentTime =
+      action.kind === "seek"
+        ? Math.max(0, Math.min(action.seconds, element.duration))
+        : range?.start || 0;
     setPosition(element.currentTime);
     setError("");
-    try {
-      const play = element.play();
-      void Promise.resolve(play).catch(() => {
-        if (alive.current && request === sequence.current) {
-          onActiveSegment(null);
-          setError(
-            "재생을 시작하지 못했습니다. 음성 재생 버튼이나 전사문을 다시 눌러주세요.",
-          );
-        }
-      });
-    } catch {
+    if (action.kind === "seek" && !action.resume) {
+      element.pause();
       onActiveSegment(null);
-      setError("브라우저에서 이 음성을 재생할 수 없습니다.");
+      setMessage("재생 위치 이동");
+    } else {
+      onActiveSegment(boundary.current?.id || null);
+      setMessage(
+        boundary.current
+          ? repeating.current
+            ? "구간 반복 중"
+            : "구간 재생 중"
+          : "원본 재생 중",
+      );
+      playElement(element);
     }
   }
   async function ensureAudio() {
@@ -186,6 +231,7 @@ export default forwardRef<
     }
   }
   function start(action: Action) {
+    if (action.kind !== "segment") changeRepeat(false);
     sequence.current++;
     pending.current = action;
     setError("");
@@ -194,6 +240,7 @@ export default forwardRef<
       action.kind === "segment" &&
       !segmentRange(action.segment, info.duration_seconds)
     ) {
+      changeRepeat(false);
       pending.current = null;
       boundary.current = null;
       audio.current?.pause();
@@ -213,6 +260,7 @@ export default forwardRef<
       });
   }
   function mediaError() {
+    changeRepeat(false);
     pending.current = null;
     boundary.current = null;
     finished.current = true;
@@ -227,6 +275,7 @@ export default forwardRef<
     cancelFrame();
   }
   function stop() {
+    changeRepeat(false);
     sequence.current++;
     pending.current = null;
     boundary.current = null;
@@ -267,7 +316,40 @@ export default forwardRef<
         <output aria-label="재생 위치">
           {clock(position)} / {clock(duration)}
         </output>
+        <label className="repeat-control">
+          <input
+            type="checkbox"
+            checked={repeat}
+            disabled={!selectedRange}
+            onChange={(event) => {
+              changeRepeat(event.target.checked);
+              if (event.target.checked && selectedSegment)
+                start({ kind: "segment", segment: selectedSegment });
+              else if (
+                boundary.current &&
+                audio.current &&
+                !audio.current.paused
+              )
+                setMessage("구간 재생 중");
+            }}
+          />
+          구간 반복
+        </label>
       </div>
+      <AudioWaveform
+        context={context}
+        sourceHash={sourceHash}
+        duration={info.duration_seconds}
+        position={position}
+        selection={selectedRange}
+        onSeek={(seconds) =>
+          start({
+            kind: "seek",
+            seconds,
+            resume: !!audio.current && !audio.current.paused,
+          })
+        }
+      />
       <audio
         ref={audio}
         controls
@@ -292,7 +374,13 @@ export default forwardRef<
         onPlay={() => {
           finished.current = false;
           onActiveSegment(boundary.current?.id || null);
-          setMessage(boundary.current ? "구간 재생 중" : "원본 재생 중");
+          setMessage(
+            boundary.current
+              ? repeating.current
+                ? "구간 반복 중"
+                : "구간 재생 중"
+              : "원본 재생 중",
+          );
           cancelFrame();
           frame.current = requestAnimationFrame(tick);
         }}
@@ -312,10 +400,17 @@ export default forwardRef<
             (current < range.start || current > range.end)
           ) {
             boundary.current = null;
+            changeRepeat(false);
             onActiveSegment(null);
           }
         }}
         onEnded={() => {
+          if (repeating.current && boundary.current && audio.current) {
+            audio.current.currentTime = boundary.current.start;
+            setPosition(boundary.current.start);
+            playElement(audio.current);
+            return;
+          }
           finished.current = true;
           boundary.current = null;
           onActiveSegment(null);

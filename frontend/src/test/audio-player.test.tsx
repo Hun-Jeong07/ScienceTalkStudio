@@ -13,7 +13,9 @@ import TranscriptEditor from "../components/TranscriptEditor";
 import { api } from "../services/api";
 import type { Transcript } from "../types";
 
-vi.mock("../services/api", () => ({ api: { originalAudio: vi.fn() } }));
+vi.mock("../services/api", () => ({
+  api: { originalAudio: vi.fn(), waveform: vi.fn() },
+}));
 const bytes = new Uint8Array([82, 73, 70, 70]);
 const context = { project_id: "p1", job_id: "j1", run_id: "r1" };
 const base = {
@@ -76,6 +78,12 @@ beforeEach(() => {
   paused = true;
   ready = 0;
   vi.mocked(api.originalAudio).mockImplementation(async () => response());
+  vi.mocked(api.waveform).mockResolvedValue({
+    version: 1,
+    source_sha256: transcript.source!.source_sha256,
+    duration_seconds: 10,
+    peaks: [0, 0.5, 1, 0],
+  });
   const NativeURL = URL;
   vi.stubGlobal(
     "URL",
@@ -115,8 +123,10 @@ beforeEach(() => {
   play = vi
     .spyOn(HTMLMediaElement.prototype, "play")
     .mockImplementation(function (this: HTMLMediaElement) {
-      paused = false;
-      this.dispatchEvent(new Event("play"));
+      if (paused) {
+        paused = false;
+        this.dispatchEvent(new Event("play"));
+      }
       return Promise.resolve();
     });
   vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(function (
@@ -133,6 +143,130 @@ afterEach(() => {
 });
 
 describe("원본과 구간 재생", () => {
+  it("선택 구간을 여러 번 반복하고 끄면 이번 구간 끝에서 정지한다", async () => {
+    open();
+    fireEvent.click(screen.getByRole("checkbox", { name: "구간 반복" }));
+    await waitFor(() => expect(play).toHaveBeenCalled());
+    for (let i = 0; i < 3; i++) {
+      act(() => {
+        current = 2.1;
+        fireEvent.timeUpdate(element());
+      });
+      expect(current).toBe(1);
+      expect(paused).toBe(false);
+    }
+    expect(screen.getByText("구간 반복 중")).toBeInTheDocument();
+    await clickRow("둘째 발화");
+    expect(screen.getByRole("button", { name: /둘째 발화/ })).toHaveAttribute(
+      "aria-current",
+      "true",
+    );
+    expect(
+      screen.getByRole("button", { name: /첫째 발화/ }),
+    ).not.toHaveAttribute("aria-current");
+    act(() => {
+      current = 9;
+      fireEvent.timeUpdate(element());
+    });
+    expect(current).toBe(6);
+    fireEvent.click(screen.getByRole("checkbox", { name: "구간 반복" }));
+    act(() => {
+      current = 9;
+      fireEvent.timeUpdate(element());
+    });
+    expect(current).toBe(9);
+    expect(paused).toBe(true);
+    expect(api.originalAudio).toHaveBeenCalledTimes(1);
+  });
+  it("파일 끝에 닿은 구간도 반복하고 전체 재생·정지·잘못된 구간은 반복을 해제한다", async () => {
+    open();
+    fireEvent.click(screen.getByRole("checkbox", { name: "구간 반복" }));
+    await waitFor(() => expect(play).toHaveBeenCalled());
+    act(() => {
+      paused = true;
+      current = 10;
+      fireEvent.ended(element());
+    });
+    expect(current).toBe(1);
+    expect(paused).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "처음부터 재생" }));
+    expect(screen.getByRole("checkbox")).not.toBeChecked();
+    await waitFor(() => expect(current).toBe(0));
+    fireEvent.click(screen.getByRole("checkbox"));
+    await waitFor(() => expect(current).toBe(1));
+    fireEvent.click(screen.getByRole("button", { name: "정지" }));
+    expect(screen.getByRole("checkbox")).not.toBeChecked();
+    fireEvent.click(screen.getByRole("button", { name: /시간 없는 발화/ }));
+    expect(screen.getByRole("checkbox")).toBeDisabled();
+  });
+  it("파형 이동은 재생/일시정지 상태를 유지하고 반복 제한을 해제한다", async () => {
+    open();
+    const seek = await screen.findByRole("slider", {
+      name: "파형에서 재생 위치 이동",
+    });
+    expect(api.originalAudio).not.toHaveBeenCalled();
+    fireEvent.change(seek, { target: { value: "4" } });
+    await waitFor(() => expect(current).toBe(4));
+    expect(paused).toBe(true);
+    fireEvent.click(screen.getByRole("checkbox"));
+    await waitFor(() => expect(paused).toBe(false));
+    fireEvent.change(seek, { target: { value: "7" } });
+    await waitFor(() => expect(current).toBe(7));
+    expect(screen.getByRole("checkbox")).not.toBeChecked();
+    expect(paused).toBe(false);
+    expect(screen.getByText("원본 재생 중")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /첫째 발화/ }),
+    ).not.toHaveAttribute("aria-current");
+    act(() => {
+      current = 9.1;
+      fireEvent.timeUpdate(element());
+    });
+    expect(paused).toBe(false);
+  });
+  it("파형 실패는 음성 재생을 막지 않으며 파형만 다시 요청한다", async () => {
+    vi.mocked(api.waveform).mockRejectedValueOnce(new Error("파형 오류"));
+    open();
+    expect(await screen.findByText("파형 오류")).toBeInTheDocument();
+    await clickRow("첫째 발화");
+    fireEvent.click(screen.getByRole("button", { name: "파형 다시 불러오기" }));
+    expect(
+      await screen.findByRole("slider", { name: "파형에서 재생 위치 이동" }),
+    ).toBeInTheDocument();
+    expect(api.originalAudio).toHaveBeenCalledTimes(1);
+  });
+  it("기본 플레이어로 선택 구간 밖을 탐색하면 반복을 해제한다", async () => {
+    open();
+    fireEvent.click(screen.getByRole("checkbox"));
+    await waitFor(() => expect(play).toHaveBeenCalled());
+    act(() => {
+      current = 5;
+      fireEvent.seeking(element());
+    });
+    expect(screen.getByRole("checkbox")).not.toBeChecked();
+    act(() => {
+      current = 6;
+      fireEvent.timeUpdate(element());
+    });
+    expect(current).toBe(6);
+    expect(paused).toBe(false);
+  });
+  it("다른 원본의 파형은 표시하지 않고 닫으면 파형 요청을 취소한다", async () => {
+    vi.mocked(api.waveform).mockResolvedValueOnce({
+      version: 1,
+      source_sha256: "wrong",
+      duration_seconds: 10,
+      peaks: [1],
+    });
+    const view = open();
+    expect(
+      await screen.findByText("파형 정보를 확인할 수 없습니다."),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("slider")).not.toBeInTheDocument();
+    const signal = vi.mocked(api.waveform).mock.calls[0][1];
+    view.unmount();
+    expect(signal.aborted).toBe(true);
+  });
   it("처음에는 음성을 받지 않고 발화 클릭 시 시작부터 끝까지만 재생한다", async () => {
     open();
     expect(api.originalAudio).not.toHaveBeenCalled();

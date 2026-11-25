@@ -61,6 +61,12 @@ export interface OriginalAudioInfo {
   duration_seconds: number;
   size_bytes: number;
 }
+export interface AudioWaveform {
+  version: number;
+  source_sha256: string;
+  duration_seconds: number;
+  peaks: number[];
+}
 export interface ReviewContext {
   project_id: string;
   job_id: string;

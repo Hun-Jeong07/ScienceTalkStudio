@@ -14,6 +14,7 @@ import type {
   Transcript,
   ReviewContext,
   ReviewEvent,
+  AudioWaveform,
 } from "../types";
 import { getToken } from "./auth-token";
 const base = (import.meta.env.VITE_API_BASE_URL || "").replace(/\/$/, "");
@@ -75,6 +76,11 @@ async function downloadFile(
   return { url, filename };
 }
 export const api = {
+  waveform: (run: ReviewContext, signal: AbortSignal) =>
+    request<AudioWaveform>(
+      `/api/v1/projects/${encodeURIComponent(run.project_id)}/jobs/${encodeURIComponent(run.job_id)}/waveform`,
+      { signal },
+    ),
   originalAudio: (run: ReviewContext, signal: AbortSignal) =>
     response(
       `/api/v1/projects/${encodeURIComponent(run.project_id)}/jobs/${encodeURIComponent(run.job_id)}/audio`,

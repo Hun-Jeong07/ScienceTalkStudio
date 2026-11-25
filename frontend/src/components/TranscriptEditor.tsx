@@ -421,6 +421,7 @@ export default function TranscriptEditor({
           context={context}
           info={transcript.audio}
           sourceHash={transcript.source.source_sha256}
+          selectedSegment={transcript.segments.find((s) => s.id === selected)}
           onActiveSegment={setPlayingSegment}
         />
       )}

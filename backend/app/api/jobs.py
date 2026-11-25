@@ -8,6 +8,7 @@ from starlette.concurrency import run_in_threadpool
 from app.api.projects import approved_user
 from app.schemas.jobs import UploadInput, UploadJob
 from app.schemas.models import User
+from app.services.waveform import waveform
 
 router = APIRouter(prefix="/api/v1/projects/{project_id}/jobs", tags=["audio jobs"])
 
@@ -73,3 +74,10 @@ def audio(project_id: str, job_id: UUID, request: Request, user: User = Depends(
     if job["status"] != "READY" or not path.is_file():
         raise HTTPException(404, "이 서버에서 원본 음성을 찾을 수 없습니다.")
     return FileResponse(path, media_type="audio/mpeg" if job["audio"]["format"] == "mp3" else "audio/wav", filename=job["file_name"])
+
+
+@router.get("/{job_id}/waveform")
+def audio_waveform(project_id: str, job_id: UUID, request: Request, user: User = Depends(approved_user)):
+    service = request.app.state.jobs
+    job = service.get(project_id, str(job_id), user)
+    return waveform(service, job)
