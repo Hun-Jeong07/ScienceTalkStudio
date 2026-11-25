@@ -9,6 +9,10 @@ import type {
 } from "../types";
 import { api, ApiError } from "../services/api";
 import OriginalAudio, { type AudioPlayback } from "./OriginalAudio";
+import {
+  followTranscriptRow,
+  type PlaybackCursor,
+} from "../services/transcript-timeline";
 
 export function time(ms: number | null) {
   if (ms === null) return "시간 미상";
@@ -331,7 +335,13 @@ export default function TranscriptEditor({
   const [dirtyIds, setDirtyIds] = useState<Set<string>>(() => new Set());
   const latest = useRef(transcript);
   const audioPlayback = useRef<AudioPlayback>(null);
-  const [playingSegment, setPlayingSegment] = useState<string | null>(null);
+  const [playback, setPlayback] = useState<PlaybackCursor>({
+    segmentId: null,
+    playing: false,
+  });
+  const [followPlayback, setFollowPlayback] = useState(true);
+  const segmentList = useRef<HTMLDivElement>(null);
+  const segmentRows = useRef(new Map<string, HTMLButtonElement>());
   latest.current = transcript;
   const [downloadLink, setDownloadLink] = useState<{
     url: string;
@@ -389,6 +399,16 @@ export default function TranscriptEditor({
         ? s.agreement === "DISAGREEMENT"
         : s.status !== "REVIEWED"),
   );
+  const currentVisible = visible.some(
+    (segment) => segment.id === playback.segmentId,
+  );
+  useEffect(() => {
+    const list = segmentList.current;
+    const row = playback.segmentId
+      ? segmentRows.current.get(playback.segmentId)
+      : null;
+    if (followPlayback && list && row) followTranscriptRow(list, row);
+  }, [playback.segmentId, followPlayback, filter, currentVisible]);
   return (
     <>
       <div className="page-heading editor-heading">
@@ -422,7 +442,8 @@ export default function TranscriptEditor({
           info={transcript.audio}
           sourceHash={transcript.source.source_sha256}
           selectedSegment={transcript.segments.find((s) => s.id === selected)}
-          onActiveSegment={setPlayingSegment}
+          segments={transcript.segments}
+          onPlaybackChange={setPlayback}
         />
       )}
       <div className="editor-toolbar">
@@ -478,6 +499,31 @@ export default function TranscriptEditor({
       </div>
       <div className="editor-layout">
         <section className="segments-panel">
+          {context && transcript.audio && (
+            <div className="transcript-follow-tools">
+              <button
+                className={`button secondary ${followPlayback ? "active" : ""}`}
+                aria-pressed={followPlayback}
+                onClick={() => setFollowPlayback(!followPlayback)}
+              >
+                재생 따라가기
+              </button>
+              {playback.segmentId && !currentVisible && (
+                <>
+                  <span>현재 발화가 필터에 가려져 있습니다.</span>
+                  <button
+                    className="button text-button"
+                    onClick={() => {
+                      setFilter("all");
+                      setFollowPlayback(true);
+                    }}
+                  >
+                    전체에서 보기
+                  </button>
+                </>
+              )}
+            </div>
+          )}
           <div className="segment-filters">
             {[
               ["all", "전체 발화"],
@@ -495,12 +541,42 @@ export default function TranscriptEditor({
                 </button>
               ))}
           </div>
-          <div className="segment-list">
+          <div
+            className="segment-list"
+            ref={segmentList}
+            role="region"
+            aria-label="전사문 목록"
+            tabIndex={0}
+            onWheelCapture={() => setFollowPlayback(false)}
+            onTouchMoveCapture={() => setFollowPlayback(false)}
+            onPointerDown={(event) => {
+              if (event.target === event.currentTarget)
+                setFollowPlayback(false);
+            }}
+            onKeyDown={(event) => {
+              if (
+                [
+                  "ArrowUp",
+                  "ArrowDown",
+                  "PageUp",
+                  "PageDown",
+                  "Home",
+                  "End",
+                ].includes(event.key) ||
+                (event.key === " " && event.target === event.currentTarget)
+              )
+                setFollowPlayback(false);
+            }}
+          >
             {visible.map((s, i) => (
               <button
                 key={s.id}
-                className={`segment-row ${selected === s.id ? "selected" : ""} ${playingSegment === s.id ? "playing" : ""}`}
-                aria-current={playingSegment === s.id ? "true" : undefined}
+                ref={(element) => {
+                  if (element) segmentRows.current.set(s.id, element);
+                  else segmentRows.current.delete(s.id);
+                }}
+                className={`segment-row ${selected === s.id ? "selected" : ""} ${playback.segmentId === s.id ? "audio-current" : ""} ${playback.segmentId === s.id && playback.playing ? "playing" : ""}`}
+                aria-current={playback.segmentId === s.id ? "true" : undefined}
                 onClick={() => {
                   setSelected(s.id);
                   audioPlayback.current?.playSegment(s);
@@ -514,8 +590,10 @@ export default function TranscriptEditor({
                   <time>{time(s.start_ms)}</time>
                   {context && transcript.audio && (
                     <span className="segment-audio-hint">
-                      {playingSegment === s.id
-                        ? "재생 중"
+                      {playback.segmentId === s.id
+                        ? playback.playing
+                          ? "재생 중"
+                          : "현재 위치"
                         : s.start_ms === null || s.end_ms === null
                           ? "시간 미상"
                           : s.timestamp_source === "chunk"

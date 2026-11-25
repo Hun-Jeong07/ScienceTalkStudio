@@ -56,10 +56,10 @@ let play: ReturnType<typeof vi.spyOn>;
 let restorePointer: (() => void) | undefined;
 const response = () =>
   new Response(bytes, { headers: { "Content-Type": "audio/wav" } });
-function open(writable = true) {
+function open(writable = true, data = transcript) {
   return render(
     <TranscriptEditor
-      transcript={{ ...transcript, writable }}
+      transcript={{ ...data, writable }}
       context={context}
       setTranscript={() => {}}
       draftScope="firebase-u1-p1-j1-r1"
@@ -76,6 +76,7 @@ async function clickRow(text: string) {
 }
 beforeEach(() => {
   vi.resetAllMocks();
+  localStorage.clear();
   current = 0;
   paused = true;
   ready = 0;
@@ -147,6 +148,226 @@ afterEach(() => {
 });
 
 describe("원본과 구간 재생", () => {
+  it("정지 뒤 늦게 도착한 재생 이벤트가 현재 발화를 되살리지 않는다", async () => {
+    open();
+    await clickRow("첫째 발화");
+    expect(screen.getByRole("button", { name: /첫째 발화/ })).toHaveAttribute(
+      "aria-current",
+      "true",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "정지" }));
+    fireEvent.play(element());
+    expect(
+      screen.getByRole("button", { name: /첫째 발화/ }),
+    ).not.toHaveAttribute("aria-current");
+    expect(screen.getByText("정지됨")).toBeInTheDocument();
+  });
+  it("원본 재생은 실제 시각으로 발화를 바꾸고 공백에서는 강조하지 않으며 편집 선택은 유지한다", async () => {
+    open();
+    fireEvent.click(screen.getByRole("button", { name: "처음부터 재생" }));
+    await waitFor(() => expect(play).toHaveBeenCalled());
+    const first = () => screen.getByRole("button", { name: /첫째 발화/ });
+    const second = () => screen.getByRole("button", { name: /둘째 발화/ });
+    act(() => {
+      current = 1.5;
+      fireEvent.timeUpdate(element());
+    });
+    expect(first()).toHaveAttribute("aria-current", "true");
+    act(() => {
+      current = 2;
+      fireEvent.timeUpdate(element());
+    });
+    expect(first()).not.toHaveAttribute("aria-current");
+    act(() => {
+      current = 6.5;
+      fireEvent.timeUpdate(element());
+    });
+    expect(second()).toHaveAttribute("aria-current", "true");
+    expect(first()).not.toHaveAttribute("aria-current");
+    expect(screen.getByRole("textbox", { name: "전사문" })).toHaveValue(
+      "첫째 발화",
+    );
+    expect(api.originalAudio).toHaveBeenCalledTimes(1);
+  });
+  it("일시 정지·탐색 위치도 강조하며 정지와 오류 후에는 강조를 지운다", async () => {
+    open();
+    const seek = await screen.findByRole("slider", {
+      name: "파형에서 재생 위치 이동",
+    });
+    fireEvent.change(seek, { target: { value: "6.5" } });
+    await waitFor(() => expect(current).toBe(6.5));
+    const second = () => screen.getByRole("button", { name: /둘째 발화/ });
+    expect(second()).toHaveAttribute("aria-current", "true");
+    expect(second()).toHaveTextContent("현재 위치");
+    await act(async () => {
+      await element().play();
+    });
+    expect(second()).toHaveTextContent("재생 중");
+    act(() => element().pause());
+    expect(second()).toHaveTextContent("현재 위치");
+    fireEvent.click(screen.getByRole("button", { name: "정지" }));
+    act(() => {
+      current = 0;
+      fireEvent.seeking(element());
+      fireEvent.seeked(element());
+      fireEvent.timeUpdate(element());
+    });
+    expect(second()).not.toHaveAttribute("aria-current");
+    act(() => {
+      current = 6.5;
+      fireEvent.seeking(element());
+      fireEvent.seeked(element());
+    });
+    expect(second()).toHaveAttribute("aria-current", "true");
+    fireEvent.error(element());
+    expect(second()).not.toHaveAttribute("aria-current");
+  });
+  it("여러 발화를 지나는 A/B 반복도 현재 발화를 추적하고 돌아온 시각을 강조한다", async () => {
+    open();
+    custom("1.5", "7.5");
+    fireEvent.click(screen.getByRole("button", { name: "A/B 반복" }));
+    await waitFor(() => expect(current).toBe(1.5));
+    expect(screen.getByRole("button", { name: /첫째 발화/ })).toHaveAttribute(
+      "aria-current",
+      "true",
+    );
+    act(() => {
+      current = 6.5;
+      fireEvent.timeUpdate(element());
+    });
+    expect(screen.getByRole("button", { name: /둘째 발화/ })).toHaveAttribute(
+      "aria-current",
+      "true",
+    );
+    act(() => {
+      current = 7.6;
+      fireEvent.timeUpdate(element());
+    });
+    expect(current).toBe(1.5);
+    expect(screen.getByRole("button", { name: /첫째 발화/ })).toHaveAttribute(
+      "aria-current",
+      "true",
+    );
+  });
+  it("자동 스크롤은 목록에만 적용하고 반복 갱신·수동 읽기·검토 초안과 충돌하지 않는다", async () => {
+    open();
+    const list = screen.getByRole("region", { name: "전사문 목록" });
+    const first = screen.getByRole("button", { name: /첫째 발화/ }),
+      second = screen.getByRole("button", { name: /둘째 발화/ });
+    const rect = (top: number, height: number) => ({
+      top,
+      bottom: top + height,
+      height,
+      left: 0,
+      right: 100,
+      width: 100,
+      x: 0,
+      y: top,
+      toJSON: () => ({}),
+    });
+    Object.defineProperties(list, {
+      clientHeight: { value: 100 },
+      scrollHeight: { value: 1000 },
+    });
+    const scroll = vi.fn((options: ScrollToOptions) => {
+      list.scrollTop = options.top || 0;
+    });
+    Object.defineProperty(list, "scrollTo", { value: scroll });
+    vi.spyOn(list, "getBoundingClientRect").mockImplementation(() =>
+      rect(100, 100),
+    );
+    vi.spyOn(first, "getBoundingClientRect").mockImplementation(() =>
+      rect(100 - list.scrollTop, 50),
+    );
+    vi.spyOn(second, "getBoundingClientRect").mockImplementation(() =>
+      rect(600 - list.scrollTop, 50),
+    );
+    const pageScroll = vi
+      .spyOn(window, "scrollTo")
+      .mockImplementation(() => {});
+    fireEvent.click(screen.getByRole("button", { name: "처음부터 재생" }));
+    await waitFor(() => expect(play).toHaveBeenCalled());
+    const draft = screen.getByRole("textbox", { name: "전사문" });
+    fireEvent.change(draft, { target: { value: "검토 초안" } });
+    draft.focus();
+    act(() => {
+      current = 1.5;
+      fireEvent.timeUpdate(element());
+    });
+    expect(scroll).not.toHaveBeenCalled();
+    act(() => {
+      current = 6.5;
+      fireEvent.timeUpdate(element());
+    });
+    expect(scroll).toHaveBeenCalledExactlyOnceWith({
+      top: 475,
+      behavior: "auto",
+    });
+    act(() => {
+      current = 6.7;
+      fireEvent.timeUpdate(element());
+    });
+    expect(scroll).toHaveBeenCalledTimes(1);
+    expect(draft).toHaveValue("검토 초안");
+    expect(document.activeElement).toBe(draft);
+    expect(pageScroll).not.toHaveBeenCalled();
+    fireEvent.wheel(list, { deltaY: -20 });
+    expect(
+      screen.getByRole("button", { name: "재생 따라가기" }),
+    ).toHaveAttribute("aria-pressed", "false");
+    act(() => {
+      current = 1.5;
+      fireEvent.timeUpdate(element());
+    });
+    expect(first).toHaveAttribute("aria-current", "true");
+    expect(scroll).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "재생 따라가기" }));
+    expect(scroll).toHaveBeenLastCalledWith({ top: 0, behavior: "auto" });
+    expect(api.originalAudio).toHaveBeenCalledTimes(1);
+    expect(api.waveform).toHaveBeenCalledTimes(1);
+  });
+  it("필터에 가려진 현재 발화는 필터를 유지하고 명시적으로 전체 보기로 복귀한다", async () => {
+    open(true, {
+      ...transcript,
+      segments: transcript.segments.map((s, i) =>
+        i === 0 ? { ...s, status: "REVIEWED" } : s,
+      ),
+    });
+    fireEvent.click(screen.getByRole("button", { name: "처음부터 재생" }));
+    await waitFor(() => expect(play).toHaveBeenCalled());
+    act(() => {
+      current = 1.5;
+      fireEvent.timeUpdate(element());
+    });
+    fireEvent.click(screen.getByRole("button", { name: "미확인" }));
+    expect(
+      screen.queryByRole("button", { name: /첫째 발화/ }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByText("현재 발화가 필터에 가려져 있습니다."),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "전체에서 보기" }));
+    expect(screen.getByRole("button", { name: /첫째 발화/ })).toHaveAttribute(
+      "aria-current",
+      "true",
+    );
+  });
+  it("터치·목록 키보드·스크롤바 조작은 따라가기를 멈추고 버튼으로 다시 켠다", () => {
+    open();
+    const list = screen.getByRole("region", { name: "전사문 목록" }),
+      follow = screen.getByRole("button", { name: "재생 따라가기" });
+    for (const action of [
+      () => fireEvent.touchMove(list),
+      () => fireEvent.keyDown(list, { key: "PageDown" }),
+      () => fireEvent.pointerDown(list),
+    ]) {
+      action();
+      expect(follow).toHaveAttribute("aria-pressed", "false");
+      fireEvent.click(follow);
+      expect(follow).toHaveAttribute("aria-pressed", "true");
+    }
+    expect(api.originalAudio).not.toHaveBeenCalled();
+  });
   it("드래그 구간이 시간 입력·반복 재생과 연결되고 경계를 잡으면 기존 반복을 멈춘다", async () => {
     restorePointer = pointerFixture();
     open(false);
@@ -156,6 +377,10 @@ describe("원본과 구간 재생", () => {
     const track = () => document.querySelector(".waveform-track")!;
     fireEvent.pointerDown(input, { pointerId: 1, button: 0, clientX: 200 });
     fireEvent.pointerMove(track(), { pointerId: 1, clientX: 350 });
+    expect(screen.getByRole("slider", { name: "A 경계" })).toHaveAttribute(
+      "aria-valuenow",
+      "2",
+    );
     fireEvent.pointerUp(track(), { pointerId: 1, clientX: 350 });
     expect(screen.getByRole("spinbutton", { name: "A 시작(초)" })).toHaveValue(
       2,
@@ -253,9 +478,10 @@ describe("원본과 구간 재생", () => {
       expect(paused).toBe(false);
     }
     expect(screen.getByText("A/B 반복 중")).toBeInTheDocument();
-    expect(
-      screen.getByRole("button", { name: /첫째 발화/ }),
-    ).not.toHaveAttribute("aria-current");
+    expect(screen.getByRole("button", { name: /첫째 발화/ })).toHaveAttribute(
+      "aria-current",
+      "true",
+    );
     fireEvent.click(screen.getByRole("button", { name: "A/B 반복 끄기" }));
     act(() => {
       current = 1.9;

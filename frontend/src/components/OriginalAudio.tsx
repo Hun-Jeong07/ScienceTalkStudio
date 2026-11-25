@@ -2,6 +2,7 @@ import {
   forwardRef,
   useEffect,
   useImperativeHandle,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -10,6 +11,11 @@ import { api } from "../services/api";
 import AudioWaveform from "./AudioWaveform";
 import ABRepeatControls from "./ABRepeatControls";
 import { abRange, type TimeRange } from "../services/audio-timeline";
+import {
+  currentSegment,
+  transcriptTimeline,
+  type PlaybackCursor,
+} from "../services/transcript-timeline";
 import {
   readOriginalAudio,
   segmentRange,
@@ -38,10 +44,11 @@ export default forwardRef<
     info: OriginalAudioInfo;
     sourceHash: string;
     selectedSegment?: Segment;
-    onActiveSegment: (id: string | null) => void;
+    segments: Segment[];
+    onPlaybackChange: (cursor: PlaybackCursor) => void;
   }
 >(function OriginalAudio(
-  { context, info, sourceHash, selectedSegment, onActiveSegment },
+  { context, info, sourceHash, selectedSegment, segments, onPlaybackChange },
   ref,
 ) {
   const audio = useRef<HTMLAudioElement>(null);
@@ -59,6 +66,31 @@ export default forwardRef<
   const finished = useRef(false);
   const sequence = useRef(0);
   const frame = useRef<number | null>(null);
+  const stopped = useRef(true);
+  const timeline = useMemo(() => transcriptTimeline(segments), [segments]);
+  const liveTimeline = useRef(timeline);
+  const published = useRef<PlaybackCursor>({ segmentId: null, playing: false });
+  function publishPlayback() {
+    const element = audio.current;
+    if (!alive.current || !element) return;
+    const next = {
+      segmentId: stopped.current
+        ? null
+        : currentSegment(liveTimeline.current, element.currentTime),
+      playing: !stopped.current && !element.paused && !element.ended,
+    };
+    if (
+      next.segmentId !== published.current.segmentId ||
+      next.playing !== published.current.playing
+    ) {
+      published.current = next;
+      onPlaybackChange(next);
+    }
+  }
+  useEffect(() => {
+    liveTimeline.current = timeline;
+    publishPlayback();
+  }, [timeline]);
   type RepeatMode = "segment" | "ab" | null;
   const repeating = useRef<RepeatMode>(null);
   const [repeatMode, setRepeatMode] = useState<RepeatMode>(null);
@@ -103,7 +135,7 @@ export default forwardRef<
       changeRepeat(null);
       finished.current = true;
       audio.current?.pause();
-      onActiveSegment(null);
+      publishPlayback();
       setMessage("A/B 구간 변경됨");
       cancelFrame();
     }
@@ -116,14 +148,14 @@ export default forwardRef<
       void Promise.resolve(element.play()).catch(() => {
         if (alive.current && request === sequence.current) {
           element.pause();
-          onActiveSegment(null);
+          publishPlayback();
           setError(
             "재생을 시작하지 못했습니다. 음성 재생 버튼이나 전사문을 다시 눌러주세요.",
           );
         }
       });
     } catch {
-      onActiveSegment(null);
+      publishPlayback();
       setError("브라우저에서 이 음성을 재생할 수 없습니다.");
     }
   }
@@ -158,6 +190,7 @@ export default forwardRef<
         element.currentTime = range.start;
         setPosition(range.start);
         setMessage(playbackMessage());
+        publishPlayback();
         if (element.paused) playElement(element);
         return;
       }
@@ -167,9 +200,12 @@ export default forwardRef<
       element.currentTime = range.end;
       setPosition(range.end);
       setMessage(range.kind === "ab" ? "A/B 구간 재생 완료" : "구간 재생 완료");
-      onActiveSegment(null);
+      publishPlayback();
       cancelFrame();
-    } else setPosition(Math.floor(element.currentTime * 10) / 10);
+    } else {
+      setPosition(Math.floor(element.currentTime * 10) / 10);
+      publishPlayback();
+    }
   }
   function tick() {
     checkBoundary();
@@ -195,11 +231,12 @@ export default forwardRef<
       changeRepeat(null);
       boundary.current = null;
       element.pause();
-      onActiveSegment(null);
+      publishPlayback();
       setError("재생 범위를 확인하세요. 원본 재생은 사용할 수 있습니다.");
       return;
     }
     finished.current = false;
+    stopped.current = false;
     boundary.current =
       (action.kind === "segment" || action.kind === "ab") && range
         ? {
@@ -216,10 +253,10 @@ export default forwardRef<
     setError("");
     if (action.kind === "seek" && !action.resume) {
       element.pause();
-      onActiveSegment(null);
+      publishPlayback();
       setMessage("재생 위치 이동");
     } else {
-      onActiveSegment(boundary.current?.id || null);
+      publishPlayback();
       setMessage(playbackMessage());
       playElement(element);
     }
@@ -288,7 +325,7 @@ export default forwardRef<
       pending.current = null;
       boundary.current = null;
       audio.current?.pause();
-      onActiveSegment(null);
+      publishPlayback();
       setError("시간 정보가 없는 발화입니다. 원본 재생을 이용하세요.");
       return;
     }
@@ -304,12 +341,13 @@ export default forwardRef<
       });
   }
   function mediaError() {
+    stopped.current = true;
     changeRepeat(null);
     pending.current = null;
     boundary.current = null;
     finished.current = true;
     audio.current?.pause();
-    onActiveSegment(null);
+    publishPlayback();
     setReady(false);
     if (url.current) URL.revokeObjectURL(url.current);
     url.current = null;
@@ -319,6 +357,7 @@ export default forwardRef<
     cancelFrame();
   }
   function stop() {
+    stopped.current = true;
     changeRepeat(null);
     sequence.current++;
     pending.current = null;
@@ -331,7 +370,7 @@ export default forwardRef<
     setPosition(0);
     setMessage("정지됨");
     setError("");
-    onActiveSegment(null);
+    publishPlayback();
   }
   useImperativeHandle(ref, () => ({
     playSegment: (segment) => start({ kind: "segment", segment }),
@@ -440,8 +479,10 @@ export default forwardRef<
         }}
         onTimeUpdate={checkBoundary}
         onPlay={() => {
+          if (!alive.current || !audio.current || audio.current.paused) return;
           finished.current = false;
-          onActiveSegment(boundary.current?.id || null);
+          stopped.current = false;
+          publishPlayback();
           setMessage(playbackMessage());
           cancelFrame();
           frame.current = requestAnimationFrame(tick);
@@ -450,10 +491,12 @@ export default forwardRef<
           cancelFrame();
           if (!finished.current && audio.current?.paused) {
             setMessage("일시 정지");
-            onActiveSegment(null);
           }
+          publishPlayback();
         }}
         onSeeking={() => {
+          if (url.current && audio.current && audio.current.currentTime !== 0)
+            stopped.current = false;
           const range = boundary.current,
             current = audio.current?.currentTime;
           if (
@@ -463,20 +506,23 @@ export default forwardRef<
           ) {
             boundary.current = null;
             changeRepeat(null);
-            onActiveSegment(null);
             setMessage(audio.current?.paused ? "일시 정지" : "원본 재생 중");
           }
+          publishPlayback();
         }}
+        onSeeked={publishPlayback}
         onEnded={() => {
           if (repeating.current && boundary.current && audio.current) {
             audio.current.currentTime = boundary.current.start;
             setPosition(boundary.current.start);
+            publishPlayback();
             playElement(audio.current);
             return;
           }
           finished.current = true;
+          stopped.current = true;
           boundary.current = null;
-          onActiveSegment(null);
+          publishPlayback();
           setMessage("재생 완료");
           cancelFrame();
         }}

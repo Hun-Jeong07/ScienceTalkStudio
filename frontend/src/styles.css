@@ -1372,9 +1372,38 @@ select {
 .original-audio p {
   margin: 10px 0 0;
 }
-.segment-row.playing {
+.segment-row.audio-current {
   box-shadow: inset 4px 0 #28644e;
   background: #e7f3ec;
+}
+.segment-list {
+  max-height: min(60vh, 600px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  scroll-behavior: auto;
+}
+.segment-list:focus-visible {
+  outline: 3px solid #7aaa87;
+  outline-offset: -3px;
+}
+.transcript-follow-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--border);
+  font-size: 0.75rem;
+}
+.transcript-follow-tools .button {
+  font-size: 0.75rem;
+  padding: 7px 10px;
+}
+.transcript-follow-tools .active {
+  color: var(--green);
+  background: #e7f3ec;
+  border-color: #83a890;
 }
 .segment-audio-hint {
   font-size: 11px;

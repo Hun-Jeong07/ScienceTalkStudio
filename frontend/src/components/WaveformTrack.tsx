@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type KeyboardEvent,
@@ -75,10 +76,10 @@ export default function WaveformTrack({
       release();
     };
   }, []);
-  useEffect(() => {
+  useLayoutEffect(() => {
     cancel();
   }, [view.start, view.end, limit]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     cancel();
     setNotice("");
   }, [abSelection?.start, abSelection?.end]);
