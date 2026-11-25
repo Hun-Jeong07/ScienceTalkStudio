@@ -1448,3 +1448,92 @@ select {
   color: var(--muted);
   font-size: 0.85rem;
 }
+.waveform-tools,
+.ab-time-fields,
+.ab-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.waveform-tools {
+  margin-bottom: 10px;
+  font-size: 0.8rem;
+}
+.waveform-tools .button {
+  padding: 4px 10px;
+}
+.waveform-tools output {
+  min-width: 30px;
+  text-align: center;
+}
+.waveform-pan {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 0.75rem;
+  color: var(--muted);
+  margin-top: 8px;
+}
+.waveform-pan input {
+  flex: 1;
+  min-width: 0;
+  accent-color: var(--green);
+}
+.waveform-ab-selection {
+  fill: #e3b45e;
+  fill-opacity: 0.32;
+}
+.waveform-marker {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-left: 2px solid #9b6825;
+  color: #6e4718;
+  font-size: 11px;
+  padding-left: 3px;
+  pointer-events: none;
+}
+.waveform-marker[data-marker="B"] {
+  transform: translateX(-100%);
+  border-left: 0;
+  border-right: 2px solid #9b6825;
+  padding-left: 0;
+  padding-right: 3px;
+}
+.ab-repeat-controls {
+  margin: 12px 0 18px;
+  padding: 12px;
+  background: #f8faf8;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.ab-time-fields label {
+  display: grid;
+  gap: 4px;
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+.ab-time-fields {
+  align-items: flex-end;
+}
+.ab-time-fields input {
+  width: 105px;
+  padding: 7px 8px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: white;
+}
+.ab-repeat-controls .button {
+  font-size: 0.75rem;
+  padding: 8px 10px;
+}
+.ab-actions {
+  margin-top: 10px;
+}
+.ab-actions .primary[aria-pressed="true"] {
+  background: #8a5e24;
+}
+.ab-repeat-controls p {
+  font-size: 0.8rem;
+}

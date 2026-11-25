@@ -143,6 +143,226 @@ afterEach(() => {
 });
 
 describe("원본과 구간 재생", () => {
+  function custom(a = "1.25", b = "1.85") {
+    fireEvent.change(screen.getByRole("spinbutton", { name: "A 시작(초)" }), {
+      target: { value: a },
+    });
+    fireEvent.change(screen.getByRole("spinbutton", { name: "B 끝(초)" }), {
+      target: { value: b },
+    });
+  }
+  it("입력한 A/B 범위를 반복하며 끄면 현재 B에서 정지한다", async () => {
+    open();
+    custom();
+    fireEvent.click(screen.getByRole("button", { name: "A/B 반복" }));
+    await waitFor(() => expect(current).toBe(1.25));
+    for (let i = 0; i < 3; i++) {
+      act(() => {
+        current = 1.9;
+        fireEvent.timeUpdate(element());
+      });
+      expect(current).toBe(1.25);
+      expect(paused).toBe(false);
+    }
+    expect(screen.getByText("A/B 반복 중")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /첫째 발화/ }),
+    ).not.toHaveAttribute("aria-current");
+    fireEvent.click(screen.getByRole("button", { name: "A/B 반복 끄기" }));
+    act(() => {
+      current = 1.9;
+      fireEvent.timeUpdate(element());
+    });
+    expect(current).toBe(1.85);
+    expect(paused).toBe(true);
+  });
+  it("현재 위치 A/B 지정은 화면에 반올림한 값 대신 실제 재생 시각을 사용한다", async () => {
+    open();
+    await clickRow("첫째 발화");
+    act(() => {
+      current = 1.253;
+      fireEvent.timeUpdate(element());
+    });
+    fireEvent.click(screen.getByRole("button", { name: "현재 위치를 A로" }));
+    act(() => {
+      current = 1.876;
+      fireEvent.timeUpdate(element());
+    });
+    fireEvent.click(screen.getByRole("button", { name: "현재 위치를 B로" }));
+    expect(screen.getByRole("spinbutton", { name: "A 시작(초)" })).toHaveValue(
+      1.253,
+    );
+    expect(screen.getByRole("spinbutton", { name: "B 끝(초)" })).toHaveValue(
+      1.876,
+    );
+  });
+  it("잘못된 A/B는 시작할 수 없고 시간 없는 발화에서도 직접 범위를 지정할 수 있다", async () => {
+    open();
+    custom("3", "2");
+    expect(screen.getByRole("button", { name: "A/B 반복" })).toBeDisabled();
+    expect(screen.getByText(/간격은 0.1초/)).toBeInTheDocument();
+    expect(api.originalAudio).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: /시간 없는 발화/ }));
+    custom("0", "0.1");
+    fireEvent.click(screen.getByRole("button", { name: "A/B 반복" }));
+    await waitFor(() => expect(play).toHaveBeenCalled());
+    expect(current).toBe(0);
+    expect(screen.getByText("A/B 반복 중")).toBeInTheDocument();
+  });
+  it("반복 중 A/B 수정과 지우기는 이전 구간을 멈추고 전사문을 바꾸지 않는다", async () => {
+    open();
+    custom();
+    expect(screen.getByRole("textbox", { name: "전사문" })).toHaveValue(
+      "첫째 발화",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "A/B 반복" }));
+    await waitFor(() => expect(paused).toBe(false));
+    custom("2", "3");
+    expect(paused).toBe(true);
+    expect(screen.getByRole("button", { name: "A/B 반복" })).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "A/B 지우기" }));
+    expect(screen.getByRole("spinbutton", { name: "A 시작(초)" })).toHaveValue(
+      null,
+    );
+    expect(screen.getByRole("button", { name: "A/B 반복" })).toBeDisabled();
+    expect(screen.getByRole("textbox", { name: "전사문" })).toHaveValue(
+      "첫째 발화",
+    );
+  });
+  it("선택 발화를 A/B로 가져오고 행 선택·탐색·정지는 A/B 반복을 해제한다", async () => {
+    open();
+    fireEvent.click(screen.getByRole("button", { name: "선택 발화 사용" }));
+    expect(screen.getByRole("spinbutton", { name: "A 시작(초)" })).toHaveValue(
+      1,
+    );
+    expect(screen.getByRole("spinbutton", { name: "B 끝(초)" })).toHaveValue(2);
+    fireEvent.click(screen.getByRole("button", { name: "A/B 반복" }));
+    await waitFor(() => expect(paused).toBe(false));
+    await clickRow("둘째 발화");
+    await waitFor(() => expect(current).toBe(6));
+    expect(screen.getByRole("button", { name: "A/B 반복" })).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
+    act(() => {
+      current = 9.1;
+      fireEvent.timeUpdate(element());
+    });
+    expect(paused).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "A/B 반복" }));
+    await waitFor(() => expect(current).toBe(1));
+    const seek = await screen.findByRole("slider", {
+      name: "파형에서 재생 위치 이동",
+    });
+    fireEvent.change(seek, { target: { value: "4" } });
+    await waitFor(() => expect(current).toBe(4));
+    expect(screen.getByRole("button", { name: "A/B 반복" })).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "정지" }));
+    expect(current).toBe(0);
+  });
+  it("로딩 중 A/B를 지우면 완료 후에도 이전 범위를 재생하지 않는다", async () => {
+    let resolve!: (value: Response) => void;
+    vi.mocked(api.originalAudio).mockImplementationOnce(
+      () =>
+        new Promise((done) => {
+          resolve = done;
+        }),
+    );
+    open();
+    custom();
+    fireEvent.click(screen.getByRole("button", { name: "A/B 반복" }));
+    fireEvent.click(screen.getByRole("button", { name: "A/B 지우기" }));
+    await act(async () => {
+      resolve(response());
+    });
+    expect(play).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "A/B 반복" })).toBeDisabled();
+  });
+  it("파일 끝 A/B도 반복하고 닫았다 다시 열면 A/B 설정이 남지 않는다", async () => {
+    const view = open();
+    custom("9.5", "10");
+    fireEvent.click(screen.getByRole("button", { name: "A/B 반복" }));
+    await waitFor(() => expect(current).toBe(9.5));
+    act(() => {
+      paused = true;
+      current = 10;
+      fireEvent.ended(element());
+    });
+    expect(current).toBe(9.5);
+    expect(paused).toBe(false);
+    view.unmount();
+    open();
+    expect(screen.getByRole("spinbutton", { name: "A 시작(초)" })).toHaveValue(
+      null,
+    );
+    expect(screen.getByRole("button", { name: "A/B 반복" })).toBeDisabled();
+  });
+  it("확대와 이동은 추가 요청이나 재생 없이 원본 시각을 유지한다", async () => {
+    open(false);
+    const seek = await screen.findByRole("slider", {
+      name: "파형에서 재생 위치 이동",
+    });
+    fireEvent.click(screen.getByRole("button", { name: "파형 확대" }));
+    fireEvent.click(screen.getByRole("button", { name: "파형 확대" }));
+    expect(screen.getByLabelText("파형 배율")).toHaveTextContent("4×");
+    fireEvent.change(
+      screen.getByRole("slider", { name: "파형 표시 구간 이동" }),
+      { target: { value: "7.5" } },
+    );
+    expect(seek).toHaveAttribute("min", "7.5");
+    expect(seek).toHaveAttribute("max", "10");
+    expect(api.originalAudio).not.toHaveBeenCalled();
+    expect(api.waveform).toHaveBeenCalledTimes(1);
+    fireEvent.change(seek, { target: { value: "9" } });
+    await waitFor(() => expect(current).toBe(9));
+    expect(paused).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "전체 보기" }));
+    expect(seek).toHaveAttribute("min", "0");
+    expect(seek).toHaveAttribute("max", "10");
+    expect(current).toBe(9);
+  });
+  it("A/B 반복 중 확대·축소와 표시 구간 이동은 반복 범위를 바꾸지 않는다", async () => {
+    open();
+    custom("6.5", "8");
+    await screen.findByRole("slider", { name: "파형에서 재생 위치 이동" });
+    fireEvent.click(screen.getByRole("button", { name: "A/B 반복" }));
+    await waitFor(() => expect(current).toBe(6.5));
+    for (let i = 0; i < 4; i++)
+      fireEvent.click(screen.getByRole("button", { name: "파형 확대" }));
+    expect(screen.getByLabelText("파형 배율")).toHaveTextContent("16×");
+    expect(screen.getByRole("button", { name: "파형 확대" })).toBeDisabled();
+    fireEvent.change(
+      screen.getByRole("slider", { name: "파형 표시 구간 이동" }),
+      { target: { value: "0" } },
+    );
+    expect(current).toBe(6.5);
+    expect(paused).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "재생 위치 보기" }));
+    fireEvent.click(screen.getByRole("button", { name: "파형 축소" }));
+    act(() => {
+      current = 8.1;
+      fireEvent.timeUpdate(element());
+    });
+    expect(current).toBe(6.5);
+    expect(screen.getByText("A/B 반복 중")).toBeInTheDocument();
+    expect(api.waveform).toHaveBeenCalledTimes(1);
+    expect(api.originalAudio).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "처음부터 재생" }));
+    await waitFor(() => expect(current).toBe(0));
+    expect(screen.getByRole("button", { name: "A/B 반복" })).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
+    expect(screen.getByRole("spinbutton", { name: "A 시작(초)" })).toHaveValue(
+      6.5,
+    );
+  });
   it("선택 구간을 여러 번 반복하고 끄면 이번 구간 끝에서 정지한다", async () => {
     open();
     fireEvent.click(screen.getByRole("checkbox", { name: "구간 반복" }));
