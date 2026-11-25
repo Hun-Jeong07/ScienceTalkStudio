@@ -786,12 +786,14 @@ select {
 }
 .segment-meta {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
 }
 .segment-meta strong {
   font-size: 0.875rem;
   font-weight: 500;
+  word-break: keep-all;
 }
 .segment-meta time {
   font-size: 0.75rem;
@@ -1347,4 +1349,35 @@ select {
   .provider-tabs .button {
     width: 100%;
   }
+}
+.original-audio {
+  margin: 16px 0;
+}
+.original-audio-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.original-audio-heading output {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+.original-audio audio {
+  display: block;
+  width: 100%;
+}
+.original-audio p {
+  margin: 10px 0 0;
+}
+.segment-row.playing {
+  box-shadow: inset 4px 0 #28644e;
+  background: #e7f3ec;
+}
+.segment-audio-hint {
+  font-size: 11px;
+  color: #28644e;
+  white-space: nowrap;
 }

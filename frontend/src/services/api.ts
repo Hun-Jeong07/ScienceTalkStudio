@@ -75,6 +75,11 @@ async function downloadFile(
   return { url, filename };
 }
 export const api = {
+  originalAudio: (run: ReviewContext, signal: AbortSignal) =>
+    response(
+      `/api/v1/projects/${encodeURIComponent(run.project_id)}/jobs/${encodeURIComponent(run.job_id)}/audio`,
+      { signal },
+    ),
   runTranscript: (run: ReviewContext) => request<Transcript>(reviewPath(run)),
   saveRunSegment: (
     run: ReviewContext,

@@ -8,6 +8,7 @@ import type {
   Transcript,
 } from "../types";
 import { api, ApiError } from "../services/api";
+import OriginalAudio, { type AudioPlayback } from "./OriginalAudio";
 
 export function time(ms: number | null) {
   if (ms === null) return "시간 미상";
@@ -329,6 +330,8 @@ export default function TranscriptEditor({
   const writable = transcript.writable !== false;
   const [dirtyIds, setDirtyIds] = useState<Set<string>>(() => new Set());
   const latest = useRef(transcript);
+  const audioPlayback = useRef<AudioPlayback>(null);
+  const [playingSegment, setPlayingSegment] = useState<string | null>(null);
   latest.current = transcript;
   const [downloadLink, setDownloadLink] = useState<{
     url: string;
@@ -411,6 +414,16 @@ export default function TranscriptEditor({
           ? "Cloudflare 실제 전사 · 단일 제공자 · 연구자 검토 필요"
           : "합성 전사문 · 원본 음성 없음"}
       </p>
+      {context && transcript.audio && transcript.source && (
+        <OriginalAudio
+          key={`${context.project_id}-${context.job_id}-${context.run_id}`}
+          ref={audioPlayback}
+          context={context}
+          info={transcript.audio}
+          sourceHash={transcript.source.source_sha256}
+          onActiveSegment={setPlayingSegment}
+        />
+      )}
       <div className="editor-toolbar">
         <div>
           <FileText size={18} />
@@ -485,8 +498,12 @@ export default function TranscriptEditor({
             {visible.map((s, i) => (
               <button
                 key={s.id}
-                className={`segment-row ${selected === s.id ? "selected" : ""}`}
-                onClick={() => setSelected(s.id)}
+                className={`segment-row ${selected === s.id ? "selected" : ""} ${playingSegment === s.id ? "playing" : ""}`}
+                aria-current={playingSegment === s.id ? "true" : undefined}
+                onClick={() => {
+                  setSelected(s.id);
+                  audioPlayback.current?.playSegment(s);
+                }}
               >
                 <div className="segment-meta">
                   <span className={`speaker-avatar avatar-${i % 3}`}>
@@ -494,6 +511,17 @@ export default function TranscriptEditor({
                   </span>
                   <strong>{s.speaker}</strong>
                   <time>{time(s.start_ms)}</time>
+                  {context && transcript.audio && (
+                    <span className="segment-audio-hint">
+                      {playingSegment === s.id
+                        ? "재생 중"
+                        : s.start_ms === null || s.end_ms === null
+                          ? "시간 미상"
+                          : s.timestamp_source === "chunk"
+                            ? "조각 듣기"
+                            : "구간 듣기"}
+                    </span>
+                  )}
                   <span
                     className={`tag ${s.status === "REVIEWED" ? "green" : s.agreement === "DISAGREEMENT" ? "amber" : ""}`}
                   >

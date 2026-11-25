@@ -33,11 +33,28 @@ def test_original_projection_has_no_writes_or_fake_agreement(setup, monkeypatch)
     transcript = response.json()
     s = transcript["segments"][0]
     assert transcript["mode"] == "live" and transcript["writable"] is True
+    assert transcript["audio"]["format"] == "wav" and transcript["audio"]["duration_seconds"] == 2
     assert transcript["run_id"] == run["id"] and s["text"] == s["original_text"] == TEXT
     assert s["agreement"] == "SINGLE_PROVIDER" and s["speaker"] == "화자 미지정"
     assert s["status"] == "NEEDS_REVIEW" and s["reviewed_by"] is None
     assert app.state.review.repo.segments(run) == {}
     assert client.get(path + "/history", headers=OWNER).json()["items"] == []
+
+
+def test_original_audio_full_and_range_remain_authenticated(setup, monkeypatch):
+    client, _, path, _, _, _ = completed(setup, monkeypatch)
+    audio_path=path.split("/runs/")[0]+"/audio"
+    response=client.get(audio_path, headers=OWNER)
+    transcript=client.get(path, headers=OWNER).json()
+    assert response.headers["content-type"] == "audio/wav"
+    assert hashlib.sha256(response.content).hexdigest() == transcript["source"]["source_sha256"]
+    assert len(response.content) == transcript["audio"]["size_bytes"]
+    piece=client.get(audio_path, headers={**OWNER,"Range":"bytes=0-43"})
+    assert piece.status_code == 206 and piece.content == response.content[:44]
+    assert piece.headers["cache-control"] == "no-store"
+    assert client.get(audio_path,headers={"Range":"bytes=0-43"}).status_code == 401
+    for outsider in (OTHER,ADMIN):
+        assert client.get(audio_path,headers={**outsider,"Range":"bytes=0-43"}).status_code == 404
 
 
 def test_save_audit_immutable_raw_idempotency_conflicts_and_restart(setup, monkeypatch):

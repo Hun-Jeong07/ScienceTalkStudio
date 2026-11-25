@@ -46,6 +46,7 @@ export interface Transcript {
   job_id?: string;
   run_id?: string;
   writable?: boolean;
+  audio?: OriginalAudioInfo;
   source?: {
     provider: string;
     model: string;
@@ -54,6 +55,11 @@ export interface Transcript {
   };
   segments: Segment[];
   edits: unknown[];
+}
+export interface OriginalAudioInfo {
+  format: string;
+  duration_seconds: number;
+  size_bytes: number;
 }
 export interface ReviewContext {
   project_id: string;

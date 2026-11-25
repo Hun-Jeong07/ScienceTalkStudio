@@ -39,6 +39,7 @@ class ReviewService:
                 "writable": project["owner_uid"] == user.uid and user.role in {"admin", "researcher"} and not project["archived"],
                 "source": {"provider": canonical.provider, "model": canonical.model, "source_sha256": run["source_sha256"],
                            "result_sha256": source_hash},
+                "audio": {"format": job["audio"]["format"], "duration_seconds": job["audio"]["duration_seconds"], "size_bytes": job["size_bytes"]},
                 "segments": [self.repo.current(base, saved.get(base["id"]), source_hash) for base in segments], "edits": []}
 
     def save(self, project_id, job_id, run_id, segment_id, payload, user):
