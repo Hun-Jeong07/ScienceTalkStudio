@@ -37,6 +37,26 @@ export function waveformWindow(duration: number, zoom: number, offset: number) {
   return { start, end: Math.min(duration, start + width), width, zoom: factor };
 }
 
+export function followedWaveformWindow(
+  duration: number,
+  zoom: number,
+  offset: number,
+  position: number,
+) {
+  const view = waveformWindow(duration, zoom, offset);
+  if (
+    view.zoom === 1 ||
+    !Number.isFinite(position) ||
+    !Number.isFinite(duration) ||
+    duration <= 0
+  )
+    return view;
+  const cursor = Math.max(0, Math.min(duration, position));
+  const atEnd = Math.abs(view.end - duration) < 1e-7;
+  if (cursor >= view.start && (cursor < view.end || atEnd)) return view;
+  return waveformWindow(duration, zoom, cursor - view.width / 2);
+}
+
 export function inputSeconds(seconds: number) {
   // Do not round a B marker past the original audio duration.
   return String(Math.floor(Math.max(0, seconds) * 1000) / 1000);

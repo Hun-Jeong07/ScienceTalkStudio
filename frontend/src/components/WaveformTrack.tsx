@@ -38,6 +38,7 @@ export default function WaveformTrack({
   onSeek,
   onABChange,
   onABEditStart,
+  onGestureChange,
 }: {
   duration: number;
   limit: number;
@@ -49,6 +50,7 @@ export default function WaveformTrack({
   onSeek: (seconds: number) => void;
   onABChange: (range: TimeRange) => void;
   onABEditStart: () => void;
+  onGestureChange?: (active: boolean) => void;
 }) {
   const track = useRef<HTMLDivElement>(null);
   const gesture = useRef<Gesture | null>(null);
@@ -59,6 +61,7 @@ export default function WaveformTrack({
   function release() {
     const current = gesture.current;
     gesture.current = null;
+    if (current) onGestureChange?.(false);
     if (current && track.current?.hasPointerCapture?.(current.id))
       track.current.releasePointerCapture(current.id);
   }
@@ -112,6 +115,7 @@ export default function WaveformTrack({
       moved: false,
       editing: kind !== "new",
     };
+    onGestureChange?.(true);
     setNotice("");
     if (kind !== "new") {
       setPreview(abSelection);

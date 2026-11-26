@@ -1498,6 +1498,11 @@ select {
   min-width: 30px;
   text-align: center;
 }
+.waveform-tools .active {
+  color: var(--green);
+  background: #e7f3ec;
+  border-color: #83a890;
+}
 .waveform-pan {
   display: flex;
   align-items: center;

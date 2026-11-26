@@ -148,6 +148,149 @@ afterEach(() => {
 });
 
 describe("원본과 구간 재생", () => {
+  it("확대 파형은 재생 커서가 나갈 때만 이동하고 배율·현재 시각을 유지한다", async () => {
+    open();
+    const seek = await screen.findByRole("slider", {
+      name: "파형에서 재생 위치 이동",
+    });
+    fireEvent.click(screen.getByRole("button", { name: "파형 확대" }));
+    fireEvent.click(screen.getByRole("button", { name: "파형 확대" }));
+    fireEvent.click(screen.getByRole("button", { name: "처음부터 재생" }));
+    await waitFor(() => expect(play).toHaveBeenCalled());
+    act(() => {
+      current = 2.6;
+      fireEvent.timeUpdate(element());
+    });
+    expect(seek).toHaveAttribute("min", "1.35");
+    expect(seek).toHaveAttribute("max", "3.85");
+    act(() => {
+      current = 2.8;
+      fireEvent.timeUpdate(element());
+    });
+    expect(seek).toHaveAttribute("min", "1.35");
+    act(() => {
+      current = 6.5;
+      fireEvent.timeUpdate(element());
+    });
+    expect(seek).toHaveAttribute("min", "5.25");
+    expect(seek).toHaveAttribute("max", "7.75");
+    expect(screen.getByLabelText("파형 배율")).toHaveTextContent("4×");
+    expect(current).toBe(6.5);
+    expect(api.originalAudio).toHaveBeenCalledTimes(1);
+    expect(api.waveform).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "정지" }));
+    expect(seek).toHaveAttribute("min", "0");
+  });
+  it("A/B 반복의 앞으로 이동과 뒤로 복귀를 파형 표시 범위도 따라간다", async () => {
+    open();
+    custom("1.5", "7.5");
+    const seek = await screen.findByRole("slider", {
+      name: "파형에서 재생 위치 이동",
+    });
+    fireEvent.click(screen.getByRole("button", { name: "파형 확대" }));
+    fireEvent.click(screen.getByRole("button", { name: "파형 확대" }));
+    fireEvent.click(screen.getByRole("button", { name: "A/B 반복" }));
+    await waitFor(() => expect(current).toBe(1.5));
+    act(() => {
+      current = 6.5;
+      fireEvent.timeUpdate(element());
+    });
+    expect(seek).toHaveAttribute("min", "5.25");
+    act(() => {
+      current = 7.6;
+      fireEvent.timeUpdate(element());
+    });
+    expect(current).toBe(1.5);
+    expect(seek).toHaveAttribute("min", "0.25");
+    expect(screen.getByRole("spinbutton", { name: "A 시작(초)" })).toHaveValue(
+      1.5,
+    );
+    expect(screen.getByRole("spinbutton", { name: "B 끝(초)" })).toHaveValue(
+      7.5,
+    );
+    expect(
+      screen.getByRole("button", { name: "A/B 반복 끄기" }),
+    ).toHaveAttribute("aria-pressed", "true");
+  });
+  it("수동 표시 구간 이동은 파형 따라가기를 끄고 두 복귀 버튼이 다시 연결한다", async () => {
+    open();
+    await screen.findByRole("slider", { name: "파형에서 재생 위치 이동" });
+    fireEvent.click(screen.getByRole("button", { name: "파형 확대" }));
+    fireEvent.click(screen.getByRole("button", { name: "파형 확대" }));
+    const pan = screen.getByRole("slider", { name: "파형 표시 구간 이동" }),
+      follow = screen.getByRole("button", { name: "파형 따라가기" });
+    fireEvent.change(pan, { target: { value: "5" } });
+    expect(follow).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(screen.getByRole("button", { name: "처음부터 재생" }));
+    await waitFor(() => expect(play).toHaveBeenCalled());
+    act(() => {
+      current = 1.5;
+      fireEvent.timeUpdate(element());
+    });
+    expect(pan).toHaveValue("5");
+    fireEvent.click(follow);
+    expect(pan).toHaveValue("0.25");
+    fireEvent.change(pan, { target: { value: "5" } });
+    fireEvent.click(screen.getByRole("button", { name: "재생 위치 보기" }));
+    expect(pan).toHaveValue("0.25");
+    expect(follow).toHaveAttribute("aria-pressed", "true");
+    expect(current).toBe(1.5);
+  });
+  it("포인터를 잡은 동안에는 화면을 고정하고 취소와 A/B 드래그를 구분한다", async () => {
+    restorePointer = pointerFixture();
+    open();
+    const seek = await screen.findByRole("slider", {
+      name: "파형에서 재생 위치 이동",
+    });
+    fireEvent.click(screen.getByRole("button", { name: "파형 확대" }));
+    fireEvent.click(screen.getByRole("button", { name: "파형 확대" }));
+    fireEvent.click(screen.getByRole("button", { name: "처음부터 재생" }));
+    await waitFor(() => expect(play).toHaveBeenCalled());
+    const track = document.querySelector(".waveform-track")!;
+    fireEvent.pointerDown(seek, { pointerId: 1, button: 0, clientX: 200 });
+    act(() => {
+      current = 2.6;
+      fireEvent.timeUpdate(element());
+    });
+    expect(seek).toHaveAttribute("min", "0");
+    fireEvent.pointerCancel(track, { pointerId: 1 });
+    expect(seek).toHaveAttribute("min", "1.35");
+    fireEvent.pointerDown(seek, { pointerId: 2, button: 0, clientX: 200 });
+    fireEvent.pointerMove(track, { pointerId: 2, clientX: 350 });
+    act(() => {
+      current = 7;
+      fireEvent.timeUpdate(element());
+    });
+    expect(seek).toHaveAttribute("min", "1.35");
+    fireEvent.pointerUp(track, { pointerId: 2, clientX: 350 });
+    expect(
+      screen.getByRole("button", { name: "파형 따라가기" }),
+    ).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByRole("spinbutton", { name: "A 시작(초)" })).toHaveValue(
+      1.85,
+    );
+    expect(screen.getByRole("spinbutton", { name: "B 끝(초)" })).toHaveValue(
+      2.6,
+    );
+    expect(current).toBe(7);
+  });
+  it("경계 키보드 조절과 전사 목록 수동 읽기는 독립적으로 따라가기를 제어한다", async () => {
+    open();
+    custom("1.5", "7.5");
+    await screen.findByRole("slider", { name: "A 경계" });
+    fireEvent.keyDown(screen.getByRole("slider", { name: "A 경계" }), {
+      key: "ArrowRight",
+    });
+    const wave = screen.getByRole("button", { name: "파형 따라가기" }),
+      list = screen.getByRole("button", { name: "재생 따라가기" });
+    expect(wave).toHaveAttribute("aria-pressed", "false");
+    expect(list).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(wave);
+    fireEvent.wheel(screen.getByRole("region", { name: "전사문 목록" }));
+    expect(wave).toHaveAttribute("aria-pressed", "true");
+    expect(list).toHaveAttribute("aria-pressed", "false");
+    expect(api.originalAudio).not.toHaveBeenCalled();
+  });
   it("정지 뒤 늦게 도착한 재생 이벤트가 현재 발화를 되살리지 않는다", async () => {
     open();
     await clickRow("첫째 발화");

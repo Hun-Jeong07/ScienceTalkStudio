@@ -5,9 +5,29 @@ import {
   waveformWindow,
   draggedRange,
   pointerSeconds,
+  followedWaveformWindow,
 } from "../services/audio-timeline";
 
 describe("A/B 시간과 확대 파형의 원본 좌표", () => {
+  it("커서가 표시 범위 안에 있으면 고정하고 밖으로 나갈 때만 이동한다", () => {
+    expect(followedWaveformWindow(10, 4, 0, 2.4).start).toBe(0);
+    expect(followedWaveformWindow(10, 4, 0, 2.5).start).toBe(1.25);
+    expect(followedWaveformWindow(10, 4, 1.25, 2.8).start).toBe(1.25);
+    expect(followedWaveformWindow(10, 4, 1.25, 7.5).start).toBe(6.25);
+    expect(followedWaveformWindow(10, 4, 6.25, 1.5).start).toBe(0.25);
+  });
+  it("파일 시작·끝과 미세한 길이 차이는 제한하고 전체 파형에서는 이동하지 않는다", () => {
+    expect(followedWaveformWindow(10, 4, 7.5, 0).start).toBe(0);
+    expect(followedWaveformWindow(10, 4, 0, 10).start).toBe(7.5);
+    expect(followedWaveformWindow(10, 4, 7.5, 10).start).toBe(7.5);
+    expect(followedWaveformWindow(10, 1, 0, 6.5).start).toBe(0);
+    expect(followedWaveformWindow(10, 4, 5, NaN).start).toBe(5);
+    const last = followedWaveformWindow(9.817914, 16, 0, 9.817915);
+    expect(last.end).toBeCloseTo(9.817914, 7);
+    expect(
+      followedWaveformWindow(9.817914, 16, last.start, 9.817915).start,
+    ).toBe(last.start);
+  });
   it("화면 밖 포인터는 표시 구간 끝으로 제한하고 잘못된 좌표는 무시한다", () => {
     expect(pointerSeconds(50, 100, 500, { start: 6, end: 8 })).toBe(6);
     expect(pointerSeconds(700, 100, 500, { start: 6, end: 8 })).toBe(8);

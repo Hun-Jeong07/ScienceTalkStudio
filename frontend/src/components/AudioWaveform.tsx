@@ -1,10 +1,11 @@
-import { memo, useEffect, useMemo, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useState } from "react";
 import type { AudioWaveform as WaveformData, ReviewContext } from "../types";
 import { api } from "../services/api";
 import WaveformTrack from "./WaveformTrack";
 import {
   MAX_WAVEFORM_ZOOM,
   waveformWindow,
+  followedWaveformWindow,
   type TimeRange,
 } from "../services/audio-timeline";
 
@@ -54,7 +55,14 @@ export default memo(function AudioWaveform({
   const [attempt, setAttempt] = useState(0);
   const [zoom, setZoom] = useState(1);
   const [offset, setOffset] = useState(0);
+  const [followCursor, setFollowCursor] = useState(true);
+  const [interacting, setInteracting] = useState(false);
   const view = waveformWindow(duration, zoom, offset);
+  useLayoutEffect(() => {
+    if (!followCursor || interacting) return;
+    const next = followedWaveformWindow(duration, zoom, offset, position);
+    if (Math.abs(next.start - offset) > 1e-7) setOffset(next.start);
+  }, [duration, zoom, offset, position, followCursor, interacting]);
   function changeZoom(next: number) {
     const anchor =
       position >= view.start && position <= view.end
@@ -140,14 +148,22 @@ export default memo(function AudioWaveform({
               전체 보기
             </button>
             <button
+              className={`button secondary ${followCursor ? "active" : ""}`}
+              aria-pressed={followCursor}
+              onClick={() => setFollowCursor(!followCursor)}
+            >
+              파형 따라가기
+            </button>
+            <button
               className="button text-button"
               disabled={zoom === 1}
-              onClick={() =>
+              onClick={() => {
+                setFollowCursor(true);
                 setOffset(
                   waveformWindow(duration, zoom, position - view.width / 2)
                     .start,
-                )
-              }
+                );
+              }}
             >
               재생 위치 보기
             </button>
@@ -162,7 +178,11 @@ export default memo(function AudioWaveform({
             path={path}
             onSeek={onSeek}
             onABChange={onABChange}
-            onABEditStart={onABEditStart}
+            onABEditStart={() => {
+              setFollowCursor(false);
+              onABEditStart();
+            }}
+            onGestureChange={setInteracting}
           />
           <div className="waveform-scale">
             <span>{time(view.start)}</span>
@@ -179,7 +199,11 @@ export default memo(function AudioWaveform({
                 max={duration - view.width}
                 step="0.001"
                 value={view.start}
-                onChange={(e) => setOffset(Number(e.target.value))}
+                onPointerDown={() => setFollowCursor(false)}
+                onChange={(e) => {
+                  setFollowCursor(false);
+                  setOffset(Number(e.target.value));
+                }}
               />
             </label>
           )}
