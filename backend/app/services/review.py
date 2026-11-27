@@ -5,6 +5,7 @@ from fastapi import HTTPException
 
 from app.providers.contracts import ProviderTranscript
 from app.repositories.review import ReviewRepository
+from app.services.review_undo import undo_state
 
 
 class ReviewService:
@@ -42,6 +43,7 @@ class ReviewService:
                            "result_sha256": source_hash},
                 "audio": {"format": job["audio"]["format"], "duration_seconds": job["audio"]["duration_seconds"], "size_bytes": job["size_bytes"]},
                 "structure_revision": metadata.get("revision", 0), "all_segment_revisions": revisions,
+                "structure_undo": undo_state(self.repo, run, metadata, saved),
                 "segments": active, "edits": []}
 
     def save(self, project_id, job_id, run_id, segment_id, payload, user):

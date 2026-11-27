@@ -7,6 +7,7 @@ from uuid import NAMESPACE_URL, uuid5
 from fastapi import HTTPException
 
 from app.schemas.models import now
+from app.services.review_undo import load_stack
 
 
 def valid_time(segment):
@@ -49,6 +50,8 @@ def restructure(review, project_id, job_id, run_id, payload, user, operation):
             raise HTTPException(409, "다른 저장에 사용된 요청 ID입니다.")
         before, after = previous["before_segments"], previous["after_segments"]
     else:
+        if metadata.get("forward_operations", metadata.get("revision", 0)) >= 200:
+            raise HTTPException(422, "이 실행의 분할·병합 200회 한도에 도달했습니다.")
         if metadata.get("revision", 0) != payload.structure_revision:
             raise HTTPException(409, "발화 구성이 바뀌었습니다. 저장본을 다시 불러오세요.")
         ids = [payload.segment_id] if operation == "SPLIT" else [payload.left_id, payload.right_id]
@@ -88,7 +91,8 @@ def restructure(review, project_id, job_id, run_id, payload, user, operation):
         duration_ms = int(job["audio"]["duration_seconds"] * 1000)
         if any(s["end_ms"] is not None and s["end_ms"] > duration_ms for s in after):
             raise HTTPException(422, "발화 시각이 원본 음성 길이를 넘습니다. 먼저 시각을 수정하세요.")
-    review.repo.restructure(run, bases, before, after, payload.structure_revision, request_id, fingerprint, operation, user)
+    stack = load_stack(review.repo, run, metadata)
+    review.repo.restructure(run, bases, before, after, payload.structure_revision, request_id, fingerprint, operation, user, undo_stack=stack)
     transcript = review.get(project_id, job_id, run_id, user)
     selected = after[0]["id"]
     if not any(s["id"] == selected for s in transcript["segments"]):

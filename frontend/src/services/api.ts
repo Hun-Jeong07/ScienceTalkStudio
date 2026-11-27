@@ -140,6 +140,18 @@ export const api = {
       `${reviewPath(run)}/export?format=${format}`,
       `sciencetalk-${run.run_id}.${format}`,
     ),
+  undoStructure: (
+    run: ReviewContext,
+    data: {
+      request_id: string;
+      structure_revision: number;
+      target_event_id: string;
+    },
+  ) =>
+    request<StructureResult>(`${reviewPath(run)}/undo`, {
+      method: "POST",
+      body: body(data),
+    }),
   createCloudflareRun: (job: AudioJob, requestId: string) =>
     request<TranscriptionRun>(
       `/api/v1/projects/${encodeURIComponent(job.project_id)}/jobs/${job.id}/runs/cloudflare`,

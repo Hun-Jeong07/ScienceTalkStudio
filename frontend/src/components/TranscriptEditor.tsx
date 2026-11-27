@@ -12,6 +12,7 @@ import { api, ApiError } from "../services/api";
 import { draftChanged, validDraftTiming } from "../services/review-draft";
 import OriginalAudio, { type AudioPlayback } from "./OriginalAudio";
 import SegmentStructureControls from "./SegmentStructureControls";
+import StructureUndoControl from "./StructureUndoControl";
 import {
   followTranscriptRow,
   type PlaybackCursor,
@@ -442,8 +443,14 @@ function RunHistory({
           {event.operation ? (
             <>
               <p>
-                {event.operation === "SPLIT" ? "발화 분할" : "발화 병합"} · 구성
-                v{event.after_structure_revision}
+                {event.operation === "UNDO"
+                  ? event.undo_of_operation === "SPLIT"
+                    ? "분할 되돌리기"
+                    : "병합 되돌리기"
+                  : event.operation === "SPLIT"
+                    ? "발화 분할"
+                    : "발화 병합"}{" "}
+                · 구성 v{event.after_structure_revision}
               </p>
               <p>
                 이전:{" "}
@@ -587,7 +594,9 @@ export default function TranscriptEditor({
       }
       if (dirty)
         throw new Error(
-          "저장하지 않은 초안이 있습니다. 저장 후 분할·병합하세요.",
+          action.kind === "undo"
+            ? "저장하지 않은 초안이 있습니다. 저장 후 되돌리세요."
+            : "저장하지 않은 초안이 있습니다. 저장 후 분할·병합하세요.",
         );
     }
     const next =
@@ -606,15 +615,17 @@ export default function TranscriptEditor({
             text_offset: action.text_offset,
             split_ms: action.split_ms,
           }
-        : {
-            ...common,
-            left_id: segment.id,
-            right_id: next!.id,
-            left_revision: segment.revision,
-            right_revision: next!.revision,
-            separator: action.separator,
-            speaker: action.speaker,
-          };
+        : action.kind === "merge"
+          ? {
+              ...common,
+              left_id: segment.id,
+              right_id: next!.id,
+              left_revision: segment.revision,
+              right_revision: next!.revision,
+              separator: action.separator,
+              speaker: action.speaker,
+            }
+          : { ...common, target_event_id: action.event_id };
     const key = JSON.stringify({ kind: action.kind, ...data });
     if (pendingStructure.current.key !== key)
       pendingStructure.current = { key, id: crypto.randomUUID() };
@@ -629,10 +640,15 @@ export default function TranscriptEditor({
               ...data,
               request_id: pendingStructure.current.id,
             } as Parameters<typeof api.splitSegment>[1])
-          : await api.mergeSegments(context, {
-              ...data,
-              request_id: pendingStructure.current.id,
-            } as Parameters<typeof api.mergeSegments>[1]);
+          : action.kind === "merge"
+            ? await api.mergeSegments(context, {
+                ...data,
+                request_id: pendingStructure.current.id,
+              } as Parameters<typeof api.mergeSegments>[1])
+            : await api.undoStructure(context, {
+                ...data,
+                request_id: pendingStructure.current.id,
+              } as Parameters<typeof api.undoStructure>[1]);
       latest.current = result.transcript;
       setTranscript(result.transcript);
       setSelected(result.selected_segment_id);
@@ -778,6 +794,15 @@ export default function TranscriptEditor({
           ))}
         </div>
       </div>
+      {context && (
+        <StructureUndoControl
+          key={`${transcript.structure_revision || 0}:${transcript.structure_undo?.event_id || "none"}`}
+          candidate={transcript.structure_undo}
+          segments={transcript.segments}
+          disabled={!writable || structureBusy || dirtyIds.size > 0}
+          onUndo={(id) => changeStructure({ kind: "undo", event_id: id })}
+        />
+      )}
       {downloadLink && (
         <p role="status">
           <a href={downloadLink.url} download={downloadLink.filename}>

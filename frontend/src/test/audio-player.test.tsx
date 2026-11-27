@@ -21,6 +21,7 @@ vi.mock("../services/api", () => ({
     waveform: vi.fn(),
     splitSegment: vi.fn(),
     mergeSegments: vi.fn(),
+    undoStructure: vi.fn(),
     downloadRun: vi.fn(),
   },
 }));
@@ -1208,6 +1209,72 @@ it("분할·병합 후 이전 구간 재생을 멈추고 새 시각으로 재생
   expect(current).toBe(0);
   await clickRow("첫째 발화");
   expect(current).toBe(1);
+  expect(api.originalAudio).toHaveBeenCalledTimes(1);
+  expect(api.waveform).toHaveBeenCalledTimes(1);
+});
+
+it("되돌리기는 이전 반복을 멈추고 복원한 원래 구간을 원본 재다운로드 없이 재생한다", async () => {
+  const parent = transcript.segments[0];
+  const parts = [
+    { ...parent, id: "child-a", text: "첫째", end_ms: 1500 },
+    { ...parent, id: "child-b", text: " 발화", start_ms: 1500 },
+  ];
+  const divided: Transcript = {
+    ...transcript,
+    structure_revision: 1,
+    segments: [...parts, ...transcript.segments.slice(1)],
+    structure_undo: {
+      event_id: "split-event",
+      operation: "SPLIT",
+      can_undo: true,
+      blocked_reason: "",
+      current_segments: parts,
+      restored_segments: [parent],
+    },
+  };
+  vi.mocked(api.undoStructure).mockResolvedValue({
+    transcript: {
+      ...transcript,
+      structure_revision: 2,
+      structure_undo: null,
+      segments: [{ ...parent, revision: 3 }, ...transcript.segments.slice(1)],
+    },
+    operation_id: "undo-event",
+    selected_segment_id: parent.id,
+  });
+  function WorkingEditor() {
+    const [data, setData] = useState(divided);
+    return (
+      <TranscriptEditor
+        transcript={data}
+        setTranscript={setData}
+        context={context}
+        draftScope="undo-media"
+        onClose={() => {}}
+      />
+    );
+  }
+  render(<WorkingEditor />);
+  fireEvent.click(screen.getByRole("checkbox", { name: "구간 반복" }));
+  await waitFor(() => expect(paused).toBe(false));
+  expect(current).toBe(1);
+  fireEvent.click(screen.getByText("분할·병합 되돌리기"));
+  fireEvent.click(screen.getByRole("button", { name: "마지막 분할 되돌리기" }));
+  await waitFor(() =>
+    expect(screen.getByLabelText("전사문")).toHaveValue("첫째 발화"),
+  );
+  expect(current).toBe(0);
+  expect(paused).toBe(true);
+  expect(screen.getByRole("checkbox", { name: "구간 반복" })).not.toBeChecked();
+  await clickRow("첫째 발화");
+  await waitFor(() => expect(paused).toBe(false));
+  expect(current).toBe(1);
+  act(() => {
+    current = 2.1;
+    fireEvent.timeUpdate(element());
+  });
+  expect(current).toBe(2);
+  expect(paused).toBe(true);
   expect(api.originalAudio).toHaveBeenCalledTimes(1);
   expect(api.waveform).toHaveBeenCalledTimes(1);
 });

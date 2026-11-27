@@ -130,8 +130,28 @@ def test_auth_approval_firestore_projects_and_isolation(tmp_path):
     assert newest.get(review,headers=researcher).json()==final
     history=newest.get(review+"/export?format=json",headers=researcher).json()
     assert len(history["edits"])==3 and {e.get("operation") for e in history["edits"]}=={None,"SPLIT","MERGE"}
-    merged_segment=final["segments"][0]
-    revised={"request_id":str(uuid4()),"revision":1,"text":merged_segment["text"],"speaker":"화자 A","status":"NEEDS_REVIEW","timing":{"start_ms":200,"end_ms":800}}
+    # 0.14의 스택 없는 기존 구성도 조회만으로 쓰지 않고 되돌린다.
+    metadata_ref=newest.app.state.review.repo.structure_ref({"project_id":pid,"job_id":jid,"id":live_id})
+    metadata=metadata_ref.get().to_dict();metadata.pop("undo_stack");metadata.pop("forward_operations");metadata_ref.set(metadata)
+    undoable=newest.get(review,headers=researcher).json()
+    assert undoable["structure_undo"]["can_undo"] and "undo_stack" not in metadata_ref.get().to_dict()
+    undo_merge={"request_id":str(uuid4()),"structure_revision":2,"target_event_id":undoable["structure_undo"]["event_id"]}
+    assert newest.post(review+"/undo",headers=outsider,json=undo_merge).status_code==404
+    once=newest.post(review+"/undo",headers=researcher,json=undo_merge)
+    assert once.status_code==200,once.text
+    assert len(once.json()["transcript"]["segments"])==2
+    assert newest.post(review+"/undo",headers=researcher,json=undo_merge).json()==once.json()
+    undo_split={"request_id":str(uuid4()),"structure_revision":3,"target_event_id":once.json()["transcript"]["structure_undo"]["event_id"]}
+    twice=newest.post(review+"/undo",headers=researcher,json=undo_split)
+    assert twice.status_code==200,twice.text
+    restored=twice.json()["transcript"]
+    assert restored["structure_revision"]==4 and restored["structure_undo"] is None
+    assert restored["segments"][0]["id"]==segment["id"] and restored["segments"][0]["revision"]==4
+    assert restored["segments"][0]["status"]=="REVIEWED" and restored["segments"][0]["reviewed_by"]==uid
+    assert TestClient(create_app(settings)).get(review,headers=researcher).json()==restored
+    assert len(newest.get(review+"/export?format=json",headers=researcher).json()["edits"])==5
+    merged_segment=restored["segments"][0]
+    revised={"request_id":str(uuid4()),"revision":4,"text":merged_segment["text"],"speaker":"화자 A","status":"NEEDS_REVIEW","timing":{"start_ms":200,"end_ms":800}}
     update=newest.patch(f"{review}/segments/{merged_segment['id']}",headers=researcher,json=revised)
     assert update.status_code==200 and update.json()["original_start_ms"]==0
     assert update.json()["source_segment_ids"]==[segment["id"]]
@@ -144,3 +164,4 @@ def test_auth_approval_firestore_projects_and_isolation(tmp_path):
     assert review_restarted.get(review+"/export",headers=researcher).status_code == 403
     assert recovered.post(f"{runs}/{rid}/comparison",headers=researcher,json={}).status_code == 403
     assert newest.post(review+"/merge",headers=researcher,json=merge_payload).status_code==403
+    assert newest.post(review+"/undo",headers=researcher,json=undo_split).status_code==403

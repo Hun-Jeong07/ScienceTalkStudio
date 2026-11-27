@@ -43,9 +43,9 @@ TXT·CSV의 행은 현재 활성 발화만 포함합니다. CSV에는 원본/수
 - POST `/split`: request_id, structure_revision, segment_id, revision, text_offset, split_ms(시간 미상은 null).
 - POST `/merge`: request_id, structure_revision, left_id, right_id, left_revision, right_revision, separator, speaker.
 - 응답: transcript, selected_segment_id, operation_id. GET 전사문은 현재 활성 목록과 structure_revision·all_segment_revisions를 반환합니다. 기존 분할/병합 없는 실행은 구성 버전 0으로 읽으며 조회만으로 쓰지 않습니다.
-- 실행당 구조 변경 200회, 새 발화 5,000 코드 포인트·원래 발화 참조 100개·위치 키 깊이 64, 새 발화 JSON 150KB·구조 이력 JSON 700KB 한도입니다. 한도 초과는 쓰기 전에 거절합니다. 한 번의 버튼 조작에도 여러 문서 쓰기와 이력이 발생하며 Spark 할당량 내 무제한 사용은 보장하지 않습니다.
+- 실행당 분할·병합 200회, 새 발화 5,000 코드 포인트·원래 발화 참조 100개·위치 키 깊이 64, 새 발화 JSON 150KB·구조 이력 JSON 700KB 한도입니다. 되돌리기로 200회 한도를 회복하지 않으며 한도에 도달해도 기존 작업은 되돌릴 수 있습니다. 한도 초과는 쓰기 전에 거절합니다. 한 번의 버튼 조작에도 여러 문서 쓰기와 이력이 발생하며 Spark 할당량 내 무제한 사용은 보장하지 않습니다.
 
-음성 파일 자체의 편집·자동 화자 분리·한 번에 여러 발화 병합·구조 변경 전체 되돌리기는 구현하지 않았습니다. 이전 상태는 이력으로 남으며 나눈 조각을 병합해도 새 ID·새 이력이 생성됩니다.
+0.15.0에서 [마지막 작업부터 연속 되돌리기](undo-structure.md)를 추가했습니다. 되돌리기는 원래 ID·검토 상태를 복원하고 새 이력을 남깁니다. 나눈 조각을 병합하면 새 ID·검토 전이 되는 기존 동작과 구분됩니다. 음성 파일 자체의 편집·자동 화자 분리·한 번에 여러 발화 병합·다시 실행은 후속입니다.
 
 ## 검증 결과
 

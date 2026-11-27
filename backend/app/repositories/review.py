@@ -34,6 +34,14 @@ class ReviewRepository:
         with self.repo.lock:
             return deepcopy(self.records(self.repo.read(), run)["edits"].get(request_id))
 
+    def structural_events(self, run, revision):
+        if hasattr(self.repo, "db"):
+            from google.cloud.firestore_v1.base_query import FieldFilter
+            return [d.to_dict() for d in self.collection(run, "edits").where(filter=FieldFilter("after_structure_revision", "<=", revision)).order_by("after_structure_revision").limit(201).stream()]
+        with self.repo.lock:
+            events = self.records(self.repo.read(), run)["edits"].values()
+            return deepcopy(sorted((e for e in events if 0 < e.get("after_structure_revision", 0) <= revision), key=lambda e: e["after_structure_revision"])[:201])
+
     def snapshot(self, run):
         if hasattr(self.repo, "db"):
             @firestore.transactional
@@ -124,7 +132,7 @@ class ReviewRepository:
                 self.repo.write(data)
             return deepcopy(result)
 
-    def restructure(self, run, bases, before, after, expected_revision, request_id, fingerprint, operation, user):
+    def restructure(self, run, bases, before, after, expected_revision, request_id, fingerprint, operation, user, undo_stack=None):
         source_hash = run["providers"]["cloudflare"]["result_sha256"]
         affected = list(dict.fromkeys([s["id"] for s in before + after]))
 
@@ -140,7 +148,7 @@ class ReviewRepository:
                 return None
             if revision != expected_revision:
                 raise HTTPException(409, "다른 창에서 발화 구성이 바뀌었습니다. 저장본을 다시 불러오세요.")
-            if revision >= 200:
+            if metadata.get("forward_operations", revision) >= 200:
                 raise HTTPException(422, "이 실행의 분할·병합 200회 한도에 도달했습니다.")
             for segment in before:
                 current = self.current(bases[segment["id"]], saved.get(segment["id"]), source_hash)
@@ -161,7 +169,14 @@ class ReviewRepository:
             import json
             if len(json.dumps(event, ensure_ascii=False).encode()) > 700_000:
                 raise HTTPException(422, "이력이 너무 큽니다. 더 작은 발화로 나누세요.")
-            return ({"revision": revision + 1, "source_result_sha256": source_hash}, {**retired, **created}, event)
+            from app.services.review_undo import stack_entry
+            return ({**metadata, "revision": revision + 1, "source_result_sha256": source_hash,
+                     "forward_operations": metadata.get("forward_operations", revision) + 1,
+                     "undo_stack": [*(undo_stack or []), stack_entry(event)]}, {**retired, **created}, event)
+
+        return self._commit_structure(run, request_id, affected, change)
+
+    def _commit_structure(self, run, request_id, affected, change):
 
         if hasattr(self.repo, "db"):
             @firestore.transactional
@@ -187,6 +202,54 @@ class ReviewRepository:
                 records["segments"].update(segments)
                 records["edits"][request_id] = event
                 self.repo.write(data)
+
+    def undo(self, run, stack, target, expected_revision, request_id, fingerprint, user):
+        from app.services.review_undo import blocked_reason
+        source_hash = run["providers"]["cloudflare"]["result_sha256"]
+        affected = [s["id"] for s in target["before_segments"] + target["after_segments"]]
+
+        def change(metadata, saved, previous):
+            revision = metadata.get("revision", 0)
+            if metadata.get("source_result_sha256") != source_hash or target.get("source_result_sha256") != source_hash:
+                raise HTTPException(409, "되돌릴 이력의 원본 참조가 다릅니다.")
+            if previous:
+                if (previous.get("operation") != "UNDO" or previous.get("undo_of_event_id") != target["id"]
+                        or previous["editor_uid"] != user.uid or previous["fingerprint"] != fingerprint
+                        or previous["after_structure_revision"] != revision
+                        or any(not (saved.get(s["id"]) or {}).get("active", True) or (saved.get(s["id"]) or {}).get("revision") != s["revision"] for s in previous["after_segments"])):
+                    raise HTTPException(409, "이미 처리되었거나 변경된 되돌리기 요청입니다. 저장본을 다시 불러오세요.")
+                return None
+            if revision != expected_revision or not stack or stack[-1]["event_id"] != target["id"]:
+                raise HTTPException(409, "마지막 분할·병합부터 되돌리세요. 저장본을 다시 불러오세요.")
+            reason = blocked_reason(target, stack[-1], saved, source_hash)
+            if reason:
+                raise HTTPException(409, reason)
+            timestamp = now()
+            before = [{k: v for k, v in saved[s["id"]].items() if k not in {"created_base", "source_result_sha256"}} for s in target["after_segments"]]
+            restored = [{**s, "active": True, "replaced_by": [], "revision": saved[s["id"]]["revision"] + 1,
+                         "modified_by": user.uid, "updated_at": timestamp} for s in target["before_segments"]]
+            records = {s["id"]: {**saved[s["id"]], **s, "source_result_sha256": source_hash} for s in restored}
+            for s in before:
+                records[s["id"]] = {**saved[s["id"]], "active": False, "replaced_by": [p["id"] for p in restored],
+                                    "revision": s["revision"] + 1, "modified_by": user.uid, "updated_at": timestamp}
+            remaining = deepcopy(stack[:-1])
+            for entry in remaining:
+                # Disjoint later operations may sit between this undo and the operation that created a restored segment.
+                for old, new in zip(target["before_segments"], restored):
+                    if entry["after_revisions"].get(old["id"]) == old["revision"]:
+                        entry["after_revisions"][old["id"]] = new["revision"]
+            event = {"id": request_id, "operation": "UNDO", "undo_of_event_id": target["id"], "undo_of_operation": target["operation"],
+                     "segment_id": before[0]["id"], "editor_uid": user.uid, "editor_name": user.display_name,
+                     "created_at": timestamp, "fingerprint": fingerprint, "source_result_sha256": source_hash,
+                     "before": before[0], "after": restored[0], "before_segments": before, "after_segments": restored,
+                     "before_structure_revision": revision, "after_structure_revision": revision + 1}
+            import json
+            if len(json.dumps(event, ensure_ascii=False).encode()) > 700_000:
+                raise HTTPException(422, "되돌리기 이력이 너무 큽니다.")
+            return ({**metadata, "revision": revision + 1, "undo_stack": remaining,
+                     "forward_operations": metadata.get("forward_operations", revision)}, records, event)
+
+        return self._commit_structure(run, request_id, affected, change)
 
     def history(self, run, offset, limit):
         if hasattr(self.repo, "db"):

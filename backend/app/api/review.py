@@ -9,6 +9,7 @@ from app.api.projects import approved_user
 from app.schemas.models import SegmentEdit, StrictModel, User
 from app.services.export import export_transcript
 from app.services.review_structure import restructure
+from app.services.review_undo import undo
 
 
 class TimingEdit(StrictModel):
@@ -37,6 +38,10 @@ class SplitInput(StructureInput):
     revision: int = Field(ge=1, strict=True)
     text_offset: int = Field(gt=0, strict=True)
     split_ms: int | None = Field(default=None, ge=0, strict=True)
+
+
+class UndoInput(StructureInput):
+    target_event_id: UUID
 
 
 class MergeInput(StructureInput):
@@ -82,6 +87,11 @@ def split(project_id: str, job_id: UUID, run_id: UUID, payload: SplitInput, requ
 @router.post("/merge")
 def merge(project_id: str, job_id: UUID, run_id: UUID, payload: MergeInput, request: Request, user: User = Depends(approved_user)):
     return restructure(request.app.state.review, project_id, str(job_id), str(run_id), payload, user, "MERGE")
+
+
+@router.post("/undo")
+def undo_structure(project_id: str, job_id: UUID, run_id: UUID, payload: UndoInput, request: Request, user: User = Depends(approved_user)):
+    return undo(request.app.state.review, project_id, str(job_id), str(run_id), payload, user)
 
 
 @router.get("/export")
