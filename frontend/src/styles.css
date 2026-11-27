@@ -1718,3 +1718,48 @@ select {
     gap: 4px;
   }
 }
+.segment-structure {
+  margin-top: 18px;
+  border-top: 1px solid var(--border);
+  padding-top: 14px;
+}
+.segment-structure summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.segment-structure fieldset {
+  margin: 14px 0;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  min-width: 0;
+}
+.segment-structure legend {
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+.segment-structure .field {
+  margin: 8px 0;
+}
+.segment-structure .button {
+  font-size: 0.8rem;
+}
+.structure-preview {
+  display: grid;
+  gap: 6px;
+  margin: 12px 0;
+}
+.structure-preview pre,
+.orphan-draft {
+  margin: 0;
+  padding: 10px;
+  border-radius: 5px;
+  background: #f1f6f3;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: inherit;
+  font-size: 0.85rem;
+}
+.segment-structure .muted {
+  font-size: 0.8rem;
+}

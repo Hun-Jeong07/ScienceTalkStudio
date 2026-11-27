@@ -13,9 +13,16 @@ import TranscriptEditor from "../components/TranscriptEditor";
 import { api } from "../services/api";
 import type { Transcript } from "../types";
 import { pointerFixture } from "./pointer-fixture";
+import { useState } from "react";
 
 vi.mock("../services/api", () => ({
-  api: { originalAudio: vi.fn(), waveform: vi.fn() },
+  api: {
+    originalAudio: vi.fn(),
+    waveform: vi.fn(),
+    splitSegment: vi.fn(),
+    mergeSegments: vi.fn(),
+    downloadRun: vi.fn(),
+  },
 }));
 const bytes = new Uint8Array([82, 73, 70, 70]);
 const context = { project_id: "p1", job_id: "j1", run_id: "r1" };
@@ -1105,4 +1112,102 @@ it("앞뒤 5초 이동은 재생 상태를 유지하며 양끝을 제한하고 �
   fireEvent.click(screen.getByRole("button", { name: "5초 앞으로" }));
   await waitFor(() => expect(current).toBe(10));
   expect(api.originalAudio).toHaveBeenCalledTimes(1);
+});
+
+it("분할·병합 후 이전 구간 재생을 멈추고 새 시각으로 재생하며 원본을 재사용한다", async () => {
+  const parent = transcript.segments[0];
+  const parts = [
+    {
+      ...parent,
+      id: "child-a",
+      text: "첫째",
+      start_ms: 1000,
+      end_ms: 1500,
+      revision: 1,
+    },
+    {
+      ...parent,
+      id: "child-b",
+      text: " 발화",
+      start_ms: 1500,
+      end_ms: 2000,
+      revision: 1,
+    },
+  ];
+  const divided = {
+    ...transcript,
+    structure_revision: 1,
+    segments: [...parts, ...transcript.segments.slice(1)],
+  };
+  const merged = { ...parent, id: "merged", revision: 1 };
+  vi.mocked(api.splitSegment).mockResolvedValue({
+    transcript: divided,
+    operation_id: "op1",
+    selected_segment_id: "child-a",
+  });
+  vi.mocked(api.mergeSegments).mockResolvedValue({
+    transcript: {
+      ...transcript,
+      structure_revision: 2,
+      segments: [merged, ...transcript.segments.slice(1)],
+    },
+    operation_id: "op2",
+    selected_segment_id: "merged",
+  });
+  function WorkingEditor() {
+    const [data, setData] = useState(transcript);
+    return (
+      <TranscriptEditor
+        transcript={data}
+        setTranscript={setData}
+        context={context}
+        draftScope="media-structure"
+        onClose={() => {}}
+      />
+    );
+  }
+  render(<WorkingEditor />);
+  await clickRow("첫째 발화");
+  expect(paused).toBe(false);
+  fireEvent.click(screen.getByText("분할·병합"));
+  fireEvent.change(screen.getByLabelText("분할 문자 위치"), {
+    target: { value: "2" },
+  });
+  fireEvent.change(screen.getByLabelText("분할 시각(초)"), {
+    target: { value: "1.5" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "두 발화로 분할" }));
+  await waitFor(() =>
+    expect(screen.getByLabelText("전사문")).toHaveValue("첫째"),
+  );
+  expect(paused).toBe(true);
+  expect(current).toBe(0);
+  const rows = screen
+    .getByRole("region", { name: "전사문 목록" })
+    .querySelectorAll("button");
+  fireEvent.click(rows[1]);
+  await waitFor(() => expect(current).toBe(1.5));
+  expect(paused).toBe(false);
+  act(() => {
+    current = 2.1;
+    fireEvent.timeUpdate(element());
+  });
+  expect(current).toBe(2);
+  expect(paused).toBe(true);
+  fireEvent.click(rows[0]);
+  await waitFor(() => expect(current).toBe(1));
+  fireEvent.click(screen.getByText("분할·병합"));
+  fireEvent.change(screen.getByLabelText("연결 문자"), {
+    target: { value: "" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "다음 발화와 병합" }));
+  await waitFor(() =>
+    expect(screen.getByLabelText("전사문")).toHaveValue("첫째 발화"),
+  );
+  expect(paused).toBe(true);
+  expect(current).toBe(0);
+  await clickRow("첫째 발화");
+  expect(current).toBe(1);
+  expect(api.originalAudio).toHaveBeenCalledTimes(1);
+  expect(api.waveform).toHaveBeenCalledTimes(1);
 });

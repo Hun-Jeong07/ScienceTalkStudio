@@ -40,6 +40,9 @@ export interface Segment {
   revision: number;
   reviewed_by: string | null;
   reasons: string[];
+  source_segment_ids?: string[];
+  parent_ids?: string[];
+  order_key?: number[];
 }
 export interface Transcript {
   id: string;
@@ -49,6 +52,8 @@ export interface Transcript {
   job_id?: string;
   run_id?: string;
   writable?: boolean;
+  structure_revision?: number;
+  all_segment_revisions?: Record<string, number>;
   audio?: OriginalAudioInfo;
   source?: {
     provider: string;
@@ -83,6 +88,18 @@ export interface ReviewEvent {
   created_at: string;
   before: Segment;
   after: Segment;
+  operation?: "SPLIT" | "MERGE";
+  before_segments?: Segment[];
+  after_segments?: Segment[];
+  after_structure_revision?: number;
+}
+export type StructureAction =
+  | { kind: "split"; text_offset: number; split_ms: number | null }
+  | { kind: "merge"; separator: "" | " " | "\n"; speaker: string };
+export interface StructureResult {
+  transcript: Transcript;
+  selected_segment_id: string;
+  operation_id: string;
 }
 export interface System {
   mode: "mock" | "cloudflare";

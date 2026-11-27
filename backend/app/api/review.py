@@ -3,11 +3,12 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import Response
-from pydantic import Field, model_validator
+from pydantic import Field, field_validator, model_validator
 
 from app.api.projects import approved_user
 from app.schemas.models import SegmentEdit, StrictModel, User
 from app.services.export import export_transcript
+from app.services.review_structure import restructure
 
 
 class TimingEdit(StrictModel):
@@ -24,6 +25,34 @@ class TimingEdit(StrictModel):
 class ReviewEdit(SegmentEdit):
     request_id: UUID
     timing: TimingEdit | None = None
+
+
+class StructureInput(StrictModel):
+    request_id: UUID
+    structure_revision: int = Field(ge=0, strict=True)
+
+
+class SplitInput(StructureInput):
+    segment_id: str = Field(min_length=1, max_length=150, pattern=r"^[A-Za-z0-9:_-]+$")
+    revision: int = Field(ge=1, strict=True)
+    text_offset: int = Field(gt=0, strict=True)
+    split_ms: int | None = Field(default=None, ge=0, strict=True)
+
+
+class MergeInput(StructureInput):
+    left_id: str = Field(min_length=1, max_length=150, pattern=r"^[A-Za-z0-9:_-]+$")
+    right_id: str = Field(min_length=1, max_length=150, pattern=r"^[A-Za-z0-9:_-]+$")
+    left_revision: int = Field(ge=1, strict=True)
+    right_revision: int = Field(ge=1, strict=True)
+    separator: Literal["", " ", "\n"] = " "
+    speaker: str = Field(min_length=1, max_length=30)
+
+    @field_validator("speaker")
+    @classmethod
+    def speaker_not_blank(cls, value):
+        if not value.strip():
+            raise ValueError("병합 후 화자를 입력하세요.")
+        return value.strip()
 
 
 router = APIRouter(prefix="/api/v1/projects/{project_id}/jobs/{job_id}/runs/{run_id}/transcript", tags=["review"])
@@ -45,14 +74,25 @@ def history(project_id: str, job_id: UUID, run_id: UUID, request: Request, user:
     return request.app.state.review.history(project_id, str(job_id), str(run_id), user, offset, limit)
 
 
+@router.post("/split")
+def split(project_id: str, job_id: UUID, run_id: UUID, payload: SplitInput, request: Request, user: User = Depends(approved_user)):
+    return restructure(request.app.state.review, project_id, str(job_id), str(run_id), payload, user, "SPLIT")
+
+
+@router.post("/merge")
+def merge(project_id: str, job_id: UUID, run_id: UUID, payload: MergeInput, request: Request, user: User = Depends(approved_user)):
+    return restructure(request.app.state.review, project_id, str(job_id), str(run_id), payload, user, "MERGE")
+
+
 @router.get("/export")
 def export(project_id: str, job_id: UUID, run_id: UUID, request: Request, user: User = Depends(approved_user),
            format: Literal["txt", "csv", "json"] = "txt"):
     transcript = request.app.state.review.export(project_id, str(job_id), str(run_id), user)
     if format == "json":
         history = request.app.state.review.history(project_id, str(job_id), str(run_id), user, limit=100)
-        revisions = {s["id"]: s["revision"] for s in transcript["segments"]}
-        events = [e for e in history["items"] if e["after"]["revision"] <= revisions.get(e["segment_id"], 0)]
+        revisions = transcript.get("all_segment_revisions", {s["id"]: s["revision"] for s in transcript["segments"]})
+        events = [e for e in history["items"] if (e["after_structure_revision"] <= transcript.get("structure_revision", 0)
+                  if e.get("operation") else e["after"]["revision"] <= revisions.get(e["segment_id"], 0))]
         transcript.update(edits=events, history_truncated=history["next_offset"] is not None or len(events) != len(history["items"]))
     content, mime = export_transcript(transcript, format)
     return Response(content, media_type=mime, headers={"Content-Disposition": f'attachment; filename="sciencetalk-{run_id}.{format}"'})

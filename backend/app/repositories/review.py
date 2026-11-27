@@ -25,13 +25,48 @@ class ReviewRepository:
         with self.repo.lock:
             return deepcopy(self.records(self.repo.read(), run)["segments"])
 
+    def structure_ref(self, run):
+        return self.collection(run, "review_metadata").document("structure")
+
+    def event(self, run, request_id):
+        if hasattr(self.repo, "db"):
+            return self.collection(run, "edits").document(request_id).get().to_dict()
+        with self.repo.lock:
+            return deepcopy(self.records(self.repo.read(), run)["edits"].get(request_id))
+
+    def snapshot(self, run):
+        if hasattr(self.repo, "db"):
+            @firestore.transactional
+            def read(transaction):
+                metadata = self.structure_ref(run).get(transaction=transaction).to_dict() or {}
+                records = {doc.id: doc.to_dict() for doc in self.collection(run, "segments").stream(transaction=transaction)}
+                return metadata, records
+            return read(self.repo.db.transaction(read_only=True))
+        with self.repo.lock:
+            records = self.records(self.repo.read(), run)
+            return deepcopy((records.get("structure", {}), records["segments"]))
+
+    def project(self, run, originals, metadata, records):
+        source_hash = run["providers"]["cloudflare"]["result_sha256"]
+        if metadata and metadata.get("source_result_sha256") != source_hash:
+            raise HTTPException(409, "발화 구성의 원본 참조가 다릅니다.")
+        bases = {s["id"]: {**s, "order_key": [i], "source_segment_ids": [s["id"]]} for i, s in enumerate(originals)}
+        for key, saved in records.items():
+            if saved.get("created_base"):
+                if key in bases or saved["created_base"]["id"] != key:
+                    raise HTTPException(409, "새 발화의 원본 참조가 다릅니다.")
+                bases[key] = saved["created_base"]
+        projected = [self.current(base, records.get(key), source_hash) for key, base in bases.items()]
+        active = sorted((s for s in projected if s.get("active", True)), key=lambda s: s["order_key"])
+        return active, bases, {s["id"]: s["revision"] for s in projected}
+
     @staticmethod
     def current(base, saved, source_hash):
         if saved is None:
             return deepcopy(base)
         if saved.get("source_result_sha256") != source_hash:
             raise HTTPException(409, "수정본의 원본 참조가 다릅니다.")
-        return {**base, **{key: saved[key] for key in ("text", "speaker", "status", "revision", "reviewed_by", "modified_by", "updated_at", "start_ms", "end_ms", "timestamp_source", "original_start_ms", "original_end_ms", "original_timestamp_source") if key in saved}}
+        return {**base, **{key: saved[key] for key in ("text", "speaker", "status", "revision", "reviewed_by", "modified_by", "updated_at", "start_ms", "end_ms", "timestamp_source", "original_start_ms", "original_end_ms", "original_timestamp_source", "active", "replaced_by") if key in saved}}
 
     def save(self, run, base, payload, user, fingerprint):
         source_hash = run["providers"]["cloudflare"]["result_sha256"]
@@ -39,8 +74,10 @@ class ReviewRepository:
 
         def change(saved, previous):
             current = self.current(base, saved, source_hash)
+            if not current.get("active", True):
+                raise HTTPException(409, "분할·병합으로 바뀐 발화입니다. 초안을 유지하고 저장본을 다시 불러오세요.")
             if previous:
-                if previous["segment_id"] != base["id"] or previous["editor_uid"] != user.uid or previous["fingerprint"] != fingerprint or previous["after"]["revision"] != current["revision"]:
+                if previous.get("operation") or previous["segment_id"] != base["id"] or previous["editor_uid"] != user.uid or previous["fingerprint"] != fingerprint or previous["after"]["revision"] != current["revision"]:
                     raise HTTPException(409, "이미 처리되었거나 다른 내용의 저장 요청입니다. 저장본을 다시 불러오세요.")
                 return current, None
             if current["revision"] != payload.revision:
@@ -50,8 +87,8 @@ class ReviewRepository:
                 timing = payload.timing.model_dump()
                 if any(current[key] != value for key, value in timing.items()):
                     changes.update(timing, timestamp_source="researcher" if timing["start_ms"] is not None else "unknown",
-                                   original_start_ms=base["start_ms"], original_end_ms=base["end_ms"],
-                                   original_timestamp_source=base["timestamp_source"])
+                                   original_start_ms=base.get("original_start_ms", base["start_ms"]), original_end_ms=base.get("original_end_ms", base["end_ms"]),
+                                   original_timestamp_source=base.get("original_timestamp_source", base["timestamp_source"]))
             if all(current.get(key) == value for key, value in changes.items()):
                 return current, None
             timestamp = now()
@@ -72,7 +109,7 @@ class ReviewRepository:
                 previous = event_ref.get(transaction=transaction).to_dict()
                 result, event = change(saved, previous)
                 if event:
-                    transaction.set(segment_ref, {**result, "source_result_sha256": source_hash})
+                    transaction.set(segment_ref, {**(saved or {}), **result, "source_result_sha256": source_hash})
                     transaction.create(event_ref, event)
                 return result
 
@@ -82,10 +119,74 @@ class ReviewRepository:
             records = self.records(data, run)
             result, event = change(records["segments"].get(base["id"]), records["edits"].get(request_id))
             if event:
-                records["segments"][base["id"]] = {**result, "source_result_sha256": source_hash}
+                records["segments"][base["id"]] = {**records["segments"].get(base["id"], {}), **result, "source_result_sha256": source_hash}
                 records["edits"][request_id] = event
                 self.repo.write(data)
             return deepcopy(result)
+
+    def restructure(self, run, bases, before, after, expected_revision, request_id, fingerprint, operation, user):
+        source_hash = run["providers"]["cloudflare"]["result_sha256"]
+        affected = list(dict.fromkeys([s["id"] for s in before + after]))
+
+        def change(metadata, saved, previous):
+            revision = metadata.get("revision", 0)
+            if metadata and metadata.get("source_result_sha256") != source_hash:
+                raise HTTPException(409, "발화 구성의 원본 참조가 다릅니다.")
+            if previous:
+                if (previous.get("operation") != operation or previous["editor_uid"] != user.uid
+                        or previous["fingerprint"] != fingerprint or revision != previous["after_structure_revision"]
+                        or any(not saved.get(s["id"], {}).get("active", True) or saved.get(s["id"], {}).get("revision") != s["revision"] for s in previous["after_segments"])):
+                    raise HTTPException(409, "이미 처리되었거나 변경된 구성 요청입니다. 저장본을 다시 불러오세요.")
+                return None
+            if revision != expected_revision:
+                raise HTTPException(409, "다른 창에서 발화 구성이 바뀌었습니다. 저장본을 다시 불러오세요.")
+            if revision >= 200:
+                raise HTTPException(422, "이 실행의 분할·병합 200회 한도에 도달했습니다.")
+            for segment in before:
+                current = self.current(bases[segment["id"]], saved.get(segment["id"]), source_hash)
+                if not current.get("active", True) or current["revision"] != segment["revision"]:
+                    raise HTTPException(409, "발화가 수정되었습니다. 저장본을 다시 불러오세요.")
+            if any(saved.get(s["id"]) is not None for s in after):
+                raise HTTPException(409, "새 발화 ID가 이미 사용되었습니다.")
+            timestamp = now()
+            retired = {s["id"]: {**(saved.get(s["id"]) or {}), **s, "active": False,
+                                  "revision": s["revision"] + 1, "replaced_by": [a["id"] for a in after],
+                                  "updated_at": timestamp, "modified_by": user.uid, "source_result_sha256": source_hash} for s in before}
+            created = {s["id"]: {**s, "created_base": deepcopy(s), "active": True, "source_result_sha256": source_hash} for s in after}
+            event = {"id": request_id, "operation": operation, "segment_id": before[0]["id"],
+                     "editor_uid": user.uid, "editor_name": user.display_name, "created_at": timestamp,
+                     "fingerprint": fingerprint, "source_result_sha256": source_hash,
+                     "before": before[0], "after": after[0], "before_segments": before, "after_segments": after,
+                     "before_structure_revision": revision, "after_structure_revision": revision + 1}
+            import json
+            if len(json.dumps(event, ensure_ascii=False).encode()) > 700_000:
+                raise HTTPException(422, "이력이 너무 큽니다. 더 작은 발화로 나누세요.")
+            return ({"revision": revision + 1, "source_result_sha256": source_hash}, {**retired, **created}, event)
+
+        if hasattr(self.repo, "db"):
+            @firestore.transactional
+            def commit(transaction):
+                metadata = self.structure_ref(run).get(transaction=transaction).to_dict() or {}
+                previous = self.collection(run, "edits").document(request_id).get(transaction=transaction).to_dict()
+                saved = {key: self.collection(run, "segments").document(key).get(transaction=transaction).to_dict() for key in affected}
+                changed = change(metadata, saved, previous)
+                if changed:
+                    metadata, segments, event = changed
+                    transaction.set(self.structure_ref(run), metadata)
+                    for key, value in segments.items():
+                        transaction.set(self.collection(run, "segments").document(key), value)
+                    transaction.create(self.collection(run, "edits").document(request_id), event)
+            commit(self.repo.db.transaction())
+            return
+        with self.repo.lock:
+            data = self.repo.read()
+            records = self.records(data, run)
+            changed = change(records.get("structure", {}), {key: records["segments"].get(key) for key in affected}, records["edits"].get(request_id))
+            if changed:
+                records["structure"], segments, event = changed
+                records["segments"].update(segments)
+                records["edits"][request_id] = event
+                self.repo.write(data)
 
     def history(self, run, offset, limit):
         if hasattr(self.repo, "db"):

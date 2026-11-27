@@ -6,10 +6,12 @@ import type {
   Segment,
   SegmentDraft,
   Transcript,
+  StructureAction,
 } from "../types";
 import { api, ApiError } from "../services/api";
 import { draftChanged, validDraftTiming } from "../services/review-draft";
 import OriginalAudio, { type AudioPlayback } from "./OriginalAudio";
+import SegmentStructureControls from "./SegmentStructureControls";
 import {
   followTranscriptRow,
   type PlaybackCursor,
@@ -34,6 +36,10 @@ function EditPanel({
   onDirty,
   autoSave,
   durationMs,
+  nextSegment,
+  onStructure,
+  position,
+  structurePending = false,
 }: {
   segment: Segment;
   onSaved: (segment: Segment) => void;
@@ -44,8 +50,13 @@ function EditPanel({
   onDirty: (dirty: boolean) => void;
   autoSave: boolean;
   durationMs?: number;
+  nextSegment?: Segment;
+  onStructure: (action: StructureAction) => Promise<void>;
+  position: () => number | null;
+  structurePending?: boolean;
 }) {
   const draftKey = `sciencetalk-v2-${draftScope}-${segment.id}`;
+  const textArea = useRef<HTMLTextAreaElement>(null);
   const [draft, setDraft] = useState<SegmentDraft>(() => {
     try {
       const saved = JSON.parse(localStorage.getItem(draftKey) || "null");
@@ -220,6 +231,7 @@ function EditPanel({
       <label className="field">
         전사문
         <textarea
+          ref={textArea}
           rows={4}
           maxLength={5000}
           value={writable ? draft.text : segment.text}
@@ -344,8 +356,32 @@ function EditPanel({
         </div>
       )}
       <p className="save-message" role="status">
-        {!writable ? "읽기 전용" : message || `저장본 · v${segment.revision}`}
+        {structurePending
+          ? "분할·병합 저장 중…"
+          : !writable
+            ? "읽기 전용"
+            : message || `저장본 · v${segment.revision}`}
       </p>
+      {context && (
+        <SegmentStructureControls
+          key={segment.id}
+          segment={segment}
+          next={nextSegment}
+          disabled={!writable || busy || changed || outdated || !timingValid}
+          position={position}
+          cursorOffset={() => {
+            const prefix = segment.text.slice(
+              0,
+              textArea.current?.selectionStart ?? 0,
+            );
+            const offset = Array.from(prefix).length;
+            return Array.from(segment.text).slice(0, offset).join("") === prefix
+              ? offset
+              : null;
+          }}
+          onExecute={onStructure}
+        />
+      )}
     </aside>
   );
 }
@@ -355,7 +391,7 @@ function RunHistory({
   version,
 }: {
   context: ReviewContext;
-  version: number;
+  version: number | string;
 }) {
   const [open, setOpen] = useState(false);
   const [items, setItems] = useState<ReviewEvent[]>([]);
@@ -403,18 +439,41 @@ function RunHistory({
             {event.editor_name} ·{" "}
             {new Date(event.created_at).toLocaleString("ko-KR")}
           </strong>
-          <p>
-            {event.segment_id} · v{event.before.revision} → v
-            {event.after.revision}
-          </p>
-          <p>
-            이전: {event.before.speaker} · {event.before.text} ·{" "}
-            {event.before.status}
-          </p>
-          <p>
-            이후: {event.after.speaker} · {event.after.text} ·{" "}
-            {event.after.status}
-          </p>
+          {event.operation ? (
+            <>
+              <p>
+                {event.operation === "SPLIT" ? "발화 분할" : "발화 병합"} · 구성
+                v{event.after_structure_revision}
+              </p>
+              <p>
+                이전:{" "}
+                {event.before_segments
+                  ?.map((s) => `${s.speaker} · ${s.text}`)
+                  .join(" | ")}
+              </p>
+              <p>
+                이후:{" "}
+                {event.after_segments
+                  ?.map((s) => `${s.speaker} · ${s.text}`)
+                  .join(" | ")}
+              </p>
+            </>
+          ) : (
+            <>
+              <p>
+                {event.segment_id} · v{event.before.revision} → v
+                {event.after.revision}
+              </p>
+              <p>
+                이전: {event.before.speaker} · {event.before.text} ·{" "}
+                {event.before.status}
+              </p>
+              <p>
+                이후: {event.after.speaker} · {event.after.text} ·{" "}
+                {event.after.status}
+              </p>
+            </>
+          )}
         </article>
       ))}
       {loading && <p role="status">이력 불러오는 중…</p>}
@@ -463,6 +522,9 @@ export default function TranscriptEditor({
   const writable = transcript.writable !== false;
   const [dirtyIds, setDirtyIds] = useState<Set<string>>(() => new Set());
   const [autoSave, setAutoSave] = useState(true);
+  const [structureBusy, setStructureBusy] = useState(false);
+  const structureLock = useRef(false);
+  const pendingStructure = useRef({ key: "", id: "" });
   const latest = useRef(transcript);
   const audioPlayback = useRef<AudioPlayback>(null);
   const [playback, setPlayback] = useState<PlaybackCursor>({
@@ -473,11 +535,127 @@ export default function TranscriptEditor({
   const segmentList = useRef<HTMLDivElement>(null);
   const segmentRows = useRef(new Map<string, HTMLButtonElement>());
   latest.current = transcript;
+  useEffect(() => {
+    setDirtyIds((previous) => {
+      const active = new Set(transcript.segments.map((s) => s.id));
+      const kept = [...previous].filter((id) => active.has(id));
+      return kept.length === previous.size ? previous : new Set(kept);
+    });
+    if (selected && !transcript.segments.some((s) => s.id === selected)) {
+      audioPlayback.current?.stop();
+      setSelected(transcript.segments[0]?.id || "");
+      setError("발화 구성이 바뀌었습니다. 이전 초안은 보관했습니다.");
+    }
+  }, [transcript.structure_revision, selected, transcript.segments]);
+  const orphanDrafts: { id: string; draft: SegmentDraft }[] = [];
+  try {
+    const prefix = `sciencetalk-v2-${draftScope}-`;
+    const activeDraftKeys = new Set(
+      transcript.segments.map((s) => prefix + s.id),
+    );
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (!key?.startsWith(prefix) || activeDraftKeys.has(key)) continue;
+      try {
+        const draft = JSON.parse(localStorage.getItem(key) || "null");
+        if (typeof draft?.text === "string")
+          orphanDrafts.push({ id: key.slice(prefix.length), draft });
+      } catch {
+        /* One corrupt draft must not hide other recoverable drafts. */
+      }
+    }
+  } catch {
+    /* Existing draft recovery remains available when storage can be read. */
+  }
   const [downloadLink, setDownloadLink] = useState<{
     url: string;
     filename: string;
     format: string;
   } | null>(null);
+  async function changeStructure(action: StructureAction) {
+    if (!context || !segment || !writable || structureLock.current) return;
+    for (const s of latest.current.segments) {
+      let dirty = dirtyIds.has(s.id);
+      try {
+        const saved = JSON.parse(
+          localStorage.getItem(`sciencetalk-v2-${draftScope}-${s.id}`) ||
+            "null",
+        );
+        dirty ||= !!saved && draftChanged(saved, s);
+      } catch {
+        /* onDirty still protects current changes. */
+      }
+      if (dirty)
+        throw new Error(
+          "저장하지 않은 초안이 있습니다. 저장 후 분할·병합하세요.",
+        );
+    }
+    const next =
+      latest.current.segments[
+        latest.current.segments.findIndex((s) => s.id === segment.id) + 1
+      ];
+    if (action.kind === "merge" && !next)
+      throw new Error("다음 발화가 없습니다.");
+    const common = { structure_revision: transcript.structure_revision || 0 };
+    const data =
+      action.kind === "split"
+        ? {
+            ...common,
+            segment_id: segment.id,
+            revision: segment.revision,
+            text_offset: action.text_offset,
+            split_ms: action.split_ms,
+          }
+        : {
+            ...common,
+            left_id: segment.id,
+            right_id: next!.id,
+            left_revision: segment.revision,
+            right_revision: next!.revision,
+            separator: action.separator,
+            speaker: action.speaker,
+          };
+    const key = JSON.stringify({ kind: action.kind, ...data });
+    if (pendingStructure.current.key !== key)
+      pendingStructure.current = { key, id: crypto.randomUUID() };
+    structureLock.current = true;
+    setStructureBusy(true);
+    setError("");
+    audioPlayback.current?.stop();
+    try {
+      const result =
+        action.kind === "split"
+          ? await api.splitSegment(context, {
+              ...data,
+              request_id: pendingStructure.current.id,
+            } as Parameters<typeof api.splitSegment>[1])
+          : await api.mergeSegments(context, {
+              ...data,
+              request_id: pendingStructure.current.id,
+            } as Parameters<typeof api.mergeSegments>[1]);
+      latest.current = result.transcript;
+      setTranscript(result.transcript);
+      setSelected(result.selected_segment_id);
+      setDirtyIds(new Set());
+      setDownloadLink(null);
+      pendingStructure.current = { key: "", id: "" };
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 409 && onReload) {
+        setError(
+          "발화가 변경됐습니다. 저장본을 다시 불러왔으며 초안은 유지합니다.",
+        );
+        try {
+          await onReload();
+        } catch {
+          /* Preserve the original error and local drafts. */
+        }
+      }
+      throw e;
+    } finally {
+      structureLock.current = false;
+      setStructureBusy(false);
+    }
+  }
   useEffect(
     () => () => {
       if (downloadLink) URL.revokeObjectURL(downloadLink.url);
@@ -607,6 +785,37 @@ export default function TranscriptEditor({
           </a>
         </p>
       )}
+      {orphanDrafts.length > 0 && (
+        <details className="settings-card">
+          <summary>목록에서 제외된 발화 초안 {orphanDrafts.length}개</summary>
+          <p className="muted">
+            다른 창에서 분할·병합된 발화의 초안입니다. 새 발화에 자동 적용하지
+            않습니다.
+          </p>
+          {orphanDrafts.slice(0, 20).map((item) => (
+            <article key={item.id}>
+              <strong>{item.id}</strong>
+              <pre className="orphan-draft">{item.draft.text}</pre>
+            </article>
+          ))}
+          <button
+            className="button secondary"
+            onClick={() =>
+              setDownloadLink({
+                url: URL.createObjectURL(
+                  new Blob([JSON.stringify(orphanDrafts, null, 2)], {
+                    type: "application/json",
+                  }),
+                ),
+                filename: "sciencetalk-retired-drafts.json",
+                format: "초안 JSON",
+              })
+            }
+          >
+            보관 초안 JSON 준비
+          </button>
+        </details>
+      )}
       {error && (
         <p className="error" role="alert">
           {error}
@@ -712,6 +921,7 @@ export default function TranscriptEditor({
                 className={`segment-row ${selected === s.id ? "selected" : ""} ${playback.segmentId === s.id ? "audio-current" : ""} ${playback.segmentId === s.id && playback.playing ? "playing" : ""}`}
                 aria-current={playback.segmentId === s.id ? "true" : undefined}
                 onClick={() => {
+                  if (structureBusy) return;
                   setSelected(s.id);
                   audioPlayback.current?.playSegment(s);
                 }}
@@ -765,7 +975,15 @@ export default function TranscriptEditor({
             draftScope={draftScope}
             segment={segment}
             context={context}
-            writable={writable}
+            writable={writable && !structureBusy}
+            structurePending={structureBusy}
+            nextSegment={
+              transcript.segments[
+                transcript.segments.findIndex((s) => s.id === segment.id) + 1
+              ]
+            }
+            onStructure={changeStructure}
+            position={() => audioPlayback.current?.position() ?? null}
             autoSave={autoSave}
             durationMs={
               transcript.audio
@@ -803,7 +1021,7 @@ export default function TranscriptEditor({
       {context && (
         <RunHistory
           context={context}
-          version={transcript.segments.reduce((sum, s) => sum + s.revision, 0)}
+          version={`${transcript.structure_revision || 0}:${transcript.segments.reduce((sum, s) => sum + s.revision, 0)}`}
         />
       )}
     </>

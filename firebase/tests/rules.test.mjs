@@ -89,7 +89,7 @@ test("전사 실행과 결과 참조는 브라우저 직접 접근을 거부한�
   }
 });
 test("수정본과 감사 이력도 브라우저 직접 읽기와 쓰기를 거부한다", async () => {
-  for (const kind of ["segments", "edits"]) {
+  for (const kind of ["segments", "edits", "review_metadata"]) {
     const parts = ["projects", "p1", "jobs", "job1", "runs", "run1", kind, "entry1"];
     await env.withSecurityRulesDisabled(async (context) => {
       await setDoc(doc(context.firestore(), ...parts), {text: "합성 발화", revision: 2});

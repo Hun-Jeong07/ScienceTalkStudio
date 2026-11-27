@@ -111,6 +111,30 @@ def test_auth_approval_firestore_projects_and_isolation(tmp_path):
     assert exported["source"]["result_sha256"] == source["source"]["result_sha256"]
     assert review_restarted.get(review,headers=outsider).json()["writable"] is False
     assert review_restarted.patch(f"{review}/segments/{segment['id']}",headers=outsider,json=payload).status_code == 404
+    # 구성 변경과 관련 발화·이력을 하나의 실제 SDK 트랜잭션으로 저장한다.
+    split_payload={"request_id":str(uuid4()),"structure_revision":0,"segment_id":segment["id"],"revision":2,"text_offset":4,"split_ms":500}
+    assert review_restarted.post(review+"/split",headers=outsider,json=split_payload).status_code == 404
+    divided=review_restarted.post(review+"/split",headers=researcher,json=split_payload)
+    assert divided.status_code == 200, divided.text
+    parts=divided.json()["transcript"]["segments"]
+    assert len(parts)==2 and parts[0]["text"]+parts[1]["text"]==payload["text"]
+    assert all(s["status"]=="NEEDS_REVIEW" and s["original_start_ms"]==0 for s in parts)
+    assert review_restarted.post(review+"/split",headers=researcher,json=split_payload).json()==divided.json()
+    assert review_restarted.patch(f"{review}/segments/{segment['id']}",headers=researcher,json=payload).status_code==409
+    merge_payload={"request_id":str(uuid4()),"structure_revision":1,"left_id":parts[0]["id"],"right_id":parts[1]["id"],"left_revision":1,"right_revision":1,"separator":"","speaker":"화자 A"}
+    merged=review_restarted.post(review+"/merge",headers=researcher,json=merge_payload)
+    assert merged.status_code==200, merged.text
+    final=merged.json()["transcript"]
+    assert final["segments"][0]["text"]==payload["text"] and final["structure_revision"]==2
+    newest=TestClient(create_app(settings))
+    assert newest.get(review,headers=researcher).json()==final
+    history=newest.get(review+"/export?format=json",headers=researcher).json()
+    assert len(history["edits"])==3 and {e.get("operation") for e in history["edits"]}=={None,"SPLIT","MERGE"}
+    merged_segment=final["segments"][0]
+    revised={"request_id":str(uuid4()),"revision":1,"text":merged_segment["text"],"speaker":"화자 A","status":"NEEDS_REVIEW","timing":{"start_ms":200,"end_ms":800}}
+    update=newest.patch(f"{review}/segments/{merged_segment['id']}",headers=researcher,json=revised)
+    assert update.status_code==200 and update.json()["original_start_ms"]==0
+    assert update.json()["source_segment_ids"]==[segment["id"]]
     assert client.get("/api/v1/me",headers={"Authorization":"Bearer mock-admin"}).status_code == 401
     assert client.patch(f"/api/v1/admin/users/{uid}",json={"role":"pending"},headers=admin).status_code == 200
     assert client.get(f"/api/v1/projects/{pid}",headers=researcher).status_code == 403
@@ -119,3 +143,4 @@ def test_auth_approval_firestore_projects_and_isolation(tmp_path):
     assert review_restarted.get(review,headers=researcher).status_code == 403
     assert review_restarted.get(review+"/export",headers=researcher).status_code == 403
     assert recovered.post(f"{runs}/{rid}/comparison",headers=researcher,json={}).status_code == 403
+    assert newest.post(review+"/merge",headers=researcher,json=merge_payload).status_code==403

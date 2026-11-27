@@ -24,6 +24,8 @@ import {
 
 export interface AudioPlayback {
   playSegment: (segment: Segment) => void;
+  stop: () => void;
+  position: () => number | null;
 }
 type Action =
   | { kind: "full" }
@@ -375,6 +377,8 @@ export default forwardRef<
   }
   useImperativeHandle(ref, () => ({
     playSegment: (segment) => start({ kind: "segment", segment }),
+    stop,
+    position: () => audio.current?.currentTime ?? null,
   }));
   return (
     <section

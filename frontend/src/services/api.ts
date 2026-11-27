@@ -15,6 +15,7 @@ import type {
   ReviewContext,
   ReviewEvent,
   AudioWaveform,
+  StructureResult,
 } from "../types";
 import { getToken } from "./auth-token";
 import type { ComparisonReport, EvaluationResult } from "../types/validation";
@@ -102,6 +103,38 @@ export const api = {
     request<{ items: ReviewEvent[]; next_offset: number | null }>(
       `${reviewPath(run)}/history?offset=${offset}`,
     ),
+  splitSegment: (
+    run: ReviewContext,
+    data: {
+      request_id: string;
+      structure_revision: number;
+      segment_id: string;
+      revision: number;
+      text_offset: number;
+      split_ms: number | null;
+    },
+  ) =>
+    request<StructureResult>(`${reviewPath(run)}/split`, {
+      method: "POST",
+      body: body(data),
+    }),
+  mergeSegments: (
+    run: ReviewContext,
+    data: {
+      request_id: string;
+      structure_revision: number;
+      left_id: string;
+      right_id: string;
+      left_revision: number;
+      right_revision: number;
+      separator: "" | " " | "\n";
+      speaker: string;
+    },
+  ) =>
+    request<StructureResult>(`${reviewPath(run)}/merge`, {
+      method: "POST",
+      body: body(data),
+    }),
   downloadRun: (run: ReviewContext, format: "txt" | "csv" | "json") =>
     downloadFile(
       `${reviewPath(run)}/export?format=${format}`,

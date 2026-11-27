@@ -32,7 +32,8 @@ class ReviewService:
 
     def get(self, project_id, job_id, run_id, user):
         project, job, run, canonical, segments = self.source(project_id, job_id, run_id, user)
-        saved = self.repo.segments(run)
+        metadata, saved = self.repo.snapshot(run)
+        active, _, revisions = self.repo.project(run, segments, metadata, saved)
         source_hash = run["providers"]["cloudflare"]["result_sha256"]
         return {"id": run_id, "project_id": project_id, "job_id": job_id, "run_id": run_id,
                 "mode": "live", "title": job["file_name"], "project_title": project["title"],
@@ -40,11 +41,14 @@ class ReviewService:
                 "source": {"provider": canonical.provider, "model": canonical.model, "source_sha256": run["source_sha256"],
                            "result_sha256": source_hash},
                 "audio": {"format": job["audio"]["format"], "duration_seconds": job["audio"]["duration_seconds"], "size_bytes": job["size_bytes"]},
-                "segments": [self.repo.current(base, saved.get(base["id"]), source_hash) for base in segments], "edits": []}
+                "structure_revision": metadata.get("revision", 0), "all_segment_revisions": revisions,
+                "segments": active, "edits": []}
 
     def save(self, project_id, job_id, run_id, segment_id, payload, user):
         _, job, run, _, segments = self.source(project_id, job_id, run_id, user, write=True)
-        base = next((s for s in segments if s["id"] == segment_id), None)
+        metadata, saved = self.repo.snapshot(run)
+        _, bases, _ = self.repo.project(run, segments, metadata, saved)
+        base = bases.get(segment_id)
         if base is None:
             raise HTTPException(404, "발화를 찾을 수 없습니다.")
         if payload.timing is not None and payload.timing.end_ms is not None and payload.timing.end_ms > int(job["audio"]["duration_seconds"] * 1000):
