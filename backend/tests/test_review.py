@@ -165,3 +165,41 @@ def test_mock_source_and_archived_write_rejected(setup, monkeypatch):
     stored = app.state.transcription.repo.get(job["project_id"], job["id"], run["id"])
     app.state.transcription.repo.update(stored, mode="mock")
     assert client.get(path, headers=OWNER).status_code == 409
+
+@pytest.mark.parametrize('timing', [
+    {'start_ms':1000,'end_ms':500}, {'start_ms':-1,'end_ms':1000}, {'start_ms':0,'end_ms':3000},
+    {'start_ms':0,'end_ms':None}, {'start_ms':0.1,'end_ms':1000}, {'start_ms':True,'end_ms':1000},
+])
+def test_timing_rejects_invalid_or_outside_original(setup, monkeypatch, timing):
+    client, _, path, _, _, _ = completed(setup, monkeypatch)
+    segment=client.get(path,headers=OWNER).json()['segments'][0]
+    assert edit(client,path,segment,timing=timing)[0].status_code == 422
+    assert client.get(path+'/history',headers=OWNER).json()['items'] == []
+
+
+def test_timing_overlay_audit_restart_and_original_export(setup, monkeypatch):
+    client, app, path, settings, job, run = completed(setup, monkeypatch)
+    original=client.get(path,headers=OWNER).json()['segments'][0]
+    source=app.state.transcription.folder(job['id'],run['id'])/'cloudflare.json'
+    before=source.read_bytes()
+    saved,payload=edit(client,path,original,timing={'start_ms':100,'end_ms':900})
+    assert saved.status_code == 200
+    changed=saved.json()
+    assert changed['timestamp_source'] == 'researcher'
+    assert changed['start_ms'] == 100 and changed['end_ms'] == 900
+    assert changed['original_start_ms'] == original['start_ms']
+    assert changed['original_end_ms'] == original['end_ms']
+    assert client.patch(f"{path}/segments/{original['id']}",headers=OWNER,json=payload).json() == changed
+    restarted=TestClient(create_app(settings))
+    assert restarted.get(path,headers=OWNER).json()['segments'][0] == changed
+    event=restarted.get(path+'/history',headers=OWNER).json()['items'][0]
+    assert event['before']['start_ms'] == original['start_ms'] and event['after']['start_ms'] == 100
+    rows=list(csv.DictReader(io.StringIO(restarted.get(path+'/export?format=csv',headers=OWNER).text.lstrip('\ufeff'))))
+    assert rows[0]['start_time'] == '0.1' and float(rows[0]['original_start_time']) == original['start_ms']/1000
+    no_time,_=edit(client,path,changed,timing={'start_ms':None,'end_ms':None})
+    assert no_time.status_code == 200 and no_time.json()['start_ms'] is None
+    assert no_time.json()['timestamp_source'] == 'unknown'
+    assert no_time.json()['original_start_ms'] == original['start_ms']
+    text_only,_=edit(client,path,no_time.json(),text='어, 그대로야.')
+    assert text_only.json()['start_ms'] is None
+    assert source.read_bytes() == before

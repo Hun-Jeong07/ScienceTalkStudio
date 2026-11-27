@@ -1,0 +1,428 @@
+import { useEffect, useRef, useState } from "react";
+import { api } from "../services/api";
+import type { ReviewContext } from "../types";
+import type {
+  ComparisonReport,
+  ComparisonStatus,
+  EvaluationResult,
+} from "../types/validation";
+
+const states: Record<ComparisonStatus, string> = {
+  AGREED: "3개 결과 일치",
+  PARTIAL_AGREEMENT: "일부 일치",
+  DISAGREEMENT: "불일치",
+  MISSING_IN_ONE: "1개 결과 누락 의심",
+  MISSING_IN_MULTIPLE: "여러 결과 누락 의심",
+  UNALIGNED: "정렬 확인 필요",
+  INSUFFICIENT_EVIDENCE: "비교 근거 부족",
+};
+const providers: Record<string, string> = {
+  cloudflare: "Cloudflare",
+  google: "Google",
+  openrouter: "OpenRouter",
+};
+const reasons: Record<string, string> = {
+  NEGATION_DIFFERENCE: "부정 표현 차이",
+  NUMBER_DIFFERENCE: "수치 차이",
+  UNIT_DIFFERENCE: "단위 차이",
+  TERM_DIFFERENCE: "용어 차이",
+  DIRECTION_DIFFERENCE: "방향 표현 차이",
+  SPACING_DIFFERENCE: "띄어쓰기 차이",
+  COARSE_TIMESTAMPS: "조각 단위 시간",
+  OVERLAPPING_SEGMENTS: "같은 제공자의 구간 겹침",
+  SPEAKER_UNCERTAIN: "화자 미확정",
+  ALIGNMENT_LIMIT: "비교 크기 한도",
+};
+const percent = (value: number | null) =>
+  value === null ? "—" : `${(value * 100).toFixed(1)}%`;
+const clock = (ms: number | null) =>
+  ms === null
+    ? "시간 미상"
+    : `${Math.floor(ms / 60000)}:${((ms / 1000) % 60).toFixed(1).padStart(4, "0")}`;
+
+export function EvaluationPanel() {
+  const [reference, setReference] = useState("");
+  const [hypothesis, setHypothesis] = useState("");
+  const [result, setResult] = useState<EvaluationResult | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+  return (
+    <details className="evaluation-panel">
+      <summary>정답 전사와 비교</summary>
+      <p className="muted">
+        허가된 정답 전사를 사용하세요. 입력은 서버에 보관하지 않습니다.
+      </p>
+      <label className="field">
+        정답 전사
+        <textarea
+          maxLength={10000}
+          value={reference}
+          disabled={busy}
+          onChange={(e) => {
+            setReference(e.target.value);
+            setResult(null);
+          }}
+        />
+      </label>
+      <label className="field">
+        평가할 전사
+        <textarea
+          maxLength={10000}
+          value={hypothesis}
+          disabled={busy}
+          onChange={(e) => {
+            setHypothesis(e.target.value);
+            setResult(null);
+          }}
+        />
+      </label>
+      <button
+        className="button secondary"
+        disabled={busy || (!reference && !hypothesis)}
+        onClick={async () => {
+          setBusy(true);
+          setResult(null);
+          setError("");
+          try {
+            const next = await api.evaluate(reference, hypothesis);
+            if (alive.current) setResult(next);
+          } catch (e) {
+            if (alive.current)
+              setError(e instanceof Error ? e.message : "평가 실패");
+          } finally {
+            if (alive.current) setBusy(false);
+          }
+        }}
+      >
+        {busy ? "계산 중…" : "오류율 계산"}
+      </button>
+      {error && (
+        <p className="error" role="alert">
+          {error}
+        </p>
+      )}
+      {result && (
+        <div role="status" className="evaluation-result">
+          {(["cer", "wer"] as const).map((key) => (
+            <p key={key}>
+              <strong>
+                {key.toUpperCase()} {percent(result[key].rate)}
+              </strong>{" "}
+              · 오류 {result[key].errors} / 정답 {result[key].reference_units} (
+              {key === "cer" ? "공백 제외 문자" : "어절"}) · 대치{" "}
+              {result[key].substitutions} · 삭제 {result[key].deletions} · 삽입{" "}
+              {result[key].insertions}
+            </p>
+          ))}
+          <p className="muted">
+            NFC 정규화 · 대소문자·문장부호 유지. 정답이 비면 비율을 계산하지
+            않습니다. 삽입이 많으면 100%를 넘을 수 있습니다.
+          </p>
+        </div>
+      )}
+    </details>
+  );
+}
+
+export default function ComparisonPanel({
+  context,
+}: {
+  context: ReviewContext;
+}) {
+  const [open, setOpen] = useState(false);
+  const [report, setReport] = useState<ComparisonReport | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [terms, setTerms] = useState("");
+  const [filter, setFilter] = useState("all");
+  const [search, setSearch] = useState("");
+  const [page, setPage] = useState(0);
+  const [download, setDownload] = useState("");
+  const downloadRef = useRef("");
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+      if (downloadRef.current) URL.revokeObjectURL(downloadRef.current);
+    };
+  }, []);
+  async function load() {
+    setBusy(true);
+    setError("");
+    try {
+      const next = await api.compareRun(
+        context,
+        terms
+          .split(/[,\n]/)
+          .map((t) => t.trim())
+          .filter(Boolean),
+      );
+      if (!alive.current) return;
+      setReport(next);
+      setPage(0);
+      if (downloadRef.current) URL.revokeObjectURL(downloadRef.current);
+      downloadRef.current = "";
+      setDownload("");
+    } catch (e) {
+      if (alive.current)
+        setError(e instanceof Error ? e.message : "결과 비교 실패");
+    } finally {
+      if (alive.current) setBusy(false);
+    }
+  }
+  const filtered =
+    report?.segments.filter(
+      (row) =>
+        (filter === "all" ||
+          (filter === "review"
+            ? !row.auto_pass
+            : filter === "risk"
+              ? row.flags.some((f) =>
+                  [
+                    "NEGATION_DIFFERENCE",
+                    "NUMBER_DIFFERENCE",
+                    "UNIT_DIFFERENCE",
+                    "TERM_DIFFERENCE",
+                    "DIRECTION_DIFFERENCE",
+                  ].includes(f),
+                )
+              : row.status === filter)) &&
+        (!search || row.candidates.some((c) => c.text.includes(search))),
+    ) || [];
+  const currentPage = Math.min(
+    page,
+    Math.max(0, Math.ceil(filtered.length / 20) - 1),
+  );
+  return (
+    <section className="comparison-panel" aria-label="전사 결과 비교">
+      <button
+        className="button secondary"
+        aria-expanded={open}
+        disabled={busy}
+        onClick={() => {
+          setOpen(!open);
+          if (!open && !report) void load();
+        }}
+      >
+        결과 비교
+      </button>
+      {open && (
+        <div className="comparison-body">
+          <div className="comparison-controls">
+            <label className="field">
+              검토 용어 (쉼표로 구분)
+              <input
+                value={terms}
+                maxLength={6000}
+                disabled={busy}
+                onChange={(e) => setTerms(e.target.value)}
+                placeholder="예: 질량, 가속도"
+              />
+            </label>
+            <button
+              className="button secondary"
+              disabled={busy}
+              onClick={() => void load()}
+            >
+              {busy ? "비교 중…" : "다시 비교"}
+            </button>
+          </div>
+          {error && (
+            <p className="error" role="alert">
+              {error}
+            </p>
+          )}
+          {report && (
+            <>
+              <p className="comparison-notice">
+                {report.mode === "mock"
+                  ? "합성 결과 · 실제 음성 비교 아님"
+                  : "저장된 실제 전사 비교"}{" "}
+                · {report.successful_providers.length}개 제공자 · 연구자 확인
+                필요
+              </p>
+              {report.glossary.length > 0 && (
+                <p className="muted">
+                  적용한 검토 용어: {report.glossary.join(", ")}
+                </p>
+              )}
+              {report.successful_providers.length < 2 && (
+                <p role="status">
+                  완료된 제공자가 2개 미만입니다. 다중 ASR 합의로 표시하지
+                  않습니다.
+                </p>
+              )}
+              <div className="comparison-stats" aria-label="비교 통계">
+                <p>
+                  <strong>
+                    {report.summary.auto_pass_units} /{" "}
+                    {report.summary.total_units}
+                  </strong>{" "}
+                  3개 문자 일치 ({percent(report.summary.auto_pass_rate)})
+                </p>
+                <p>
+                  <strong>{report.summary.review_units}</strong> 검토 필요
+                </p>
+                <p>
+                  <strong>{report.summary.comparable_units}</strong> 정렬·비교
+                  가능
+                </p>
+              </div>
+              <details>
+                <summary>계산 기준</summary>
+                <p>
+                  분모는 겹치는 시간 구간을 묶은 비교 단위 수입니다. 3개 문자
+                  일치는 수치·부정 등 차이와 조각 시간 표시가 없는 구간만
+                  집계하며 정확도나 연구자 확인율이 아닙니다.
+                </p>
+                <p>
+                  비교 가능한 단위 기준{" "}
+                  {percent(report.summary.comparable_pass_rate)} · 시간 기준{" "}
+                  {percent(report.summary.duration_pass_rate)} (
+                  {(report.summary.auto_pass_duration_ms / 1000).toFixed(1)} /{" "}
+                  {(report.summary.timed_duration_ms / 1000).toFixed(1)}초).
+                  시간 미상은 시간 분모에서 제외합니다. 음성이 없는 시간은
+                  분석하지 않습니다.
+                </p>
+                <p>
+                  VAD·교육과정 DB·화자 분리·추가 전사는 실행하지 않았습니다.
+                  검토 용어는 사용자가 지정한 목록입니다.
+                </p>
+              </details>
+              <div className="comparison-controls">
+                <label className="field">
+                  비교 필터
+                  <select
+                    value={filter}
+                    onChange={(e) => {
+                      setFilter(e.target.value);
+                      setPage(0);
+                    }}
+                  >
+                    <option value="all">전체</option>
+                    <option value="review">검토 필요</option>
+                    <option value="risk">중요 표현 차이</option>
+                    {Object.entries(states).map(([key, label]) => (
+                      <option value={key} key={key}>
+                        {label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="field">
+                  전사 검색
+                  <input
+                    value={search}
+                    onChange={(e) => {
+                      setSearch(e.target.value);
+                      setPage(0);
+                    }}
+                  />
+                </label>
+                <button
+                  className="button secondary"
+                  onClick={() => {
+                    if (downloadRef.current)
+                      URL.revokeObjectURL(downloadRef.current);
+                    downloadRef.current = URL.createObjectURL(
+                      new Blob([JSON.stringify(report, null, 2)], {
+                        type: "application/json;charset=utf-8",
+                      }),
+                    );
+                    setDownload(downloadRef.current);
+                  }}
+                >
+                  비교 JSON 준비
+                </button>
+                {download && (
+                  <a
+                    className="button text-button"
+                    href={download}
+                    download={`sciencetalk-comparison-${context.run_id}.json`}
+                  >
+                    비교 JSON 받기
+                  </a>
+                )}
+              </div>
+              <div className="comparison-units">
+                {filtered
+                  .slice(currentPage * 20, currentPage * 20 + 20)
+                  .map((row) => (
+                    <article className="comparison-unit" key={row.id}>
+                      <div className="panel-heading">
+                        <strong>{states[row.status]}</strong>
+                        <span>
+                          {clock(row.start_ms)}–{clock(row.end_ms)}
+                        </span>
+                      </div>
+                      {row.flags.length > 0 && (
+                        <p className="comparison-flags">
+                          {row.flags.map((f) => reasons[f] || f).join(" · ")}
+                        </p>
+                      )}
+                      {row.candidates.map((c) => (
+                        <div className="comparison-candidate" key={c.provider}>
+                          <strong>{providers[c.provider] || c.provider}</strong>
+                          <p>
+                            {c.text ||
+                              (row.missing_providers.includes(c.provider)
+                                ? "이 구간의 전사 없음"
+                                : "대응 구간 확인 필요")}
+                          </p>
+                        </div>
+                      ))}
+                      {row.word_vote && (
+                        <details>
+                          <summary>투표 후보 · 정답 아님</summary>
+                          <p>어절: {row.word_vote.text || "빈 후보"}</p>
+                          <p>
+                            문자 (공백 제외):{" "}
+                            {row.character_vote?.text || "빈 후보"}
+                          </p>
+                          <p>
+                            다수 미확정: 어절 {row.word_vote.unresolved_count}곳
+                            · 문자 {row.character_vote?.unresolved_count}곳
+                          </p>
+                        </details>
+                      )}
+                    </article>
+                  ))}
+              </div>
+              {!filtered.length && <p>해당 구간이 없습니다.</p>}
+              {filtered.length > 20 && (
+                <nav className="comparison-controls" aria-label="비교 페이지">
+                  <button
+                    className="button secondary"
+                    disabled={currentPage === 0}
+                    onClick={() => setPage(currentPage - 1)}
+                  >
+                    이전
+                  </button>
+                  <span>
+                    {currentPage + 1} / {Math.ceil(filtered.length / 20)}
+                  </span>
+                  <button
+                    className="button secondary"
+                    disabled={(currentPage + 1) * 20 >= filtered.length}
+                    onClick={() => setPage(currentPage + 1)}
+                  >
+                    다음
+                  </button>
+                </nav>
+              )}
+            </>
+          )}
+          <EvaluationPanel />
+        </div>
+      )}
+    </section>
+  );
+}

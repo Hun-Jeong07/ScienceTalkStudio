@@ -17,6 +17,7 @@ import type {
   AudioWaveform,
 } from "../types";
 import { getToken } from "./auth-token";
+import type { ComparisonReport, EvaluationResult } from "../types/validation";
 const base = (import.meta.env.VITE_API_BASE_URL || "").replace(/\/$/, "");
 export class ApiError extends Error {
   constructor(
@@ -138,6 +139,19 @@ export const api = {
     request<ProviderResult>(
       `/api/v1/projects/${encodeURIComponent(run.project_id)}/jobs/${run.job_id}/runs/${run.id}/results/${provider}`,
     ),
+  compareRun: (run: ReviewContext, glossary: string[] = []) =>
+    request<ComparisonReport>(
+      `/api/v1/projects/${encodeURIComponent(run.project_id)}/jobs/${run.job_id}/runs/${run.run_id}/comparison`,
+      {
+        method: "POST",
+        body: body({ glossary }),
+      },
+    ),
+  evaluate: (reference: string, hypothesis: string) =>
+    request<EvaluationResult>("/api/v1/evaluation", {
+      method: "POST",
+      body: body({ reference, hypothesis }),
+    }),
   jobs: (project: string) =>
     request<{ items: AudioJob[] }>(
       `/api/v1/projects/${encodeURIComponent(project)}/jobs`,

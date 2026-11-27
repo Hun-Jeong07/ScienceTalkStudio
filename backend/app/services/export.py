@@ -23,9 +23,9 @@ def export_transcript(transcript, format: str) -> tuple[str, str]:
         return "\n".join(lines), "text/plain"
     stream = io.StringIO(newline="")
     writer = csv.writer(stream)
-    extra = ["segment_id", "revision", "original_transcript", "timestamp_source", "run_id"] if mode == "live" else []
+    extra = ["segment_id", "revision", "original_transcript", "timestamp_source", "run_id", "original_start_time", "original_end_time", "original_timestamp_source"] if mode == "live" else []
     writer.writerow(["start_time", "end_time", "speaker", "transcript", "verification_status", "reviewed_by", "mode", *extra])
     for s in transcript["segments"]:
-        values = [safe_cell(s["id"]), s["revision"], safe_cell(s["original_text"]), s.get("timestamp_source", "unknown"), transcript["id"]] if mode == "live" else []
+        values = [safe_cell(s["id"]), s["revision"], safe_cell(s["original_text"]), s.get("timestamp_source", "unknown"), transcript["id"], seconds(s.get("original_start_ms", s["start_ms"])), seconds(s.get("original_end_ms", s["end_ms"])), s.get("original_timestamp_source", s.get("timestamp_source", "unknown"))] if mode == "live" else []
         writer.writerow([seconds(s["start_ms"]), seconds(s["end_ms"]), safe_cell(s["speaker"]), safe_cell(s["text"]), s["status"], safe_cell(s["reviewed_by"] or ""), mode, *values])
     return "\ufeff" + stream.getvalue(), "text/csv"

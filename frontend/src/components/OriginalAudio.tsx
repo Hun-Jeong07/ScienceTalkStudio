@@ -104,6 +104,7 @@ export default forwardRef<
   const [ready, setReady] = useState(false);
   const [position, setPosition] = useState(0);
   const [duration, setDuration] = useState(info.duration_seconds);
+  const [speed, setSpeed] = useState(1);
   const selectedRange = selectedSegment
     ? segmentRange(selectedSegment, duration)
     : null;
@@ -419,6 +420,52 @@ export default forwardRef<
           구간 반복
         </label>
       </div>
+      <div className="audio-transport">
+        <button
+          className="button secondary"
+          disabled={busy}
+          onClick={() =>
+            start({
+              kind: "seek",
+              seconds: (audio.current?.currentTime || 0) - 5,
+              resume: !!audio.current && !audio.current.paused,
+            })
+          }
+        >
+          5초 뒤로
+        </button>
+        <button
+          className="button secondary"
+          disabled={busy}
+          onClick={() =>
+            start({
+              kind: "seek",
+              seconds: (audio.current?.currentTime || 0) + 5,
+              resume: !!audio.current && !audio.current.paused,
+            })
+          }
+        >
+          5초 앞으로
+        </button>
+        <label>
+          재생 속도{" "}
+          <select
+            aria-label="재생 속도"
+            value={speed}
+            onChange={(event) => {
+              const next = Number(event.target.value);
+              setSpeed(next);
+              if (audio.current) audio.current.playbackRate = next;
+            }}
+          >
+            {[0.5, 0.75, 1, 1.25, 1.5, 1.75, 2].map((rate) => (
+              <option value={rate} key={rate}>
+                {rate}×
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
       <AudioWaveform
         context={context}
         sourceHash={sourceHash}
@@ -472,6 +519,7 @@ export default forwardRef<
               return;
             }
             setDuration(audio.current.duration);
+            audio.current.playbackRate = speed;
             setReady(true);
             setMessage("원본 음성 준비됨");
             runPending();

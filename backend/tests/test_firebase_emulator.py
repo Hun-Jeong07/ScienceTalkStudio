@@ -73,6 +73,10 @@ def test_auth_approval_firestore_projects_and_isolation(tmp_path):
         recovered_app.state.transcription.process_one(marker)
     assert recovered.get(f"{runs}/{rid}",headers=researcher).json()["status"] == "PARTIAL"
     assert recovered.get(f"{runs}/{rid}/results/cloudflare",headers=researcher).json()["mode"] == "mock"
+    comparison=recovered.post(f"{runs}/{rid}/comparison",headers=researcher,json={})
+    assert comparison.status_code == 200 and len(comparison.json()["successful_providers"]) == 2
+    assert all(s["status"] == "PARTIAL_AGREEMENT" for s in comparison.json()["segments"])
+    assert recovered.post(f"{runs}/{rid}/comparison",headers=outsider,json={}).status_code == 200
     assert recovered.get(runs,headers=outsider).status_code == 200
     assert recovered.post(runs,headers=outsider,json={"request_id":str(uuid4()),"scenario":"success"}).status_code == 404
     assert recovered.get(jobs,headers=outsider).status_code == 200
@@ -93,9 +97,11 @@ def test_auth_approval_firestore_projects_and_isolation(tmp_path):
     review=f"{runs}/{live_id}/transcript"
     source=recovered.get(review,headers=researcher).json()
     segment=source["segments"][0]
-    payload={"request_id":str(uuid4()),"revision":1,"text":"  어, 3 kg이 아니야.  ","speaker":"화자 A","status":"REVIEWED"}
+    payload={"request_id":str(uuid4()),"revision":1,"text":"  어, 3 kg이 아니야.  ","speaker":"화자 A","status":"REVIEWED","timing":{"start_ms":100,"end_ms":900}}
     saved=recovered.patch(f"{review}/segments/{segment['id']}",headers=researcher,json=payload)
     assert saved.status_code == 200 and saved.json()["revision"] == 2
+    assert saved.json()["start_ms"] == 100 and saved.json()["original_start_ms"] == 0
+    assert saved.json()["timestamp_source"] == "researcher"
     assert recovered.patch(f"{review}/segments/{segment['id']}",headers=researcher,json=payload).json() == saved.json()
     review_restarted=TestClient(create_app(settings))
     assert review_restarted.get(review,headers=researcher).json()["segments"][0] == saved.json()
@@ -112,3 +118,4 @@ def test_auth_approval_firestore_projects_and_isolation(tmp_path):
     assert recovered.get(f"{runs}/{rid}/results/cloudflare",headers=researcher).status_code == 403
     assert review_restarted.get(review,headers=researcher).status_code == 403
     assert review_restarted.get(review+"/export",headers=researcher).status_code == 403
+    assert recovered.post(f"{runs}/{rid}/comparison",headers=researcher,json={}).status_code == 403

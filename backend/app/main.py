@@ -10,6 +10,7 @@ from app.api.users import router as users_router
 from app.api.jobs import router as jobs_router
 from app.api.transcription import router as transcription_router
 from app.api.review import router as review_router
+from app.api.validation import router as validation_router
 from app.config import Settings
 from app.repositories.local import LocalRepository
 from app.schemas.models import SegmentEdit, User
@@ -47,7 +48,7 @@ def create_app(settings: Settings | None = None, repository=None, identity=None)
             transcription.stop()
             jobs.stop()
 
-    api = FastAPI(title="ScienceTalk Studio", version="0.12.0", description="인증·전사·편집·음성 재생 API", lifespan=lifespan)
+    api = FastAPI(title="ScienceTalk Studio", version="0.13.0", description="인증·전사·편집·음성 재생 API", lifespan=lifespan)
     api.state.settings = settings
     api.state.repo = repo
     api.state.identity = identity
@@ -59,6 +60,7 @@ def create_app(settings: Settings | None = None, repository=None, identity=None)
     api.include_router(jobs_router)
     api.include_router(transcription_router)
     api.include_router(review_router)
+    api.include_router(validation_router)
     api.add_middleware(CORSMiddleware, allow_origins=settings.allowed_origins,
                        allow_credentials=False, allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
                        allow_headers=["Authorization", "Content-Type"])
@@ -72,7 +74,7 @@ def create_app(settings: Settings | None = None, repository=None, identity=None)
 
     @api.get("/health")
     def health():
-        return {"status": "ok", "service": "sciencetalk-api", "mode": settings.asr_mode, "auth_mode": settings.auth_mode, "version": "0.12.0"}
+        return {"status": "ok", "service": "sciencetalk-api", "mode": settings.asr_mode, "auth_mode": settings.auth_mode, "version": "0.13.0"}
 
     @api.get("/api/v1/system")
     def system(user: User = Depends(approved_user)):

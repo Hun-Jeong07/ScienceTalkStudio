@@ -8,6 +8,7 @@ import type {
   Transcript,
 } from "../types";
 import { api, ApiError } from "../services/api";
+import { draftChanged, validDraftTiming } from "../services/review-draft";
 import OriginalAudio, { type AudioPlayback } from "./OriginalAudio";
 import {
   followTranscriptRow,
@@ -31,6 +32,8 @@ function EditPanel({
   writable,
   onReload,
   onDirty,
+  autoSave,
+  durationMs,
 }: {
   segment: Segment;
   onSaved: (segment: Segment) => void;
@@ -39,6 +42,8 @@ function EditPanel({
   writable: boolean;
   onReload?: () => Promise<void>;
   onDirty: (dirty: boolean) => void;
+  autoSave: boolean;
+  durationMs?: number;
 }) {
   const draftKey = `sciencetalk-v2-${draftScope}-${segment.id}`;
   const [draft, setDraft] = useState<SegmentDraft>(() => {
@@ -49,7 +54,11 @@ function EditPanel({
         Number.isInteger(saved?.revision) &&
         typeof saved.text === "string" &&
         typeof saved.speaker === "string" &&
-        ["NEEDS_REVIEW", "REVIEWED", "UNRESOLVED"].includes(saved.status)
+        ["NEEDS_REVIEW", "REVIEWED", "UNRESOLVED"].includes(saved.status) &&
+        (!saved.timing ||
+          [saved.timing.start_ms, saved.timing.end_ms].every(
+            (v) => v === null || Number.isSafeInteger(v),
+          ))
       )
         return saved;
     } catch {
@@ -65,15 +74,47 @@ function EditPanel({
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const pending = useRef({ key: "", id: "" });
+  const saving = useRef(false);
+  const [blockedAutoSave, setBlockedAutoSave] = useState("");
   const outdated = draft.revision !== segment.revision;
+  const changed = draftChanged(draft, segment);
+  const timingValid = validDraftTiming(draft, durationMs);
+  const timing = draft.timing || {
+    start_ms: segment.start_ms,
+    end_ms: segment.end_ms,
+  };
+  const draftFingerprint = JSON.stringify(draft);
+  const saveLatest = useRef<() => Promise<void>>(async () => {});
+  useEffect(() => {
+    if (
+      !autoSave ||
+      !context ||
+      !writable ||
+      busy ||
+      outdated ||
+      !changed ||
+      !timingValid ||
+      !draft.speaker.trim() ||
+      blockedAutoSave === draftFingerprint
+    )
+      return;
+    const timer = window.setTimeout(() => void saveLatest.current(), 1200);
+    return () => window.clearTimeout(timer);
+  }, [
+    autoSave,
+    context,
+    writable,
+    busy,
+    outdated,
+    changed,
+    timingValid,
+    draftFingerprint,
+    blockedAutoSave,
+  ]);
   function change(next: Partial<SegmentDraft>) {
     const updated = { ...draft, ...next };
     setDraft(updated);
-    onDirty(
-      updated.text !== segment.text ||
-        updated.speaker !== segment.speaker ||
-        updated.status !== segment.status,
-    );
+    onDirty(draftChanged(updated, segment));
     try {
       localStorage.setItem(draftKey, JSON.stringify(updated));
       setMessage("초안 보관 중 · 저장 필요");
@@ -82,7 +123,8 @@ function EditPanel({
     }
   }
   async function save(status = draft.status) {
-    if (!writable || busy || outdated) return;
+    if (!writable || busy || saving.current || outdated || !timingValid) return;
+    saving.current = true;
     setBusy(true);
     setMessage("저장 중…");
     try {
@@ -108,12 +150,15 @@ function EditPanel({
       });
       pending.current = { key: "", id: "" };
       try {
-        localStorage.removeItem(draftKey);
+        // A response from a closed editor must not erase a newer recovered draft.
+        if (localStorage.getItem(draftKey) === draftFingerprint)
+          localStorage.removeItem(draftKey);
       } catch {
         /* 서버 저장은 완료됨 */
       }
       setMessage("저장됨");
     } catch (error) {
+      setBlockedAutoSave(draftFingerprint);
       setMessage(
         error instanceof Error ? error.message : "저장 실패 · 초안 유지",
       );
@@ -125,9 +170,11 @@ function EditPanel({
         }
       }
     } finally {
+      saving.current = false;
       setBusy(false);
     }
   }
+  saveLatest.current = () => save();
   return (
     <aside className="edit-panel" aria-label="발화 검토">
       <div className="panel-heading">
@@ -194,11 +241,93 @@ function EditPanel({
           <option value="UNRESOLVED">확인 불가능</option>
         </select>
       </label>
+      {context && (
+        <fieldset className="timing-edit" disabled={!writable || busy}>
+          <legend>발화 시각</legend>
+          <div className="comparison-controls">
+            <label className="field">
+              시작(초)
+              <input
+                type="number"
+                step="0.001"
+                min="0"
+                max={durationMs === undefined ? undefined : durationMs / 1000}
+                value={timing.start_ms === null ? "" : timing.start_ms / 1000}
+                onChange={(event) =>
+                  change({
+                    timing: {
+                      ...timing,
+                      start_ms:
+                        event.target.value === ""
+                          ? null
+                          : Math.round(Number(event.target.value) * 1000),
+                    },
+                  })
+                }
+              />
+            </label>
+            <label className="field">
+              종료(초)
+              <input
+                type="number"
+                step="0.001"
+                min="0"
+                max={durationMs === undefined ? undefined : durationMs / 1000}
+                value={timing.end_ms === null ? "" : timing.end_ms / 1000}
+                onChange={(event) =>
+                  change({
+                    timing: {
+                      ...timing,
+                      end_ms:
+                        event.target.value === ""
+                          ? null
+                          : Math.round(Number(event.target.value) * 1000),
+                    },
+                  })
+                }
+              />
+            </label>
+          </div>
+          {!timingValid && (
+            <p role="alert" className="error">
+              0 ≤ 시작 &lt; 종료 ≤ 음성 길이로 입력하세요. 시간 미상은 두 칸을
+              비우세요.
+            </p>
+          )}
+          <button
+            className="button text-button"
+            type="button"
+            onClick={() =>
+              change({
+                timing: {
+                  start_ms:
+                    segment.original_start_ms !== undefined
+                      ? segment.original_start_ms
+                      : segment.start_ms,
+                  end_ms:
+                    segment.original_end_ms !== undefined
+                      ? segment.original_end_ms
+                      : segment.end_ms,
+                },
+              })
+            }
+          >
+            원본 시각 사용
+          </button>
+          <span className="muted">
+            {segment.timestamp_source === "researcher"
+              ? "연구자 수정 시각"
+              : segment.timestamp_source === "chunk"
+                ? "조각 단위 시각"
+                : "원본 시각 보존"}
+          </span>
+        </fieldset>
+      )}
       {writable && (
         <div className="edit-actions">
           <button
             className="button secondary"
-            disabled={busy || outdated || !draft.speaker.trim()}
+            disabled={busy || outdated || !draft.speaker.trim() || !timingValid}
             onClick={() => void save()}
           >
             <Save size={16} />
@@ -206,7 +335,7 @@ function EditPanel({
           </button>
           <button
             className="button primary"
-            disabled={busy || outdated || !draft.speaker.trim()}
+            disabled={busy || outdated || !draft.speaker.trim() || !timingValid}
             onClick={() => void save("REVIEWED")}
           >
             <Check size={17} />
@@ -333,6 +462,7 @@ export default function TranscriptEditor({
   const segment = transcript.segments.find((s) => s.id === selected);
   const writable = transcript.writable !== false;
   const [dirtyIds, setDirtyIds] = useState<Set<string>>(() => new Set());
+  const [autoSave, setAutoSave] = useState(true);
   const latest = useRef(transcript);
   const audioPlayback = useRef<AudioPlayback>(null);
   const [playback, setPlayback] = useState<PlaybackCursor>({
@@ -366,12 +496,7 @@ export default function TranscriptEditor({
                 localStorage.getItem(`sciencetalk-v2-${draftScope}-${s.id}`) ||
                   "null",
               );
-              return (
-                saved &&
-                (saved.text !== s.text ||
-                  saved.speaker !== s.speaker ||
-                  saved.status !== s.status)
-              );
+              return saved && draftChanged(saved, s);
             } catch {
               return false;
             }
@@ -426,6 +551,15 @@ export default function TranscriptEditor({
             onClick={() => void onReload().catch((e) => setError(e.message))}
           >
             저장본 새로고침
+          </button>
+        )}
+        {context && writable && (
+          <button
+            className="button secondary"
+            aria-pressed={autoSave}
+            onClick={() => setAutoSave(!autoSave)}
+          >
+            자동 저장 {autoSave ? "켜짐" : "꺼짐"}
           </button>
         )}
       </div>
@@ -632,6 +766,12 @@ export default function TranscriptEditor({
             segment={segment}
             context={context}
             writable={writable}
+            autoSave={autoSave}
+            durationMs={
+              transcript.audio
+                ? Math.floor(transcript.audio.duration_seconds * 1000)
+                : undefined
+            }
             onReload={onReload}
             onDirty={(dirty) =>
               setDirtyIds((previous) => {
@@ -642,6 +782,11 @@ export default function TranscriptEditor({
               })
             }
             onSaved={(updated) => {
+              if (
+                (latest.current.segments.find((s) => s.id === updated.id)
+                  ?.revision || 0) > updated.revision
+              )
+                return;
               setError("");
               const next = {
                 ...latest.current,

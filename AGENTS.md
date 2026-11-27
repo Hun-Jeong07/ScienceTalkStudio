@@ -16,6 +16,7 @@
 - 서버의 소유권 검사, revision 충돌, 입력 검증을 유지한다.
 - 단계별로 개발한다. Phase 0·1 이후 상태는 docs/implementation-status.md에 기록한다.
 - 다음 작업 전 README.md와 docs/implementation-status.md를 먼저 읽는다.
+- 사용자는 단계마다 계속 진행을 요청하지 않도록 지시했다. 개발 단위는 내부적으로 나누되 구현·검증·문서·커밋을 연속 진행하고, 실제로 필요한 외부 설정·자료·승인만 요청한다. Firebase Spark 요금제와 기존 클라우드 자원을 유지한다.
 - Phase 2 인증은 AUTH_MODE/VITE_AUTH_MODE로 mock·emulator·firebase를 명시한다. 실패 시 Mock으로 자동 전환하지 않는다.
 - Emulator는 demo- 프로젝트·루프백으로 제한한다. 운영 Firebase에 Emulator 환경변수를 섞지 않는다.
 - 역할·승인은 서버 users 문서만 신뢰한다. 관리자 승격 HTTP API를 만들지 않는다.

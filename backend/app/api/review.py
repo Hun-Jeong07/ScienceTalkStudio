@@ -3,14 +3,27 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import Response
+from pydantic import Field, model_validator
 
 from app.api.projects import approved_user
-from app.schemas.models import SegmentEdit, User
+from app.schemas.models import SegmentEdit, StrictModel, User
 from app.services.export import export_transcript
+
+
+class TimingEdit(StrictModel):
+    start_ms: int | None = Field(ge=0, strict=True)
+    end_ms: int | None = Field(ge=0, strict=True)
+
+    @model_validator(mode="after")
+    def ordered(self):
+        if (self.start_ms is None) != (self.end_ms is None) or (self.start_ms is not None and self.end_ms <= self.start_ms):
+            raise ValueError("시작·종료 시각을 함께 입력하고 시작보다 종료를 크게 지정하세요.")
+        return self
 
 
 class ReviewEdit(SegmentEdit):
     request_id: UUID
+    timing: TimingEdit | None = None
 
 
 router = APIRouter(prefix="/api/v1/projects/{project_id}/jobs/{job_id}/runs/{run_id}/transcript", tags=["review"])

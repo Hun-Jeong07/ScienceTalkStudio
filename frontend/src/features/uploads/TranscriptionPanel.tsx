@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../../services/api";
+import ComparisonPanel from "../../components/ComparisonPanel";
 import type {
   AudioJob,
   ProviderKey,
@@ -351,6 +352,16 @@ export default function TranscriptionPanel({
                       </button>
                     ))}
                   </div>
+                  {!active(run) && (
+                    <ComparisonPanel
+                      key={run.id}
+                      context={{
+                        project_id: job.project_id,
+                        job_id: job.id,
+                        run_id: run.id,
+                      }}
+                    />
+                  )}
                   {run.mode === "live" &&
                     run.providers.cloudflare.status === "SUCCEEDED" &&
                     onOpenReview && (

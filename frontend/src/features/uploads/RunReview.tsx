@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import TranscriptEditor from "../../components/TranscriptEditor";
+import ComparisonPanel from "../../components/ComparisonPanel";
 import { api } from "../../services/api";
 import type { ReviewContext, Transcript } from "../../types";
 
@@ -51,14 +52,20 @@ export default function RunReview({
       )}
       {loading && <p role="status">실제 전사 불러오는 중…</p>}
       {transcript ? (
-        <TranscriptEditor
-          transcript={transcript}
-          setTranscript={setTranscript}
-          context={context}
-          draftScope={`${authMode}-${uid}-${context.project_id}-${context.job_id}-${context.run_id}`}
-          onClose={onClose}
-          onReload={reload}
-        />
+        <>
+          <ComparisonPanel
+            key={`comparison-${context.run_id}`}
+            context={context}
+          />
+          <TranscriptEditor
+            transcript={transcript}
+            setTranscript={setTranscript}
+            context={context}
+            draftScope={`${authMode}-${uid}-${context.project_id}-${context.job_id}-${context.run_id}`}
+            onClose={onClose}
+            onReload={reload}
+          />
+        </>
       ) : (
         !loading && (
           <button className="button secondary" onClick={onClose}>

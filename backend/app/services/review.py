@@ -43,11 +43,13 @@ class ReviewService:
                 "segments": [self.repo.current(base, saved.get(base["id"]), source_hash) for base in segments], "edits": []}
 
     def save(self, project_id, job_id, run_id, segment_id, payload, user):
-        _, _, run, _, segments = self.source(project_id, job_id, run_id, user, write=True)
+        _, job, run, _, segments = self.source(project_id, job_id, run_id, user, write=True)
         base = next((s for s in segments if s["id"] == segment_id), None)
         if base is None:
             raise HTTPException(404, "발화를 찾을 수 없습니다.")
-        fingerprint = hashlib.sha256(json.dumps(payload.model_dump(mode="json", exclude={"request_id"}), ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+        if payload.timing is not None and payload.timing.end_ms is not None and payload.timing.end_ms > int(job["audio"]["duration_seconds"] * 1000):
+            raise HTTPException(422, "종료 시각이 원본 음성 길이를 넘습니다.")
+        fingerprint = hashlib.sha256(json.dumps(payload.model_dump(mode="json", exclude={"request_id"}, exclude_none=True), ensure_ascii=False, sort_keys=True).encode()).hexdigest()
         return self.repo.save(run, base, payload, user, fingerprint)
 
     def history(self, project_id, job_id, run_id, user, offset=0, limit=20):

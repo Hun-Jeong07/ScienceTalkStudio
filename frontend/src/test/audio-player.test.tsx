@@ -1075,3 +1075,34 @@ describe("원본과 구간 재생", () => {
     await waitFor(() => expect(api.originalAudio).toHaveBeenCalledTimes(2));
   });
 });
+
+it("재생 속도 변경은 원본과 A/B 값을 유지하고 새 다운로드를 만들지 않는다", async () => {
+  open();
+  await screen.findByRole("slider", { name: "파형에서 재생 위치 이동" });
+  fireEvent.change(screen.getByLabelText("재생 속도"), {
+    target: { value: "1.5" },
+  });
+  expect(element().playbackRate).toBe(1.5);
+  expect(api.originalAudio).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "처음부터 재생" }));
+  await waitFor(() => expect(paused).toBe(false));
+  expect(element().playbackRate).toBe(1.5);
+  expect(api.originalAudio).toHaveBeenCalledTimes(1);
+});
+it("앞뒤 5초 이동은 재생 상태를 유지하며 양끝을 제한하고 반복을 해제한다", async () => {
+  open();
+  fireEvent.click(screen.getByRole("button", { name: "5초 앞으로" }));
+  await waitFor(() => expect(current).toBe(5));
+  expect(paused).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "5초 뒤로" }));
+  await waitFor(() => expect(current).toBe(0));
+  fireEvent.click(screen.getByRole("checkbox", { name: "구간 반복" }));
+  await waitFor(() => expect(current).toBe(1));
+  fireEvent.click(screen.getByRole("button", { name: "5초 앞으로" }));
+  await waitFor(() => expect(current).toBe(6));
+  expect(paused).toBe(false);
+  expect(screen.getByRole("checkbox", { name: "구간 반복" })).not.toBeChecked();
+  fireEvent.click(screen.getByRole("button", { name: "5초 앞으로" }));
+  await waitFor(() => expect(current).toBe(10));
+  expect(api.originalAudio).toHaveBeenCalledTimes(1);
+});

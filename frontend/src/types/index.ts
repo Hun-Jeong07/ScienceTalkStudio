@@ -28,6 +28,9 @@ export interface Segment {
   start_ms: number | null;
   end_ms: number | null;
   timestamp_source?: string;
+  original_start_ms?: number | null;
+  original_end_ms?: number | null;
+  original_timestamp_source?: string;
   speaker: string;
   text: string;
   original_text: string;
@@ -91,7 +94,7 @@ export interface System {
 export type SegmentDraft = Pick<
   Segment,
   "revision" | "text" | "speaker" | "status"
->;
+> & { timing?: { start_ms: number | null; end_ms: number | null } };
 
 export interface AudioJob {
   id: string;

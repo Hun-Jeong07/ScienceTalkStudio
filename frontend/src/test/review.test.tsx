@@ -293,3 +293,173 @@ describe("실제 전사 편집과 내보내기", () => {
     expect(screen.queryByLabelText("전사문")).not.toBeInTheDocument();
   });
 });
+
+it("입력이 멈춘 뒤 최신 초안을 한 번 자동 저장하고 revision을 반영한다", async () => {
+  open();
+  const input = await screen.findByLabelText("전사문");
+  vi.useFakeTimers();
+  try {
+    fireEvent.change(input, { target: { value: "수정 중" } });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(800);
+    });
+    expect(api.saveRunSegment).not.toHaveBeenCalled();
+    fireEvent.change(input, { target: { value: "최종 초안" } });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1201);
+    });
+    expect(api.saveRunSegment).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(api.saveRunSegment).mock.calls[0][2].text).toBe(
+      "최종 초안",
+    );
+    expect(screen.getByText("저장됨")).toBeInTheDocument();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000);
+    });
+    expect(api.saveRunSegment).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+it("자동 저장 실패는 초안을 남기고 재시도 폭주 없이 같은 요청 ID로 수동 재시도한다", async () => {
+  open();
+  const input = await screen.findByLabelText("전사문");
+  vi.mocked(api.saveRunSegment).mockRejectedValueOnce(
+    new Error("네트워크 오류"),
+  );
+  vi.useFakeTimers();
+  try {
+    fireEvent.change(input, { target: { value: "보관할 초안" } });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1201);
+    });
+    expect(screen.getByText("네트워크 오류")).toBeInTheDocument();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10000);
+    });
+    expect(api.saveRunSegment).toHaveBeenCalledTimes(1);
+    expect(localStorage.length).toBeGreaterThan(0);
+    fireEvent.click(screen.getByRole("button", { name: "저장" }));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(api.saveRunSegment).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(api.saveRunSegment).mock.calls[0][3]).toBe(
+      vi.mocked(api.saveRunSegment).mock.calls[1][3],
+    );
+  } finally {
+    vi.useRealTimers();
+  }
+});
+it("자동 저장을 끄거나 편집기를 닫으면 대기 중 서버 쓰기를 취소한다", async () => {
+  const view = open();
+  const input = await screen.findByLabelText("전사문");
+  vi.useFakeTimers();
+  try {
+    fireEvent.change(input, { target: { value: "아직 보관만" } });
+    fireEvent.click(screen.getByRole("button", { name: "자동 저장 켜짐" }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000);
+    });
+    expect(api.saveRunSegment).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "자동 저장 꺼짐" }));
+    view.unmount();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000);
+    });
+    expect(api.saveRunSegment).not.toHaveBeenCalled();
+    expect(localStorage.length).toBeGreaterThan(0);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("시각만 바꿔도 자동 저장하며 잘못된 범위는 초안으로 보관한다", async () => {
+  open();
+  await screen.findByLabelText("전사문");
+  vi.useFakeTimers();
+  try {
+    fireEvent.change(screen.getByLabelText("시작(초)"), {
+      target: { value: "2" },
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1500);
+    });
+    expect(api.saveRunSegment).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert")).toHaveTextContent("시작");
+    fireEvent.change(screen.getByLabelText("시작(초)"), {
+      target: { value: "0.1" },
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1201);
+    });
+    expect(vi.mocked(api.saveRunSegment).mock.calls[0][2].timing).toEqual({
+      start_ms: 100,
+      end_ms: 1000,
+    });
+  } finally {
+    vi.useRealTimers();
+  }
+});
+it("시간 초안이 있으면 내보내기를 막고 읽기 전용에서는 시각을 바꿀 수 없다", async () => {
+  const view = open();
+  await screen.findByLabelText("전사문");
+  fireEvent.click(screen.getByRole("button", { name: "자동 저장 켜짐" }));
+  fireEvent.change(screen.getByLabelText("시작(초)"), {
+    target: { value: "0.1" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "CSV" }));
+  await screen.findByText("저장하지 않은 초안이 있습니다. 저장 후 내보내세요.");
+  expect(api.downloadRun).not.toHaveBeenCalled();
+  view.unmount();
+  vi.mocked(api.runTranscript).mockResolvedValue({
+    ...transcript,
+    writable: false,
+  });
+  open();
+  expect(await screen.findByLabelText("시작(초)")).toBeDisabled();
+  expect(
+    screen.queryByRole("button", { name: "자동 저장 켜짐" }),
+  ).not.toBeInTheDocument();
+});
+
+it("닫힌 편집기의 늦은 저장 응답이 다시 작성한 새 초안을 지우지 않는다", async () => {
+  const first = open();
+  await screen.findByLabelText("전사문");
+  let resolve!: (value: Segment) => void;
+  vi.mocked(api.saveRunSegment).mockImplementationOnce(
+    () =>
+      new Promise((done) => {
+        resolve = done;
+      }),
+  );
+  vi.useFakeTimers();
+  let second: ReturnType<typeof open> | undefined;
+  try {
+    fireEvent.change(screen.getByLabelText("전사문"), {
+      target: { value: "먼저 저장" },
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1201);
+    });
+    expect(api.saveRunSegment).toHaveBeenCalledTimes(1);
+    first.unmount();
+    second = open();
+    await act(async () => {
+      await Promise.resolve();
+    });
+    fireEvent.change(screen.getByLabelText("전사문"), {
+      target: { value: "새로 작성한 초안" },
+    });
+    await act(async () =>
+      resolve({ ...segment, text: "먼저 저장", revision: 2 }),
+    );
+    const key = localStorage.key(0)!;
+    expect(JSON.parse(localStorage.getItem(key)!).text).toBe(
+      "새로 작성한 초안",
+    );
+  } finally {
+    second?.unmount();
+    vi.useRealTimers();
+  }
+});

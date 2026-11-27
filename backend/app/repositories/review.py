@@ -31,7 +31,7 @@ class ReviewRepository:
             return deepcopy(base)
         if saved.get("source_result_sha256") != source_hash:
             raise HTTPException(409, "수정본의 원본 참조가 다릅니다.")
-        return {**base, **{key: saved[key] for key in ("text", "speaker", "status", "revision", "reviewed_by", "modified_by", "updated_at")}}
+        return {**base, **{key: saved[key] for key in ("text", "speaker", "status", "revision", "reviewed_by", "modified_by", "updated_at", "start_ms", "end_ms", "timestamp_source", "original_start_ms", "original_end_ms", "original_timestamp_source") if key in saved}}
 
     def save(self, run, base, payload, user, fingerprint):
         source_hash = run["providers"]["cloudflare"]["result_sha256"]
@@ -46,7 +46,13 @@ class ReviewRepository:
             if current["revision"] != payload.revision:
                 raise HTTPException(409, "다른 창에서 수정되었습니다. 초안을 보관한 뒤 저장본을 다시 불러오세요.")
             changes = payload.model_dump(include={"text", "speaker", "status"})
-            if all(current[key] == value for key, value in changes.items()):
+            if payload.timing is not None:
+                timing = payload.timing.model_dump()
+                if any(current[key] != value for key, value in timing.items()):
+                    changes.update(timing, timestamp_source="researcher" if timing["start_ms"] is not None else "unknown",
+                                   original_start_ms=base["start_ms"], original_end_ms=base["end_ms"],
+                                   original_timestamp_source=base["timestamp_source"])
+            if all(current.get(key) == value for key, value in changes.items()):
                 return current, None
             timestamp = now()
             result = {**current, **changes, "revision": current["revision"] + 1, "updated_at": timestamp,

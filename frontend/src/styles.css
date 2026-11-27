@@ -1607,3 +1607,114 @@ select {
 .ab-repeat-controls p {
   font-size: 0.8rem;
 }
+.comparison-panel {
+  margin-bottom: 20px;
+}
+.comparison-body {
+  margin-top: 12px;
+  padding: 20px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: #fff;
+}
+.comparison-controls,
+.audio-transport {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  margin: 14px 0;
+}
+.comparison-controls .field {
+  margin: 0;
+  flex: 1 1 200px;
+}
+.comparison-notice {
+  font-weight: 600;
+  color: #275b4c;
+}
+.comparison-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 32px;
+  margin: 16px 0;
+}
+.comparison-stats p {
+  margin: 0;
+}
+.comparison-stats strong {
+  display: block;
+  font-size: 1.3rem;
+}
+.comparison-unit {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 16px;
+  margin: 12px 0;
+  overflow-wrap: anywhere;
+}
+.comparison-unit .panel-heading {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+.timing-edit {
+  margin: 12px 0;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.timing-edit .muted {
+  font-size: 0.8rem;
+}
+.timing-edit .field {
+  min-width: 0;
+}
+.comparison-candidate {
+  display: grid;
+  grid-template-columns: minmax(80px, 110px) 1fr;
+  gap: 10px;
+  padding: 7px 0;
+}
+.comparison-candidate p {
+  margin: 0;
+  white-space: pre-wrap;
+}
+.comparison-flags {
+  color: #855a20;
+  font-size: 0.83rem;
+}
+.comparison-body details {
+  font-size: 0.85rem;
+  margin: 12px 0;
+}
+.comparison-body summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.evaluation-panel {
+  border-top: 1px solid var(--border);
+  padding-top: 16px;
+}
+.evaluation-panel textarea {
+  min-height: 80px;
+}
+.audio-transport {
+  font-size: 0.85rem;
+}
+.audio-transport select {
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 7px;
+  background: #fff;
+}
+@media (max-width: 600px) {
+  .comparison-body {
+    padding: 12px;
+  }
+  .comparison-candidate {
+    grid-template-columns: 1fr;
+    gap: 4px;
+  }
+}
