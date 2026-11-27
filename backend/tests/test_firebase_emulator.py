@@ -150,8 +150,31 @@ def test_auth_approval_firestore_projects_and_isolation(tmp_path):
     assert restored["segments"][0]["status"]=="REVIEWED" and restored["segments"][0]["reviewed_by"]==uid
     assert TestClient(create_app(settings)).get(review,headers=researcher).json()==restored
     assert len(newest.get(review+"/export?format=json",headers=researcher).json()["edits"])==5
+    # 0.15 UNDO tail: reconstruct redo without a migration write, then replay through SDK transactions.
+    metadata=metadata_ref.get().to_dict();metadata.pop("redo_stack");metadata_ref.set(metadata)
+    restored=newest.get(review,headers=researcher).json()
+    assert restored["structure_redo"]["can_redo"] and "redo_stack" not in metadata_ref.get().to_dict()
+    for expected_operation in ["SPLIT","MERGE"]:
+        assert restored["structure_redo"]["operation"]==expected_operation
+        redo_payload={"request_id":str(uuid4()),"structure_revision":restored["structure_revision"],"target_event_id":restored["structure_redo"]["event_id"]}
+        assert newest.post(review+"/redo",headers=outsider,json=redo_payload).status_code==404
+        replayed=newest.post(review+"/redo",headers=researcher,json=redo_payload)
+        assert replayed.status_code==200,replayed.text
+        assert newest.post(review+"/redo",headers=researcher,json=redo_payload).json()==replayed.json()
+        restored=replayed.json()["transcript"]
+    assert restored["structure_revision"]==6 and restored["structure_redo"] is None
+    assert restored["segments"][0]["id"]==final["segments"][0]["id"]
+    assert restored["segments"][0]["text"]==final["segments"][0]["text"]
+    assert TestClient(create_app(settings)).get(review,headers=researcher).json()==restored
+    for _ in range(2):
+        request={"request_id":str(uuid4()),"structure_revision":restored["structure_revision"],"target_event_id":restored["structure_undo"]["event_id"]}
+        result=newest.post(review+"/undo",headers=researcher,json=request)
+        assert result.status_code==200,result.text
+        restored=result.json()["transcript"]
+    assert restored["structure_revision"]==8 and restored["segments"][0]["status"]=="REVIEWED"
+    assert len(newest.get(review+"/export?format=json",headers=researcher).json()["edits"])==9
     merged_segment=restored["segments"][0]
-    revised={"request_id":str(uuid4()),"revision":4,"text":merged_segment["text"],"speaker":"화자 A","status":"NEEDS_REVIEW","timing":{"start_ms":200,"end_ms":800}}
+    revised={"request_id":str(uuid4()),"revision":merged_segment["revision"],"text":merged_segment["text"],"speaker":"화자 A","status":"NEEDS_REVIEW","timing":{"start_ms":200,"end_ms":800}}
     update=newest.patch(f"{review}/segments/{merged_segment['id']}",headers=researcher,json=revised)
     assert update.status_code==200 and update.json()["original_start_ms"]==0
     assert update.json()["source_segment_ids"]==[segment["id"]]
@@ -165,3 +188,4 @@ def test_auth_approval_firestore_projects_and_isolation(tmp_path):
     assert recovered.post(f"{runs}/{rid}/comparison",headers=researcher,json={}).status_code == 403
     assert newest.post(review+"/merge",headers=researcher,json=merge_payload).status_code==403
     assert newest.post(review+"/undo",headers=researcher,json=undo_split).status_code==403
+    assert newest.post(review+"/redo",headers=researcher,json=redo_payload).status_code==403

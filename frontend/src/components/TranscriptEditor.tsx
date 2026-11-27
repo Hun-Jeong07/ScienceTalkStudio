@@ -12,7 +12,9 @@ import { api, ApiError } from "../services/api";
 import { draftChanged, validDraftTiming } from "../services/review-draft";
 import OriginalAudio, { type AudioPlayback } from "./OriginalAudio";
 import SegmentStructureControls from "./SegmentStructureControls";
-import StructureUndoControl from "./StructureUndoControl";
+import StructureUndoControl, {
+  StructureRedoControl,
+} from "./StructureUndoControl";
 import {
   followTranscriptRow,
   type PlaybackCursor,
@@ -443,13 +445,17 @@ function RunHistory({
           {event.operation ? (
             <>
               <p>
-                {event.operation === "UNDO"
-                  ? event.undo_of_operation === "SPLIT"
-                    ? "분할 되돌리기"
-                    : "병합 되돌리기"
-                  : event.operation === "SPLIT"
-                    ? "발화 분할"
-                    : "발화 병합"}{" "}
+                {event.operation === "REDO"
+                  ? event.redo_of_operation === "SPLIT"
+                    ? "분할 다시 실행"
+                    : "병합 다시 실행"
+                  : event.operation === "UNDO"
+                    ? event.undo_of_operation === "SPLIT"
+                      ? "분할 되돌리기"
+                      : "병합 되돌리기"
+                    : event.operation === "SPLIT"
+                      ? "발화 분할"
+                      : "발화 병합"}{" "}
                 · 구성 v{event.after_structure_revision}
               </p>
               <p>
@@ -594,8 +600,10 @@ export default function TranscriptEditor({
       }
       if (dirty)
         throw new Error(
-          action.kind === "undo"
-            ? "저장하지 않은 초안이 있습니다. 저장 후 되돌리세요."
+          action.kind === "undo" || action.kind === "redo"
+            ? action.kind === "redo"
+              ? "저장하지 않은 초안이 있습니다. 저장 후 다시 실행하세요."
+              : "저장하지 않은 초안이 있습니다. 저장 후 되돌리세요."
             : "저장하지 않은 초안이 있습니다. 저장 후 분할·병합하세요.",
         );
     }
@@ -645,7 +653,9 @@ export default function TranscriptEditor({
                 ...data,
                 request_id: pendingStructure.current.id,
               } as Parameters<typeof api.mergeSegments>[1])
-            : await api.undoStructure(context, {
+            : await (
+                action.kind === "redo" ? api.redoStructure : api.undoStructure
+              )(context, {
                 ...data,
                 request_id: pendingStructure.current.id,
               } as Parameters<typeof api.undoStructure>[1]);
@@ -795,13 +805,22 @@ export default function TranscriptEditor({
         </div>
       </div>
       {context && (
-        <StructureUndoControl
-          key={`${transcript.structure_revision || 0}:${transcript.structure_undo?.event_id || "none"}`}
-          candidate={transcript.structure_undo}
-          segments={transcript.segments}
-          disabled={!writable || structureBusy || dirtyIds.size > 0}
-          onUndo={(id) => changeStructure({ kind: "undo", event_id: id })}
-        />
+        <>
+          <StructureUndoControl
+            key={`${transcript.structure_revision || 0}:${transcript.structure_undo?.event_id || "none"}`}
+            candidate={transcript.structure_undo}
+            segments={transcript.segments}
+            disabled={!writable || structureBusy || dirtyIds.size > 0}
+            onUndo={(id) => changeStructure({ kind: "undo", event_id: id })}
+          />
+          <StructureRedoControl
+            key={`redo:${transcript.structure_revision || 0}:${transcript.structure_redo?.event_id || "none"}`}
+            candidate={transcript.structure_redo}
+            segments={transcript.segments}
+            disabled={!writable || structureBusy || dirtyIds.size > 0}
+            onRedo={(id) => changeStructure({ kind: "redo", event_id: id })}
+          />
+        </>
       )}
       {downloadLink && (
         <p role="status">

@@ -152,6 +152,18 @@ export const api = {
       method: "POST",
       body: body(data),
     }),
+  redoStructure: (
+    run: ReviewContext,
+    data: {
+      request_id: string;
+      structure_revision: number;
+      target_event_id: string;
+    },
+  ) =>
+    request<StructureResult>(`${reviewPath(run)}/redo`, {
+      method: "POST",
+      body: body(data),
+    }),
   createCloudflareRun: (job: AudioJob, requestId: string) =>
     request<TranscriptionRun>(
       `/api/v1/projects/${encodeURIComponent(job.project_id)}/jobs/${job.id}/runs/cloudflare`,

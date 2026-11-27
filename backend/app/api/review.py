@@ -9,7 +9,7 @@ from app.api.projects import approved_user
 from app.schemas.models import SegmentEdit, StrictModel, User
 from app.services.export import export_transcript
 from app.services.review_structure import restructure
-from app.services.review_undo import undo
+from app.services.review_undo import undo, redo
 
 
 class TimingEdit(StrictModel):
@@ -92,6 +92,11 @@ def merge(project_id: str, job_id: UUID, run_id: UUID, payload: MergeInput, requ
 @router.post("/undo")
 def undo_structure(project_id: str, job_id: UUID, run_id: UUID, payload: UndoInput, request: Request, user: User = Depends(approved_user)):
     return undo(request.app.state.review, project_id, str(job_id), str(run_id), payload, user)
+
+
+@router.post("/redo")
+def redo_structure(project_id: str, job_id: UUID, run_id: UUID, payload: UndoInput, request: Request, user: User = Depends(approved_user)):
+    return redo(request.app.state.review, project_id, str(job_id), str(run_id), payload, user)
 
 
 @router.get("/export")

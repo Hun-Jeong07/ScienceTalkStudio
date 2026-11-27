@@ -22,6 +22,7 @@ vi.mock("../services/api", () => ({
     splitSegment: vi.fn(),
     mergeSegments: vi.fn(),
     undoStructure: vi.fn(),
+    redoStructure: vi.fn(),
     downloadRun: vi.fn(),
   },
 }));
@@ -1269,6 +1270,74 @@ it("되돌리기는 이전 반복을 멈추고 복원한 원래 구간을 원본
   await clickRow("첫째 발화");
   await waitFor(() => expect(paused).toBe(false));
   expect(current).toBe(1);
+  act(() => {
+    current = 2.1;
+    fireEvent.timeUpdate(element());
+  });
+  expect(current).toBe(2);
+  expect(paused).toBe(true);
+  expect(api.originalAudio).toHaveBeenCalledTimes(1);
+  expect(api.waveform).toHaveBeenCalledTimes(1);
+});
+
+it("다시 실행은 반복을 멈추고 분할 시각으로 재생하며 원본과 파형을 재사용한다", async () => {
+  const parent = transcript.segments[0];
+  const parts = [
+    { ...parent, id: "child-a", text: "첫째", end_ms: 1500, revision: 3 },
+    { ...parent, id: "child-b", text: " 발화", start_ms: 1500, revision: 3 },
+  ];
+  const restored: Transcript = {
+    ...transcript,
+    structure_revision: 2,
+    structure_redo: {
+      event_id: "undo-event",
+      operation: "SPLIT",
+      can_redo: true,
+      blocked_reason: "",
+      current_segments: [parent],
+      restored_segments: parts,
+    },
+  };
+  vi.mocked(api.redoStructure).mockResolvedValue({
+    transcript: {
+      ...transcript,
+      structure_revision: 3,
+      structure_redo: null,
+      segments: [...parts, ...transcript.segments.slice(1)],
+    },
+    operation_id: "redo-event",
+    selected_segment_id: parts[0].id,
+  });
+  function WorkingEditor() {
+    const [data, setData] = useState(restored);
+    return (
+      <TranscriptEditor
+        transcript={data}
+        setTranscript={setData}
+        context={context}
+        draftScope="redo-media"
+        onClose={() => {}}
+      />
+    );
+  }
+  render(<WorkingEditor />);
+  fireEvent.click(screen.getByRole("checkbox", { name: "구간 반복" }));
+  await waitFor(() => expect(paused).toBe(false));
+  fireEvent.click(screen.getByText("분할·병합 다시 실행"));
+  fireEvent.click(screen.getByRole("button", { name: "분할 다시 실행" }));
+  await waitFor(() =>
+    expect(screen.getByLabelText("전사문")).toHaveValue("첫째"),
+  );
+  expect(current).toBe(0);
+  expect(paused).toBe(true);
+  expect(screen.getByRole("checkbox", { name: "구간 반복" })).not.toBeChecked();
+  fireEvent.click(
+    screen
+      .getByRole("region", { name: "전사문 목록" })
+      .querySelectorAll("button")[1],
+  );
+  await waitFor(() => expect(current).toBe(1.5));
+  expect(paused).toBe(false);
   act(() => {
     current = 2.1;
     fireEvent.timeUpdate(element());

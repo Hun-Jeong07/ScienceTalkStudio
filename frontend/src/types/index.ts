@@ -55,6 +55,7 @@ export interface Transcript {
   structure_revision?: number;
   all_segment_revisions?: Record<string, number>;
   structure_undo?: StructureUndo | null;
+  structure_redo?: StructureRedo | null;
   audio?: OriginalAudioInfo;
   source?: {
     provider: string;
@@ -89,9 +90,11 @@ export interface ReviewEvent {
   created_at: string;
   before: Segment;
   after: Segment;
-  operation?: "SPLIT" | "MERGE" | "UNDO";
+  operation?: "SPLIT" | "MERGE" | "UNDO" | "REDO";
   undo_of_event_id?: string;
   undo_of_operation?: "SPLIT" | "MERGE";
+  redo_of_event_id?: string;
+  redo_of_operation?: "SPLIT" | "MERGE";
   before_segments?: Segment[];
   after_segments?: Segment[];
   after_structure_revision?: number;
@@ -99,7 +102,7 @@ export interface ReviewEvent {
 export type StructureAction =
   | { kind: "split"; text_offset: number; split_ms: number | null }
   | { kind: "merge"; separator: "" | " " | "\n"; speaker: string }
-  | { kind: "undo"; event_id: string };
+  | { kind: "undo" | "redo"; event_id: string };
 export interface StructureUndo {
   event_id: string | null;
   operation: "SPLIT" | "MERGE" | null;
@@ -114,6 +117,9 @@ export interface StructureUndo {
     "id" | "text" | "speaker" | "start_ms" | "end_ms" | "status" | "revision"
   >[];
 }
+export type StructureRedo = Omit<StructureUndo, "can_undo"> & {
+  can_redo: boolean;
+};
 export interface StructureResult {
   transcript: Transcript;
   selected_segment_id: string;
