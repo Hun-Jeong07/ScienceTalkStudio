@@ -13,6 +13,7 @@ import { draftChanged, validDraftTiming } from "../services/review-draft";
 import OriginalAudio, { type AudioPlayback } from "./OriginalAudio";
 import SegmentStructureControls from "./SegmentStructureControls";
 import AudioCoveragePanel from "./AudioCoveragePanel";
+import { manualAdditionKey } from "../services/manual-addition";
 import StructureUndoControl, {
   StructureRedoControl,
 } from "./StructureUndoControl";
@@ -197,7 +198,18 @@ function EditPanel({
           {time(segment.start_ms)}–{time(segment.end_ms)}
         </span>
       </div>
-      <h3>{context ? "제공자 원문" : "전사 후보"}</h3>
+      <h3>
+        {segment.manually_added
+          ? segment.candidates.length
+            ? "제공자 원문 · 직접 추가 포함"
+            : "연구자 직접 추가"
+          : context
+            ? "제공자 원문"
+            : "전사 후보"}
+      </h3>
+      {segment.manually_added && !segment.candidates.length && (
+        <p className="muted">제공자 원문이 없는 직접 추가 발화입니다.</p>
+      )}
       <div className="candidates">
         {segment.candidates.map((c, i) => (
           <div className="candidate" key={c.provider}>
@@ -446,45 +458,53 @@ function RunHistory({
           {event.operation ? (
             <>
               <p>
-                {event.operation === "REDO"
-                  ? event.redo_of_operation === "SPLIT"
-                    ? "분할 다시 실행"
-                    : "병합 다시 실행"
-                  : event.operation === "UNDO"
-                    ? event.undo_of_operation === "SPLIT"
-                      ? "분할 되돌리기"
-                      : "병합 되돌리기"
-                    : event.operation === "SPLIT"
-                      ? "발화 분할"
-                      : "발화 병합"}{" "}
+                {event.operation === "INSERT"
+                  ? "발화 직접 추가"
+                  : event.operation === "REDO" &&
+                      event.redo_of_operation === "INSERT"
+                    ? "발화 추가 다시 실행"
+                    : event.operation === "UNDO" &&
+                        event.undo_of_operation === "INSERT"
+                      ? "발화 추가 되돌리기"
+                      : event.operation === "REDO"
+                        ? event.redo_of_operation === "SPLIT"
+                          ? "분할 다시 실행"
+                          : "병합 다시 실행"
+                        : event.operation === "UNDO"
+                          ? event.undo_of_operation === "SPLIT"
+                            ? "분할 되돌리기"
+                            : "병합 되돌리기"
+                          : event.operation === "SPLIT"
+                            ? "발화 분할"
+                            : "발화 병합"}{" "}
                 · 구성 v{event.after_structure_revision}
               </p>
               <p>
                 이전:{" "}
                 {event.before_segments
                   ?.map((s) => `${s.speaker} · ${s.text}`)
-                  .join(" | ")}
+                  .join(" | ") || "없음"}
               </p>
               <p>
                 이후:{" "}
                 {event.after_segments
                   ?.map((s) => `${s.speaker} · ${s.text}`)
-                  .join(" | ")}
+                  .join(" | ") || "없음"}
               </p>
             </>
           ) : (
             <>
               <p>
-                {event.segment_id} · v{event.before.revision} → v
-                {event.after.revision}
+                {event.segment_id} · v{event.before?.revision} → v
+                {event.after?.revision}
               </p>
               <p>
-                이전: {event.before.speaker} · {event.before.text} ·{" "}
-                {event.before.status}
+                이전: {event.before?.speaker} · {event.before?.text} ·{" "}
+                {event.before?.status}
               </p>
               <p>
-                이후: {event.after.speaker} · {event.after.text} ·{" "}
-                {event.after.status}
+                이후: {event.after?.speaker} · {event.after?.text} ·{" "}
+                {event.after?.status}
               </p>
             </>
           )}
@@ -587,7 +607,13 @@ export default function TranscriptEditor({
     format: string;
   } | null>(null);
   async function changeStructure(action: StructureAction) {
-    if (!context || !segment || !writable || structureLock.current) return;
+    if (
+      !context ||
+      ((action.kind === "split" || action.kind === "merge") && !segment) ||
+      !writable ||
+      structureLock.current
+    )
+      return;
     for (const s of latest.current.segments) {
       let dirty = dirtyIds.has(s.id);
       try {
@@ -605,12 +631,14 @@ export default function TranscriptEditor({
             ? action.kind === "redo"
               ? "저장하지 않은 초안이 있습니다. 저장 후 다시 실행하세요."
               : "저장하지 않은 초안이 있습니다. 저장 후 되돌리세요."
-            : "저장하지 않은 초안이 있습니다. 저장 후 분할·병합하세요.",
+            : action.kind === "insert"
+              ? "저장하지 않은 초안이 있습니다. 저장 후 발화를 추가하세요."
+              : "저장하지 않은 초안이 있습니다. 저장 후 분할·병합하세요.",
         );
     }
     const next =
       latest.current.segments[
-        latest.current.segments.findIndex((s) => s.id === segment.id) + 1
+        latest.current.segments.findIndex((s) => s.id === segment?.id) + 1
       ];
     if (action.kind === "merge" && !next)
       throw new Error("다음 발화가 없습니다.");
@@ -619,25 +647,33 @@ export default function TranscriptEditor({
       action.kind === "split"
         ? {
             ...common,
-            segment_id: segment.id,
-            revision: segment.revision,
+            segment_id: segment!.id,
+            revision: segment!.revision,
             text_offset: action.text_offset,
             split_ms: action.split_ms,
           }
         : action.kind === "merge"
           ? {
               ...common,
-              left_id: segment.id,
+              left_id: segment!.id,
               right_id: next!.id,
-              left_revision: segment.revision,
+              left_revision: segment!.revision,
               right_revision: next!.revision,
               separator: action.separator,
               speaker: action.speaker,
             }
-          : { ...common, target_event_id: action.event_id };
+          : action.kind === "insert"
+            ? { ...action.data }
+            : { ...common, target_event_id: action.event_id };
     const key = JSON.stringify({ kind: action.kind, ...data });
     if (pendingStructure.current.key !== key)
-      pendingStructure.current = { key, id: crypto.randomUUID() };
+      pendingStructure.current = {
+        key,
+        id:
+          action.kind === "insert"
+            ? action.data.request_id
+            : crypto.randomUUID(),
+      };
     structureLock.current = true;
     setStructureBusy(true);
     setError("");
@@ -654,12 +690,22 @@ export default function TranscriptEditor({
                 ...data,
                 request_id: pendingStructure.current.id,
               } as Parameters<typeof api.mergeSegments>[1])
-            : await (
-                action.kind === "redo" ? api.redoStructure : api.undoStructure
-              )(context, {
-                ...data,
-                request_id: pendingStructure.current.id,
-              } as Parameters<typeof api.undoStructure>[1]);
+            : action.kind === "insert"
+              ? await api.insertSegment(context, {
+                  ...data,
+                  request_id: pendingStructure.current.id,
+                } as Parameters<typeof api.insertSegment>[1])
+              : await (
+                  action.kind === "redo" ? api.redoStructure : api.undoStructure
+                )(context, {
+                  ...data,
+                  request_id: pendingStructure.current.id,
+                } as Parameters<typeof api.undoStructure>[1]);
+      if (action.kind === "insert") {
+        try {
+          localStorage.removeItem(manualAdditionKey(draftScope));
+        } catch {}
+      }
       latest.current = result.transcript;
       setTranscript(result.transcript);
       setSelected(result.selected_segment_id);
@@ -810,8 +856,14 @@ export default function TranscriptEditor({
           key={`coverage:${context.project_id}:${context.job_id}:${context.run_id}:${transcript.structure_revision || 0}:${transcript.segments.reduce((sum, s) => sum + s.revision, 0)}`}
           context={context}
           transcript={transcript}
+          draftScope={draftScope}
           disabled={structureBusy || dirtyIds.size > 0}
           onPlay={(range) => audioPlayback.current?.playRange(range)}
+          onAdd={
+            writable
+              ? (data) => changeStructure({ kind: "insert", data })
+              : undefined
+          }
         />
       )}
       {context && (
@@ -1010,7 +1062,9 @@ export default function TranscriptEditor({
                           ? "검토 필요"
                           : s.agreement === "SINGLE_PROVIDER"
                             ? "미확인"
-                            : "AI 합의"}
+                            : s.agreement === "HUMAN_ADDED"
+                              ? "직접 추가"
+                              : "AI 합의"}
                   </span>
                 </div>
                 <p>{s.text}</p>

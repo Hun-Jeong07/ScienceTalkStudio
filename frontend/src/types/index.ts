@@ -1,3 +1,5 @@
+import type { ManualAddition } from "../services/manual-addition";
+
 export interface Project {
   id: string;
   title: string;
@@ -35,7 +37,8 @@ export interface Segment {
   text: string;
   original_text: string;
   candidates: { provider: string; text: string }[];
-  agreement: "AGREED" | "DISAGREEMENT" | "SINGLE_PROVIDER";
+  agreement: "AGREED" | "DISAGREEMENT" | "SINGLE_PROVIDER" | "HUMAN_ADDED";
+  manually_added?: boolean;
   status: "NEEDS_REVIEW" | "REVIEWED" | "UNRESOLVED";
   revision: number;
   reviewed_by: string | null;
@@ -88,13 +91,13 @@ export interface ReviewEvent {
   editor_name: string;
   editor_uid: string;
   created_at: string;
-  before: Segment;
-  after: Segment;
-  operation?: "SPLIT" | "MERGE" | "UNDO" | "REDO";
+  before: Segment | null;
+  after: Segment | null;
+  operation?: "SPLIT" | "MERGE" | "INSERT" | "UNDO" | "REDO";
   undo_of_event_id?: string;
-  undo_of_operation?: "SPLIT" | "MERGE";
+  undo_of_operation?: "SPLIT" | "MERGE" | "INSERT";
   redo_of_event_id?: string;
-  redo_of_operation?: "SPLIT" | "MERGE";
+  redo_of_operation?: "SPLIT" | "MERGE" | "INSERT";
   before_segments?: Segment[];
   after_segments?: Segment[];
   after_structure_revision?: number;
@@ -102,10 +105,11 @@ export interface ReviewEvent {
 export type StructureAction =
   | { kind: "split"; text_offset: number; split_ms: number | null }
   | { kind: "merge"; separator: "" | " " | "\n"; speaker: string }
-  | { kind: "undo" | "redo"; event_id: string };
+  | { kind: "undo" | "redo"; event_id: string }
+  | { kind: "insert"; data: ManualAddition };
 export interface StructureUndo {
   event_id: string | null;
-  operation: "SPLIT" | "MERGE" | null;
+  operation: "SPLIT" | "MERGE" | "INSERT" | null;
   can_undo: boolean;
   blocked_reason: string;
   current_segments: Pick<

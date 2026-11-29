@@ -188,6 +188,25 @@ def test_auth_approval_firestore_projects_and_isolation(tmp_path):
     assert newest.post(review+"/coverage",headers=outsider,json={}).json()==coverage.json()
     assert newest.get(review,headers=researcher).json()==before_coverage
     assert newest.get(review+"/history",headers=researcher).json()==history_before
+    addition={"request_id":str(uuid4()),"structure_revision":before_coverage["structure_revision"],
+              "segment_revisions":{s["id"]:s["revision"] for s in before_coverage["segments"]},
+              "text":"  직접 추가 검증  ","speaker":"수동 화자","start_ms":850,"end_ms":990}
+    assert newest.post(review+"/insert",headers=outsider,json=addition).status_code==404
+    inserted=newest.post(review+"/insert",headers=researcher,json=addition)
+    assert inserted.status_code==200,inserted.text
+    inserted=inserted.json()
+    assert newest.post(review+"/insert",headers=researcher,json=addition).json()==inserted
+    manual=next(s for s in inserted["transcript"]["segments"] if s.get("manually_added"))
+    assert manual["source_segment_ids"]==[] and manual["original_text"]=="" and manual["status"]=="NEEDS_REVIEW"
+    assert TestClient(create_app(settings)).get(review,headers=researcher).json()==inserted["transcript"]
+    remove={"request_id":str(uuid4()),"structure_revision":inserted["transcript"]["structure_revision"],"target_event_id":inserted["operation_id"]}
+    removed=newest.post(review+"/undo",headers=researcher,json=remove)
+    assert removed.status_code==200,removed.text
+    assert removed.json()["transcript"]["segments"]==before_coverage["segments"]
+    replay={"request_id":str(uuid4()),"structure_revision":removed.json()["transcript"]["structure_revision"],"target_event_id":removed.json()["operation_id"]}
+    reapplied=newest.post(review+"/redo",headers=researcher,json=replay)
+    assert reapplied.status_code==200,reapplied.text
+    assert next(s for s in reapplied.json()["transcript"]["segments"] if s["id"]==manual["id"])["revision"]==3
     assert client.get("/api/v1/me",headers={"Authorization":"Bearer mock-admin"}).status_code == 401
     assert client.patch(f"/api/v1/admin/users/{uid}",json={"role":"pending"},headers=admin).status_code == 200
     assert client.get(f"/api/v1/projects/{pid}",headers=researcher).status_code == 403
@@ -200,3 +219,4 @@ def test_auth_approval_firestore_projects_and_isolation(tmp_path):
     assert newest.post(review+"/undo",headers=researcher,json=undo_split).status_code==403
     assert newest.post(review+"/redo",headers=researcher,json=redo_payload).status_code==403
     assert newest.post(review+"/coverage",headers=researcher,json={}).status_code==403
+    assert newest.post(review+"/insert",headers=researcher,json=addition).status_code==403

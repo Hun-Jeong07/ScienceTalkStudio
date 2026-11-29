@@ -32,21 +32,30 @@ function StructureActionControl({
         : "분할·병합 후 대상 발화가 변경되어 되돌릴 수 없습니다."
       : "");
   const action = redo ? "다시 실행" : "되돌리기";
-  const label = redo
-    ? candidate?.operation === "SPLIT"
-      ? "분할 다시 실행"
-      : "병합 다시 실행"
-    : candidate?.operation === "SPLIT"
-      ? "마지막 분할 되돌리기"
-      : "마지막 병합 되돌리기";
+  const label =
+    candidate?.operation === "INSERT"
+      ? redo
+        ? "추가한 발화 다시 실행"
+        : "추가한 발화 되돌리기"
+      : redo
+        ? candidate?.operation === "SPLIT"
+          ? "분할 다시 실행"
+          : "병합 다시 실행"
+        : candidate?.operation === "SPLIT"
+          ? "마지막 분할 되돌리기"
+          : "마지막 병합 되돌리기";
   return (
     <details className="structure-undo settings-card">
-      <summary>분할·병합 {action}</summary>
+      <summary>
+        {candidate?.operation === "INSERT" ? "발화 추가" : "분할·병합"} {action}
+      </summary>
       {candidate?.event_id ? (
         <>
           <p>
-            발화 {candidate.restored_segments.length}개를 복원합니다. 이후
-            수정이 있으면 실행할 수 없습니다.
+            {candidate.restored_segments.length
+              ? `발화 ${candidate.restored_segments.length}개를 복원합니다.`
+              : "직접 추가한 발화를 목록에서 제외합니다."}{" "}
+            이후 수정이 있으면 실행할 수 없습니다.
           </p>
           <div className="structure-preview" aria-label={`${action} 미리보기`}>
             {candidate.restored_segments.map((s) => (

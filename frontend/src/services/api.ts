@@ -20,6 +20,7 @@ import type {
 import { getToken } from "./auth-token";
 import type { ComparisonReport, EvaluationResult } from "../types/validation";
 import type { AudioCoverage } from "../types/audio-coverage";
+import type { ManualAddition } from "./manual-addition";
 const base = (import.meta.env.VITE_API_BASE_URL || "").replace(/\/$/, "");
 export class ApiError extends Error {
   constructor(
@@ -150,6 +151,11 @@ export const api = {
       method: "POST",
       body: body({ threshold_db: threshold }),
       signal,
+    }),
+  insertSegment: (run: ReviewContext, data: ManualAddition) =>
+    request<StructureResult>(`${reviewPath(run)}/insert`, {
+      method: "POST",
+      body: body(data),
     }),
   undoStructure: (
     run: ReviewContext,

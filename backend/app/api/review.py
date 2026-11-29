@@ -1,4 +1,4 @@
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request
@@ -11,6 +11,7 @@ from app.services.export import export_transcript
 from app.services.review_structure import restructure
 from app.services.review_undo import undo, redo
 from app.services.audio_coverage import coverage
+from app.services.review_insert import insert
 
 
 class TimingEdit(StrictModel):
@@ -36,6 +37,25 @@ class StructureInput(StrictModel):
 
 class CoverageInput(StrictModel):
     threshold_db: Literal[-45, -35, -25] = -35
+
+
+class InsertInput(StructureInput):
+    segment_revisions: dict[Annotated[str, Field(min_length=1, max_length=150, pattern=r"^[A-Za-z0-9:_-]+$")], Annotated[int, Field(ge=1, strict=True)]] = Field(max_length=5000)
+    text: str = Field(min_length=1, max_length=5000)
+    speaker: str = Field(min_length=1, max_length=30)
+    start_ms: int = Field(ge=0, strict=True)
+    end_ms: int = Field(gt=0, strict=True)
+
+    @field_validator("text", "speaker")
+    @classmethod
+    def not_blank(cls, value, info):
+        if not value.strip(): raise ValueError("발화와 화자를 입력하세요.")
+        return value.strip() if info.field_name == "speaker" else value
+
+    @model_validator(mode="after")
+    def ordered(self):
+        if self.end_ms <= self.start_ms: raise ValueError("종료 시각은 시작보다 커야 합니다.")
+        return self
 
 
 class SplitInput(StructureInput):
@@ -102,6 +122,11 @@ def undo_structure(project_id: str, job_id: UUID, run_id: UUID, payload: UndoInp
 @router.post("/redo")
 def redo_structure(project_id: str, job_id: UUID, run_id: UUID, payload: UndoInput, request: Request, user: User = Depends(approved_user)):
     return redo(request.app.state.review, project_id, str(job_id), str(run_id), payload, user)
+
+
+@router.post("/insert")
+def insert_segment(project_id: str, job_id: UUID, run_id: UUID, payload: InsertInput, request: Request, user: User = Depends(approved_user)):
+    return insert(request.app.state.review, project_id, str(job_id), str(run_id), payload, user)
 
 
 @router.post("/coverage")

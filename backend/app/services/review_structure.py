@@ -17,21 +17,21 @@ def valid_time(segment):
 def created_segment(run, parents, originals, request_id, index, text, start, end, speaker, operation, order_key, user):
     roots = {root for parent in parents for root in parent["source_segment_ids"]}
     source = [s for s in originals if s["id"] in roots]
-    if not source or len(source) > 100 or len(order_key) > 64 or len(text) > 5000:
+    if (not source and not all(s.get("manually_added") for s in parents)) or len(source) > 100 or len(order_key) > 64 or len(text) > 5000:
         raise HTTPException(422, "새 발화가 너무 큽니다. 더 작은 범위로 나누세요.")
-    known = all(valid_time(s) for s in source)
+    known = bool(source) and all(valid_time(s) for s in source)
     part = {"id": "edit-" + str(uuid5(NAMESPACE_URL, f"review:{run['id']}:{request_id}:{index}")),
             "text": text, "speaker": speaker, "start_ms": start, "end_ms": end,
             "timestamp_source": "researcher" if start is not None else "unknown",
             "original_start_ms": min(s["start_ms"] for s in source) if known else None,
             "original_end_ms": max(s["end_ms"] for s in source) if known else None,
-            "original_timestamp_source": source[0]["timestamp_source"] if len({s["timestamp_source"] for s in source}) == 1 else "mixed",
+            "original_timestamp_source": source[0]["timestamp_source"] if len({s["timestamp_source"] for s in source}) == 1 else "mixed" if source else "unknown",
             "original_text": "\n".join(s["original_text"] for s in source),
             "source_segment_ids": [s["id"] for s in source],
             "source_segments": [{"id": s["id"], "text": s["original_text"], "start_ms": s["start_ms"], "end_ms": s["end_ms"], "timestamp_source": s["timestamp_source"]} for s in source],
             "parent_ids": [s["id"] for s in parents], "order_key": order_key,
             "candidates": [{"provider": f"Cloudflare Whisper · {s['id']}", "text": s["original_text"]} for s in source],
-            "agreement": "SINGLE_PROVIDER", "status": "NEEDS_REVIEW", "revision": 1, "active": True,
+            "agreement": "SINGLE_PROVIDER" if source else "HUMAN_ADDED", "manually_added": any(s.get("manually_added", False) for s in parents), "status": "NEEDS_REVIEW", "revision": 1, "active": True,
             "reviewed_by": None, "modified_by": user.uid, "updated_at": now(), "reasons": [f"MANUAL_{operation}"]}
     if len(json.dumps(part, ensure_ascii=False).encode()) > 150_000:
         raise HTTPException(422, "원본 참조가 너무 큽니다. 더 작은 범위를 선택하세요.")
@@ -76,7 +76,12 @@ def restructure(review, project_id, job_id, run_id, payload, user, operation):
                 if payload.split_ms is not None:
                     raise HTTPException(422, "시간 미상 발화는 먼저 시작·종료를 지정하거나 시각 없이 분할하세요.")
                 times = [(None, None), (None, None)]
-            after = [created_segment(run, before, originals, request_id, i, chunk, *times[i], parent["speaker"], operation, parent["order_key"] + [i], user)
+            keys = [parent["order_key"] + [i] for i in range(2)]
+            position = next(i for i, s in enumerate(active) if s["id"] == parent["id"])
+            if position + 1 < len(active) and keys[1] >= active[position + 1]["order_key"]:
+                from app.services.review_insert import between
+                keys = [parent["order_key"], between(parent["order_key"], active[position + 1]["order_key"])]
+            after = [created_segment(run, before, originals, request_id, i, chunk, *times[i], parent["speaker"], operation, keys[i], user)
                      for i, chunk in enumerate([text[:offset], text[offset:]])]
         else:
             left, right = before

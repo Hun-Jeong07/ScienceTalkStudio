@@ -136,9 +136,9 @@ class ReviewRepository:
                 self.repo.write(data)
             return deepcopy(result)
 
-    def restructure(self, run, bases, before, after, expected_revision, request_id, fingerprint, operation, user, undo_stack=None):
+    def restructure(self, run, bases, before, after, expected_revision, request_id, fingerprint, operation, user, undo_stack=None, guards=None):
         source_hash = run["providers"]["cloudflare"]["result_sha256"]
-        affected = list(dict.fromkeys([s["id"] for s in before + after]))
+        affected = list(dict.fromkeys([s["id"] for s in before + after + (guards or [])]))
 
         def change(metadata, saved, previous):
             revision = metadata.get("revision", 0)
@@ -154,7 +154,7 @@ class ReviewRepository:
                 raise HTTPException(409, "다른 창에서 발화 구성이 바뀌었습니다. 저장본을 다시 불러오세요.")
             if metadata.get("forward_operations", revision) >= 200:
                 raise HTTPException(422, "이 실행의 분할·병합 200회 한도에 도달했습니다.")
-            for segment in before:
+            for segment in before + (guards or []):
                 current = self.current(bases[segment["id"]], saved.get(segment["id"]), source_hash)
                 if not current.get("active", True) or current["revision"] != segment["revision"]:
                     raise HTTPException(409, "발화가 수정되었습니다. 저장본을 다시 불러오세요.")
@@ -165,10 +165,10 @@ class ReviewRepository:
                                   "revision": s["revision"] + 1, "replaced_by": [a["id"] for a in after],
                                   "updated_at": timestamp, "modified_by": user.uid, "source_result_sha256": source_hash} for s in before}
             created = {s["id"]: {**s, "created_base": deepcopy(s), "active": True, "source_result_sha256": source_hash} for s in after}
-            event = {"id": request_id, "operation": operation, "segment_id": before[0]["id"],
+            event = {"id": request_id, "operation": operation, "segment_id": (before or after)[0]["id"],
                      "editor_uid": user.uid, "editor_name": user.display_name, "created_at": timestamp,
                      "fingerprint": fingerprint, "source_result_sha256": source_hash,
-                     "before": before[0], "after": after[0], "before_segments": before, "after_segments": after,
+                     "before": before[0] if before else None, "after": after[0], "before_segments": before, "after_segments": after,
                      "before_structure_revision": revision, "after_structure_revision": revision + 1}
             import json
             if len(json.dumps(event, ensure_ascii=False).encode()) > 700_000:
@@ -187,7 +187,8 @@ class ReviewRepository:
             def commit(transaction):
                 metadata = self.structure_ref(run).get(transaction=transaction).to_dict() or {}
                 previous = self.collection(run, "edits").document(request_id).get(transaction=transaction).to_dict()
-                saved = {key: self.collection(run, "segments").document(key).get(transaction=transaction).to_dict() for key in affected}
+                refs = [self.collection(run, "segments").document(key) for key in dict.fromkeys(affected)]
+                saved = {doc.id: doc.to_dict() for doc in self.repo.db.get_all(refs, transaction=transaction)}
                 changed = change(metadata, saved, previous)
                 if changed:
                     metadata, segments, event = changed
@@ -254,9 +255,9 @@ class ReviewRepository:
                         entry["after_revisions"][old["id"]] = new["revision"]
             event = {"id": request_id, "operation": direction, reference: target["id"],
                      direction.lower() + "_of_operation": operation_kind(target),
-                     "segment_id": before[0]["id"], "editor_uid": user.uid, "editor_name": user.display_name,
+                     "segment_id": (before or restored)[0]["id"], "editor_uid": user.uid, "editor_name": user.display_name,
                      "created_at": timestamp, "fingerprint": fingerprint, "source_result_sha256": source_hash,
-                     "before": before[0], "after": restored[0], "before_segments": before, "after_segments": restored,
+                     "before": before[0] if before else None, "after": restored[0] if restored else None, "before_segments": before, "after_segments": restored,
                      "before_structure_revision": revision, "after_structure_revision": revision + 1}
             import json
             if len(json.dumps(event, ensure_ascii=False).encode()) > 700_000:

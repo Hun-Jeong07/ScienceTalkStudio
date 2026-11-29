@@ -1732,6 +1732,17 @@ select {
   cursor: pointer;
   font-weight: 600;
 }
+.manual-addition {
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+.manual-addition fieldset {
+  border: 0;
+  padding: 0;
+  margin: 0 0 12px;
+  min-width: 0;
+}
 .coverage-actions {
   display: flex;
   gap: 12px;

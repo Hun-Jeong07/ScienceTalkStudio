@@ -24,6 +24,7 @@ vi.mock("../services/api", () => ({
     undoStructure: vi.fn(),
     redoStructure: vi.fn(),
     audioCoverage: vi.fn(),
+    insertSegment: vi.fn(),
     downloadRun: vi.fn(),
   },
 }));
@@ -1381,6 +1382,95 @@ it("공백 후보는 기존 반복을 끄고 해당 원본 범위만 재생하�
   await waitFor(() => expect(current).toBe(3));
   expect(screen.getByRole("checkbox", { name: "구간 반복" })).not.toBeChecked();
   expect(screen.getByLabelText("전사문")).toHaveValue("첫째 발화");
+  act(() => {
+    current = 4.6;
+    fireEvent.timeUpdate(element());
+  });
+  expect(current).toBe(4.5);
+  expect(paused).toBe(true);
+  expect(api.originalAudio).toHaveBeenCalledTimes(1);
+  expect(api.waveform).toHaveBeenCalledTimes(1);
+});
+
+it("후보 듣기 뒤 추가한 발화도 원본 재다운로드 없이 해당 시각으로 재생한다", async () => {
+  const manual = {
+    ...transcript.segments[0],
+    id: "manual",
+    text: "빠진 발화",
+    original_text: "",
+    candidates: [],
+    start_ms: 3000,
+    end_ms: 4500,
+    agreement: "HUMAN_ADDED" as const,
+    manually_added: true,
+    source_segment_ids: [],
+  };
+  vi.mocked(api.audioCoverage).mockResolvedValue({
+    version: 1,
+    method: "rms_sound_intervals",
+    source_sha256: transcript.source!.source_sha256,
+    result_sha256: "source-result",
+    threshold_db: -35,
+    window_ms: 20,
+    minimum_silence_ms: 400,
+    minimum_gap_ms: 300,
+    duration_ms: 10000,
+    structure_revision: 0,
+    segment_revisions: { s1: 1, s2: 1, s3: 1 },
+    sound_interval_count: 2,
+    unknown_time_count: 1,
+    empty_text_count: 0,
+    candidate_count: 1,
+    candidate_duration_ms: 1500,
+    candidates: [{ start_ms: 3000, end_ms: 4500 }],
+    truncated: false,
+  });
+  vi.mocked(api.insertSegment).mockResolvedValue({
+    transcript: {
+      ...transcript,
+      structure_revision: 1,
+      segments: [
+        transcript.segments[0],
+        manual,
+        ...transcript.segments.slice(1),
+      ],
+    },
+    selected_segment_id: "manual",
+    operation_id: "insert",
+  });
+  function WorkingEditor() {
+    const [data, setData] = useState(transcript);
+    return (
+      <TranscriptEditor
+        transcript={data}
+        setTranscript={setData}
+        context={context}
+        draftScope="insert-media"
+        onClose={() => {}}
+      />
+    );
+  }
+  render(<WorkingEditor />);
+  fireEvent.click(screen.getByText("음성 공백 확인"));
+  fireEvent.click(screen.getByRole("button", { name: "공백 후보 분석" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "0:03.0–0:04.5 공백 후보 듣기" }),
+  );
+  await waitFor(() => expect(current).toBe(3));
+  fireEvent.click(
+    screen.getByRole("button", { name: "0:03.0–0:04.5 발화 추가" }),
+  );
+  fireEvent.change(screen.getByLabelText("추가 발화"), {
+    target: { value: "빠진 발화" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "발화 추가 저장" }));
+  await waitFor(() =>
+    expect(screen.getByLabelText("전사문")).toHaveValue("빠진 발화"),
+  );
+  expect(paused).toBe(true);
+  expect(current).toBe(0);
+  await clickRow("빠진 발화");
+  await waitFor(() => expect(current).toBe(3));
   act(() => {
     current = 4.6;
     fireEvent.timeUpdate(element());

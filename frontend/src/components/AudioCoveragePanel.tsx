@@ -2,6 +2,10 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "../services/api";
 import type { ReviewContext, Transcript } from "../types";
 import type { AudioCoverage } from "../types/audio-coverage";
+import ManualAdditionForm, {
+  type ManualAdditionHandle,
+} from "./ManualAdditionForm";
+import type { ManualAddition } from "../services/manual-addition";
 
 const stamp = (ms: number) =>
   `${Math.floor(ms / 60000)}:${((ms / 1000) % 60).toFixed(1).padStart(4, "0")}`;
@@ -11,11 +15,15 @@ export default function AudioCoveragePanel({
   transcript,
   disabled,
   onPlay,
+  draftScope = `${context.project_id}:${context.job_id}:${context.run_id}`,
+  onAdd,
 }: {
   context: ReviewContext;
   transcript: Transcript;
   disabled: boolean;
   onPlay: (range: { start_ms: number; end_ms: number }) => void;
+  draftScope?: string;
+  onAdd?: (data: ManualAddition) => Promise<void>;
 }) {
   const [threshold, setThreshold] =
     useState<AudioCoverage["threshold_db"]>(-35);
@@ -24,6 +32,7 @@ export default function AudioCoveragePanel({
   const [error, setError] = useState("");
   const [limit, setLimit] = useState(10);
   const controller = useRef<AbortController | null>(null);
+  const addition = useRef<ManualAdditionHandle>(null);
   useEffect(() => () => controller.current?.abort(), []);
 
   async function analyze() {
@@ -99,6 +108,15 @@ export default function AudioCoveragePanel({
           {busy ? "분석 중…" : "공백 후보 분석"}
         </button>
       </div>
+      {onAdd && (
+        <button
+          className="button secondary"
+          disabled={busy || disabled}
+          onClick={() => addition.current?.begin()}
+        >
+          발화 직접 추가
+        </button>
+      )}
       {disabled && (
         <p className="muted">
           초안 저장과 진행 중인 작업을 마친 뒤 분석하세요.
@@ -127,15 +145,29 @@ export default function AudioCoveragePanel({
           )}
           <div className="coverage-candidates">
             {result.candidates.slice(0, limit).map((gap) => (
-              <button
+              <div
                 key={`${gap.start_ms}:${gap.end_ms}`}
-                className="button secondary"
-                disabled={disabled}
-                onClick={() => onPlay(gap)}
-                aria-label={`${stamp(gap.start_ms)}–${stamp(gap.end_ms)} 공백 후보 듣기`}
+                className="coverage-actions"
               >
-                {stamp(gap.start_ms)}–{stamp(gap.end_ms)} · 듣기
-              </button>
+                <button
+                  className="button secondary"
+                  disabled={disabled}
+                  onClick={() => onPlay(gap)}
+                  aria-label={`${stamp(gap.start_ms)}–${stamp(gap.end_ms)} 공백 후보 듣기`}
+                >
+                  {stamp(gap.start_ms)}–{stamp(gap.end_ms)} · 듣기
+                </button>
+                {onAdd && (
+                  <button
+                    className="button secondary"
+                    disabled={disabled}
+                    onClick={() => addition.current?.begin(gap)}
+                    aria-label={`${stamp(gap.start_ms)}–${stamp(gap.end_ms)} 발화 추가`}
+                  >
+                    발화 추가
+                  </button>
+                )}
+              </div>
             ))}
           </div>
           {limit < result.candidates.length && (
@@ -152,6 +184,16 @@ export default function AudioCoveragePanel({
             </p>
           )}
         </>
+      )}
+      {onAdd && (
+        <ManualAdditionForm
+          ref={addition}
+          transcript={transcript}
+          draftScope={draftScope}
+          disabled={disabled}
+          onSave={onAdd}
+          onPlay={onPlay}
+        />
       )}
     </details>
   );
