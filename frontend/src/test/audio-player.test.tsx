@@ -1280,7 +1280,7 @@ it("되돌리기는 이전 반복을 멈추고 복원한 원래 구간을 원본
   expect(api.waveform).toHaveBeenCalledTimes(1);
 });
 
-it("다시 실행은 반복을 멈추고 분할 시각으로 재생하며 원본과 파형을 재사용한다", async () => {
+it("다시 실행 단축키는 반복을 멈추고 분할 시각으로 재생하며 원본과 파형을 재사용한다", async () => {
   const parent = transcript.segments[0];
   const parts = [
     { ...parent, id: "child-a", text: "첫째", end_ms: 1500, revision: 3 },
@@ -1323,8 +1323,10 @@ it("다시 실행은 반복을 멈추고 분할 시각으로 재생하며 원본
   render(<WorkingEditor />);
   fireEvent.click(screen.getByRole("checkbox", { name: "구간 반복" }));
   await waitFor(() => expect(paused).toBe(false));
-  fireEvent.click(screen.getByText("분할·병합 다시 실행"));
-  fireEvent.click(screen.getByRole("button", { name: "분할 다시 실행" }));
+  fireEvent.keyDown(screen.getByRole("region", { name: "전사 편집기" }), {
+    key: "y",
+    ctrlKey: true,
+  });
   await waitFor(() =>
     expect(screen.getByLabelText("전사문")).toHaveValue("첫째"),
   );

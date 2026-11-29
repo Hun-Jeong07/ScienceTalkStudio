@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { Segment, StructureUndo, StructureRedo } from "../types";
+import { structureCandidateChanged } from "../services/structure-shortcuts";
 
 type SharedProps = {
   segments: Segment[];
@@ -20,10 +21,7 @@ function StructureActionControl({
   canApply: boolean;
 } & SharedProps) {
   const [error, setError] = useState("");
-  const changed = !!candidate?.current_segments.some(
-    (s) =>
-      segments.find((current) => current.id === s.id)?.revision !== s.revision,
-  );
+  const changed = structureCandidateChanged(candidate, segments);
   const reason =
     candidate?.blocked_reason ||
     (changed
@@ -62,6 +60,11 @@ function StructureActionControl({
           )}
           <button
             className="button secondary"
+            aria-keyshortcuts={
+              redo
+                ? "Control+Shift+Z Meta+Shift+Z Control+Y"
+                : "Control+Z Meta+Z"
+            }
             disabled={disabled || !canApply || changed}
             onClick={async () => {
               setError("");
