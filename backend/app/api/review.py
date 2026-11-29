@@ -10,6 +10,7 @@ from app.schemas.models import SegmentEdit, StrictModel, User
 from app.services.export import export_transcript
 from app.services.review_structure import restructure
 from app.services.review_undo import undo, redo
+from app.services.audio_coverage import coverage
 
 
 class TimingEdit(StrictModel):
@@ -31,6 +32,10 @@ class ReviewEdit(SegmentEdit):
 class StructureInput(StrictModel):
     request_id: UUID
     structure_revision: int = Field(ge=0, strict=True)
+
+
+class CoverageInput(StrictModel):
+    threshold_db: Literal[-45, -35, -25] = -35
 
 
 class SplitInput(StructureInput):
@@ -97,6 +102,11 @@ def undo_structure(project_id: str, job_id: UUID, run_id: UUID, payload: UndoInp
 @router.post("/redo")
 def redo_structure(project_id: str, job_id: UUID, run_id: UUID, payload: UndoInput, request: Request, user: User = Depends(approved_user)):
     return redo(request.app.state.review, project_id, str(job_id), str(run_id), payload, user)
+
+
+@router.post("/coverage")
+def audio_coverage(project_id: str, job_id: UUID, run_id: UUID, payload: CoverageInput, request: Request, user: User = Depends(approved_user)):
+    return coverage(request.app.state.review, project_id, str(job_id), str(run_id), user, payload.threshold_db)
 
 
 @router.get("/export")

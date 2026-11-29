@@ -19,6 +19,7 @@ import type {
 } from "../types";
 import { getToken } from "./auth-token";
 import type { ComparisonReport, EvaluationResult } from "../types/validation";
+import type { AudioCoverage } from "../types/audio-coverage";
 const base = (import.meta.env.VITE_API_BASE_URL || "").replace(/\/$/, "");
 export class ApiError extends Error {
   constructor(
@@ -140,6 +141,16 @@ export const api = {
       `${reviewPath(run)}/export?format=${format}`,
       `sciencetalk-${run.run_id}.${format}`,
     ),
+  audioCoverage: (
+    run: ReviewContext,
+    threshold: AudioCoverage["threshold_db"],
+    signal: AbortSignal,
+  ) =>
+    request<AudioCoverage>(`${reviewPath(run)}/coverage`, {
+      method: "POST",
+      body: body({ threshold_db: threshold }),
+      signal,
+    }),
   undoStructure: (
     run: ReviewContext,
     data: {

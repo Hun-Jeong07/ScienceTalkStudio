@@ -178,6 +178,16 @@ def test_auth_approval_firestore_projects_and_isolation(tmp_path):
     update=newest.patch(f"{review}/segments/{merged_segment['id']}",headers=researcher,json=revised)
     assert update.status_code==200 and update.json()["original_start_ms"]==0
     assert update.json()["source_segment_ids"]==[segment["id"]]
+    # Local audio analysis must keep Firestore state/audit unchanged, including shared read-only access.
+    before_coverage=newest.get(review,headers=researcher).json()
+    history_before=newest.get(review+"/history",headers=researcher).json()
+    coverage=newest.post(review+"/coverage",headers=researcher,json={})
+    assert coverage.status_code==200,coverage.text
+    assert coverage.json()["method"]=="rms_sound_intervals" and coverage.json()["candidate_count"]==0
+    assert coverage.json()["source_sha256"]==source["source"]["source_sha256"]
+    assert newest.post(review+"/coverage",headers=outsider,json={}).json()==coverage.json()
+    assert newest.get(review,headers=researcher).json()==before_coverage
+    assert newest.get(review+"/history",headers=researcher).json()==history_before
     assert client.get("/api/v1/me",headers={"Authorization":"Bearer mock-admin"}).status_code == 401
     assert client.patch(f"/api/v1/admin/users/{uid}",json={"role":"pending"},headers=admin).status_code == 200
     assert client.get(f"/api/v1/projects/{pid}",headers=researcher).status_code == 403
@@ -189,3 +199,4 @@ def test_auth_approval_firestore_projects_and_isolation(tmp_path):
     assert newest.post(review+"/merge",headers=researcher,json=merge_payload).status_code==403
     assert newest.post(review+"/undo",headers=researcher,json=undo_split).status_code==403
     assert newest.post(review+"/redo",headers=researcher,json=redo_payload).status_code==403
+    assert newest.post(review+"/coverage",headers=researcher,json={}).status_code==403

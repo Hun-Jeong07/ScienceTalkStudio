@@ -1,6 +1,7 @@
 import { useState } from "react";
 import {
   act,
+  createEvent,
   fireEvent,
   render,
   screen,
@@ -285,4 +286,31 @@ it("다시 살아난 조각의 예전 초안을 자동 저장하지 않는다", 
     screen.getByText("저장본이 바뀌었습니다. 초안을 유지했습니다."),
   ).toBeInTheDocument();
   expect(api.saveRunSegment).not.toHaveBeenCalled();
+});
+
+it("구조 단축키와 안내를 제거하고 버튼 실행은 유지한다", async () => {
+  render(<Harness data={replayed.transcript} />);
+  const target = screen.getByRole("heading", { name: "전사 검토" });
+  for (const keys of [
+    { key: "z", ctrlKey: true },
+    { key: "z", metaKey: true },
+    { key: "z", ctrlKey: true, shiftKey: true },
+    { key: "y", ctrlKey: true },
+  ]) {
+    const event = createEvent.keyDown(target, {
+      ...keys,
+      bubbles: true,
+      cancelable: true,
+    });
+    fireEvent(target, event);
+    expect(event.defaultPrevented).toBe(false);
+  }
+  expect(api.undoStructure).not.toHaveBeenCalled();
+  expect(api.redoStructure).not.toHaveBeenCalled();
+  expect(screen.queryByText(/입력칸 밖/)).not.toBeInTheDocument();
+  fireEvent.click(screen.getByText("분할·병합 되돌리기"));
+  const button = screen.getByRole("button", { name: "마지막 분할 되돌리기" });
+  expect(button).not.toHaveAttribute("aria-keyshortcuts");
+  fireEvent.click(button);
+  await waitFor(() => expect(api.undoStructure).toHaveBeenCalledTimes(1));
 });

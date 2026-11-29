@@ -23,6 +23,7 @@ vi.mock("../services/api", () => ({
     mergeSegments: vi.fn(),
     undoStructure: vi.fn(),
     redoStructure: vi.fn(),
+    audioCoverage: vi.fn(),
     downloadRun: vi.fn(),
   },
 }));
@@ -1280,7 +1281,7 @@ it("되돌리기는 이전 반복을 멈추고 복원한 원래 구간을 원본
   expect(api.waveform).toHaveBeenCalledTimes(1);
 });
 
-it("다시 실행 단축키는 반복을 멈추고 분할 시각으로 재생하며 원본과 파형을 재사용한다", async () => {
+it("다시 실행은 반복을 멈추고 분할 시각으로 재생하며 원본과 파형을 재사용한다", async () => {
   const parent = transcript.segments[0];
   const parts = [
     { ...parent, id: "child-a", text: "첫째", end_ms: 1500, revision: 3 },
@@ -1323,10 +1324,8 @@ it("다시 실행 단축키는 반복을 멈추고 분할 시각으로 재생하
   render(<WorkingEditor />);
   fireEvent.click(screen.getByRole("checkbox", { name: "구간 반복" }));
   await waitFor(() => expect(paused).toBe(false));
-  fireEvent.keyDown(screen.getByRole("region", { name: "전사 편집기" }), {
-    key: "y",
-    ctrlKey: true,
-  });
+  fireEvent.click(screen.getByText("분할·병합 다시 실행"));
+  fireEvent.click(screen.getByRole("button", { name: "분할 다시 실행" }));
   await waitFor(() =>
     expect(screen.getByLabelText("전사문")).toHaveValue("첫째"),
   );
@@ -1345,6 +1344,48 @@ it("다시 실행 단축키는 반복을 멈추고 분할 시각으로 재생하
     fireEvent.timeUpdate(element());
   });
   expect(current).toBe(2);
+  expect(paused).toBe(true);
+  expect(api.originalAudio).toHaveBeenCalledTimes(1);
+  expect(api.waveform).toHaveBeenCalledTimes(1);
+});
+
+it("공백 후보는 기존 반복을 끄고 해당 원본 범위만 재생하며 전사 선택은 유지한다", async () => {
+  vi.mocked(api.audioCoverage).mockResolvedValue({
+    version: 1,
+    method: "rms_sound_intervals",
+    source_sha256: transcript.source!.source_sha256,
+    result_sha256: "source-result",
+    threshold_db: -35,
+    window_ms: 20,
+    minimum_silence_ms: 400,
+    minimum_gap_ms: 300,
+    duration_ms: 10000,
+    structure_revision: 0,
+    segment_revisions: { s1: 1, s2: 1, s3: 1 },
+    sound_interval_count: 2,
+    unknown_time_count: 1,
+    empty_text_count: 0,
+    candidate_count: 1,
+    candidate_duration_ms: 1500,
+    candidates: [{ start_ms: 3000, end_ms: 4500 }],
+    truncated: false,
+  });
+  open();
+  fireEvent.click(screen.getByRole("checkbox", { name: "구간 반복" }));
+  await waitFor(() => expect(current).toBe(1));
+  fireEvent.click(screen.getByText("음성 공백 확인"));
+  fireEvent.click(screen.getByRole("button", { name: "공백 후보 분석" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "0:03.0–0:04.5 공백 후보 듣기" }),
+  );
+  await waitFor(() => expect(current).toBe(3));
+  expect(screen.getByRole("checkbox", { name: "구간 반복" })).not.toBeChecked();
+  expect(screen.getByLabelText("전사문")).toHaveValue("첫째 발화");
+  act(() => {
+    current = 4.6;
+    fireEvent.timeUpdate(element());
+  });
+  expect(current).toBe(4.5);
   expect(paused).toBe(true);
   expect(api.originalAudio).toHaveBeenCalledTimes(1);
   expect(api.waveform).toHaveBeenCalledTimes(1);

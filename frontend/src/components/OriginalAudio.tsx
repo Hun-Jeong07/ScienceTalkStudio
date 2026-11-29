@@ -24,12 +24,13 @@ import {
 
 export interface AudioPlayback {
   playSegment: (segment: Segment) => void;
+  playRange: (range: { start_ms: number; end_ms: number }) => void;
   stop: () => void;
   position: () => number | null;
 }
 type Action =
   | { kind: "full" }
-  | { kind: "segment"; segment: Segment }
+  | { kind: "segment"; segment: Pick<Segment, "id" | "start_ms" | "end_ms"> }
   | { kind: "ab"; range: TimeRange }
   | { kind: "seek"; seconds: number; resume: boolean };
 function clock(seconds: number) {
@@ -377,6 +378,10 @@ export default forwardRef<
   }
   useImperativeHandle(ref, () => ({
     playSegment: (segment) => start({ kind: "segment", segment }),
+    playRange: (range) => {
+      changeRepeat(null);
+      start({ kind: "segment", segment: { id: "audio-coverage", ...range } });
+    },
     stop,
     position: () => audio.current?.currentTime ?? null,
   }));

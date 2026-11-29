@@ -1728,6 +1728,25 @@ select {
   cursor: pointer;
   font-weight: 600;
 }
+.coverage-panel summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.coverage-actions {
+  display: flex;
+  gap: 12px;
+  align-items: end;
+  flex-wrap: wrap;
+}
+.coverage-actions .field {
+  margin: 0;
+}
+.coverage-candidates {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 12px 0;
+}
 .segment-structure fieldset {
   margin: 14px 0;
   padding: 12px;

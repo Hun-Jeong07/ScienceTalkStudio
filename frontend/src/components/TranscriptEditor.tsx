@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Check, Download, FileText, Save, X } from "lucide-react";
 import type {
   ReviewContext,
@@ -10,12 +10,9 @@ import type {
 } from "../types";
 import { api, ApiError } from "../services/api";
 import { draftChanged, validDraftTiming } from "../services/review-draft";
-import {
-  structureShortcut,
-  structureCandidateChanged,
-} from "../services/structure-shortcuts";
 import OriginalAudio, { type AudioPlayback } from "./OriginalAudio";
 import SegmentStructureControls from "./SegmentStructureControls";
+import AudioCoveragePanel from "./AudioCoveragePanel";
 import StructureUndoControl, {
   StructureRedoControl,
 } from "./StructureUndoControl";
@@ -540,20 +537,6 @@ export default function TranscriptEditor({
   const [dirtyIds, setDirtyIds] = useState<Set<string>>(() => new Set());
   const [autoSave, setAutoSave] = useState(true);
   const [structureBusy, setStructureBusy] = useState(false);
-  const [shortcutStatus, setShortcutStatus] = useState("");
-  const editorRoot = useRef<HTMLElement>(null);
-  const shortcutFocus = useRef<Element | null>(null);
-  useLayoutEffect(() => {
-    const previous = shortcutFocus.current;
-    shortcutFocus.current = null;
-    if (
-      previous &&
-      !previous.isConnected &&
-      document.activeElement === document.body
-    ) {
-      editorRoot.current?.focus({ preventScroll: true });
-    }
-  }, [transcript.structure_revision]);
   const structureLock = useRef(false);
   const pendingStructure = useRef({ key: "", id: "" });
   const latest = useRef(transcript);
@@ -657,7 +640,6 @@ export default function TranscriptEditor({
       pendingStructure.current = { key, id: crypto.randomUUID() };
     structureLock.current = true;
     setStructureBusy(true);
-    setShortcutStatus("");
     setError("");
     audioPlayback.current?.stop();
     try {
@@ -758,51 +740,7 @@ export default function TranscriptEditor({
     if (followPlayback && list && row) followTranscriptRow(list, row);
   }, [playback.segmentId, followPlayback, filter, currentVisible]);
   return (
-    <section
-      ref={editorRoot}
-      aria-label="전사 편집기"
-      tabIndex={-1}
-      onKeyDown={(event) => {
-        const kind = structureShortcut(event.nativeEvent, event.currentTarget);
-        if (
-          !kind ||
-          !context ||
-          !segment ||
-          !writable ||
-          structureBusy ||
-          structureLock.current ||
-          dirtyIds.size
-        )
-          return;
-        const candidate =
-          kind === "undo"
-            ? transcript.structure_undo
-            : transcript.structure_redo;
-        const allowed =
-          kind === "undo"
-            ? transcript.structure_undo?.can_undo
-            : transcript.structure_redo?.can_redo;
-        if (
-          !candidate?.event_id ||
-          !allowed ||
-          structureCandidateChanged(candidate, transcript.segments)
-        )
-          return;
-        event.preventDefault();
-        shortcutFocus.current = document.activeElement;
-        const label = `${candidate.operation === "SPLIT" ? "분할" : "병합"} ${kind === "undo" ? "되돌리기" : "다시 실행"}`;
-        void changeStructure({ kind, event_id: candidate.event_id })
-          .then(() => {
-            setShortcutStatus(`${label} 완료`);
-          })
-          .catch((e) => {
-            shortcutFocus.current = null;
-            setError(
-              e instanceof Error ? e.message : `${label}에 실패했습니다.`,
-            );
-          });
-      }}
-    >
+    <>
       <div className="page-heading editor-heading">
         <div>
           <h1>전사 검토</h1>
@@ -867,16 +805,17 @@ export default function TranscriptEditor({
           ))}
         </div>
       </div>
+      {context && transcript.audio && transcript.source && (
+        <AudioCoveragePanel
+          key={`coverage:${context.project_id}:${context.job_id}:${context.run_id}:${transcript.structure_revision || 0}:${transcript.segments.reduce((sum, s) => sum + s.revision, 0)}`}
+          context={context}
+          transcript={transcript}
+          disabled={structureBusy || dirtyIds.size > 0}
+          onPlay={(range) => audioPlayback.current?.playRange(range)}
+        />
+      )}
       {context && (
         <>
-          <p className="muted">
-            입력칸 밖: 되돌리기 Ctrl/⌘+Z · 다시 실행 Ctrl/⌘+Shift+Z / Ctrl+Y
-          </p>
-          {shortcutStatus && (
-            <p className="muted" role="status">
-              {shortcutStatus}
-            </p>
-          )}
           <StructureUndoControl
             key={`${transcript.structure_revision || 0}:${transcript.structure_undo?.event_id || "none"}`}
             candidate={transcript.structure_undo}
@@ -1139,6 +1078,6 @@ export default function TranscriptEditor({
           version={`${transcript.structure_revision || 0}:${transcript.segments.reduce((sum, s) => sum + s.revision, 0)}`}
         />
       )}
-    </section>
+    </>
   );
 }
