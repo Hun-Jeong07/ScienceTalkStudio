@@ -12,6 +12,7 @@ from app.services.review_structure import restructure
 from app.services.review_undo import undo, redo
 from app.services.audio_coverage import coverage
 from app.services.review_insert import insert
+from app.services.review_delete import delete
 
 
 class TimingEdit(StrictModel):
@@ -58,9 +59,12 @@ class InsertInput(StructureInput):
         return self
 
 
-class SplitInput(StructureInput):
+class DeleteInput(StructureInput):
     segment_id: str = Field(min_length=1, max_length=150, pattern=r"^[A-Za-z0-9:_-]+$")
     revision: int = Field(ge=1, strict=True)
+
+
+class SplitInput(DeleteInput):
     text_offset: int = Field(gt=0, strict=True)
     split_ms: int | None = Field(default=None, ge=0, strict=True)
 
@@ -132,6 +136,11 @@ def insert_segment(project_id: str, job_id: UUID, run_id: UUID, payload: InsertI
 @router.post("/coverage")
 def audio_coverage(project_id: str, job_id: UUID, run_id: UUID, payload: CoverageInput, request: Request, user: User = Depends(approved_user)):
     return coverage(request.app.state.review, project_id, str(job_id), str(run_id), user, payload.threshold_db)
+
+
+@router.post("/delete")
+def delete_segment(project_id: str, job_id: UUID, run_id: UUID, payload: DeleteInput, request: Request, user: User = Depends(approved_user)):
+    return delete(request.app.state.review, project_id, str(job_id), str(run_id), payload, user)
 
 
 @router.get("/export")

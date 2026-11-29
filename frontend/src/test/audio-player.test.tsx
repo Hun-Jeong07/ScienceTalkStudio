@@ -25,6 +25,7 @@ vi.mock("../services/api", () => ({
     redoStructure: vi.fn(),
     audioCoverage: vi.fn(),
     insertSegment: vi.fn(),
+    deleteSegment: vi.fn(),
     downloadRun: vi.fn(),
   },
 }));
@@ -1473,6 +1474,90 @@ it("후보 듣기 뒤 추가한 발화도 원본 재다운로드 없이 해당 �
   await waitFor(() => expect(current).toBe(3));
   act(() => {
     current = 4.6;
+    fireEvent.timeUpdate(element());
+  });
+  expect(current).toBe(4.5);
+  expect(paused).toBe(true);
+  expect(api.originalAudio).toHaveBeenCalledTimes(1);
+  expect(api.waveform).toHaveBeenCalledTimes(1);
+});
+
+it("재생 중인 직접 추가 발화를 삭제하면 반복을 멈추고 복원 후 같은 원본 구간을 재생한다", async () => {
+  const manual = {
+    ...transcript.segments[0],
+    id: "manual",
+    text: "삭제 검증",
+    original_text: "",
+    candidates: [],
+    source_segment_ids: [],
+    manually_added: true,
+    agreement: "HUMAN_ADDED" as const,
+    start_ms: 3000,
+    end_ms: 4500,
+  };
+  const initial = {
+    ...transcript,
+    structure_revision: 1,
+    segments: [manual, ...transcript.segments],
+  };
+  vi.mocked(api.deleteSegment).mockResolvedValue({
+    operation_id: "delete",
+    selected_segment_id: "s1",
+    transcript: {
+      ...transcript,
+      structure_revision: 2,
+      structure_undo: {
+        event_id: "delete",
+        operation: "DELETE",
+        can_undo: true,
+        blocked_reason: "",
+        current_segments: [],
+        restored_segments: [manual],
+      },
+    },
+  });
+  vi.mocked(api.undoStructure).mockResolvedValue({
+    operation_id: "undo",
+    selected_segment_id: "manual",
+    transcript: {
+      ...initial,
+      structure_revision: 3,
+      segments: [{ ...manual, revision: 3 }, ...transcript.segments],
+    },
+  });
+  function WorkingEditor() {
+    const [data, setData] = useState<Transcript>(initial);
+    return (
+      <TranscriptEditor
+        transcript={data}
+        setTranscript={setData}
+        context={context}
+        draftScope="delete-media"
+        onClose={() => {}}
+      />
+    );
+  }
+  render(<WorkingEditor />);
+  await clickRow("삭제 검증");
+  await waitFor(() => expect(current).toBe(3));
+  fireEvent.click(screen.getByRole("checkbox", { name: "구간 반복" }));
+  fireEvent.click(screen.getByText("직접 추가 발화 삭제"));
+  fireEvent.click(screen.getByRole("button", { name: "이 발화 삭제" }));
+  await waitFor(() =>
+    expect(screen.getByLabelText("전사문")).toHaveValue("첫째 발화"),
+  );
+  expect(paused).toBe(true);
+  expect(current).toBe(0);
+  expect(screen.getByRole("checkbox", { name: "구간 반복" })).not.toBeChecked();
+  fireEvent.click(screen.getByText("발화 삭제 되돌리기"));
+  fireEvent.click(screen.getByRole("button", { name: "삭제한 발화 복원" }));
+  await waitFor(() =>
+    expect(screen.getByLabelText("전사문")).toHaveValue("삭제 검증"),
+  );
+  await clickRow("삭제 검증");
+  await waitFor(() => expect(current).toBe(3));
+  act(() => {
+    current = 4.7;
     fireEvent.timeUpdate(element());
   });
   expect(current).toBe(4.5);

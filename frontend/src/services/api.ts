@@ -157,6 +157,19 @@ export const api = {
       method: "POST",
       body: body(data),
     }),
+  deleteSegment: (
+    run: ReviewContext,
+    data: {
+      request_id: string;
+      structure_revision: number;
+      segment_id: string;
+      revision: number;
+    },
+  ) =>
+    request<StructureResult>(`${reviewPath(run)}/delete`, {
+      method: "POST",
+      body: body(data),
+    }),
   undoStructure: (
     run: ReviewContext,
     data: {

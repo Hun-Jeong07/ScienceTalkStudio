@@ -93,11 +93,11 @@ export interface ReviewEvent {
   created_at: string;
   before: Segment | null;
   after: Segment | null;
-  operation?: "SPLIT" | "MERGE" | "INSERT" | "UNDO" | "REDO";
+  operation?: "SPLIT" | "MERGE" | "INSERT" | "DELETE" | "UNDO" | "REDO";
   undo_of_event_id?: string;
-  undo_of_operation?: "SPLIT" | "MERGE" | "INSERT";
+  undo_of_operation?: "SPLIT" | "MERGE" | "INSERT" | "DELETE";
   redo_of_event_id?: string;
-  redo_of_operation?: "SPLIT" | "MERGE" | "INSERT";
+  redo_of_operation?: "SPLIT" | "MERGE" | "INSERT" | "DELETE";
   before_segments?: Segment[];
   after_segments?: Segment[];
   after_structure_revision?: number;
@@ -106,10 +106,11 @@ export type StructureAction =
   | { kind: "split"; text_offset: number; split_ms: number | null }
   | { kind: "merge"; separator: "" | " " | "\n"; speaker: string }
   | { kind: "undo" | "redo"; event_id: string }
-  | { kind: "insert"; data: ManualAddition };
+  | { kind: "insert"; data: ManualAddition }
+  | { kind: "delete" };
 export interface StructureUndo {
   event_id: string | null;
-  operation: "SPLIT" | "MERGE" | "INSERT" | null;
+  operation: "SPLIT" | "MERGE" | "INSERT" | "DELETE" | null;
   can_undo: boolean;
   blocked_reason: string;
   current_segments: Pick<

@@ -33,21 +33,30 @@ function StructureActionControl({
       : "");
   const action = redo ? "다시 실행" : "되돌리기";
   const label =
-    candidate?.operation === "INSERT"
+    candidate?.operation === "DELETE"
       ? redo
-        ? "추가한 발화 다시 실행"
-        : "추가한 발화 되돌리기"
-      : redo
-        ? candidate?.operation === "SPLIT"
-          ? "분할 다시 실행"
-          : "병합 다시 실행"
-        : candidate?.operation === "SPLIT"
-          ? "마지막 분할 되돌리기"
-          : "마지막 병합 되돌리기";
+        ? "발화 다시 삭제"
+        : "삭제한 발화 복원"
+      : candidate?.operation === "INSERT"
+        ? redo
+          ? "추가한 발화 다시 실행"
+          : "추가한 발화 되돌리기"
+        : redo
+          ? candidate?.operation === "SPLIT"
+            ? "분할 다시 실행"
+            : "병합 다시 실행"
+          : candidate?.operation === "SPLIT"
+            ? "마지막 분할 되돌리기"
+            : "마지막 병합 되돌리기";
   return (
     <details className="structure-undo settings-card">
       <summary>
-        {candidate?.operation === "INSERT" ? "발화 추가" : "분할·병합"} {action}
+        {candidate?.operation === "DELETE"
+          ? "발화 삭제"
+          : candidate?.operation === "INSERT"
+            ? "발화 추가"
+            : "분할·병합"}{" "}
+        {action}
       </summary>
       {candidate?.event_id ? (
         <>
@@ -58,7 +67,10 @@ function StructureActionControl({
             이후 수정이 있으면 실행할 수 없습니다.
           </p>
           <div className="structure-preview" aria-label={`${action} 미리보기`}>
-            {candidate.restored_segments.map((s) => (
+            {(candidate.restored_segments.length
+              ? candidate.restored_segments
+              : candidate.current_segments
+            ).map((s) => (
               <pre key={s.id}>
                 {s.speaker} · {s.text}
               </pre>

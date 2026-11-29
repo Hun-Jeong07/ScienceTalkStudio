@@ -147,13 +147,14 @@ class ReviewRepository:
             if previous:
                 if (previous.get("operation") != operation or previous["editor_uid"] != user.uid
                         or previous["fingerprint"] != fingerprint or revision != previous["after_structure_revision"]
-                        or any(not saved.get(s["id"], {}).get("active", True) or saved.get(s["id"], {}).get("revision") != s["revision"] for s in previous["after_segments"])):
+                        or any(not (saved.get(s["id"]) or {}).get("active", True) or (saved.get(s["id"]) or {}).get("revision") != s["revision"] for s in previous["after_segments"])
+                        or any((saved.get(s["id"]) or {}).get("active", True) or (saved.get(s["id"]) or {}).get("revision") != s["revision"] + 1 for s in previous["before_segments"])):
                     raise HTTPException(409, "이미 처리되었거나 변경된 구성 요청입니다. 저장본을 다시 불러오세요.")
                 return None
             if revision != expected_revision:
                 raise HTTPException(409, "다른 창에서 발화 구성이 바뀌었습니다. 저장본을 다시 불러오세요.")
             if metadata.get("forward_operations", revision) >= 200:
-                raise HTTPException(422, "이 실행의 분할·병합 200회 한도에 도달했습니다.")
+                raise HTTPException(422, "이 실행의 발화 구성 변경 200회 한도에 도달했습니다.")
             for segment in before + (guards or []):
                 current = self.current(bases[segment["id"]], saved.get(segment["id"]), source_hash)
                 if not current.get("active", True) or current["revision"] != segment["revision"]:
@@ -168,7 +169,7 @@ class ReviewRepository:
             event = {"id": request_id, "operation": operation, "segment_id": (before or after)[0]["id"],
                      "editor_uid": user.uid, "editor_name": user.display_name, "created_at": timestamp,
                      "fingerprint": fingerprint, "source_result_sha256": source_hash,
-                     "before": before[0] if before else None, "after": after[0], "before_segments": before, "after_segments": after,
+                     "before": before[0] if before else None, "after": after[0] if after else None, "before_segments": before, "after_segments": after,
                      "before_structure_revision": revision, "after_structure_revision": revision + 1}
             import json
             if len(json.dumps(event, ensure_ascii=False).encode()) > 700_000:

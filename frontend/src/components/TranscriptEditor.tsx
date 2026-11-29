@@ -13,6 +13,7 @@ import { draftChanged, validDraftTiming } from "../services/review-draft";
 import OriginalAudio, { type AudioPlayback } from "./OriginalAudio";
 import SegmentStructureControls from "./SegmentStructureControls";
 import AudioCoveragePanel from "./AudioCoveragePanel";
+import ManualDeletionControl from "./ManualDeletionControl";
 import { manualAdditionKey } from "../services/manual-addition";
 import StructureUndoControl, {
   StructureRedoControl,
@@ -37,6 +38,7 @@ function EditPanel({
   draftScope,
   context,
   writable,
+  canDelete = false,
   onReload,
   onDirty,
   autoSave,
@@ -51,6 +53,7 @@ function EditPanel({
   draftScope: string;
   context?: ReviewContext;
   writable: boolean;
+  canDelete?: boolean;
   onReload?: () => Promise<void>;
   onDirty: (dirty: boolean) => void;
   autoSave: boolean;
@@ -373,11 +376,24 @@ function EditPanel({
       )}
       <p className="save-message" role="status">
         {structurePending
-          ? "분할·병합 저장 중…"
+          ? "발화 저장 중…"
           : !writable
             ? "읽기 전용"
             : message || `저장본 · v${segment.revision}`}
       </p>
+      {context &&
+        canDelete &&
+        segment.manually_added &&
+        segment.agreement === "HUMAN_ADDED" &&
+        segment.source_segment_ids?.length === 0 &&
+        segment.candidates.length === 0 && (
+          <ManualDeletionControl
+            key={`delete:${segment.id}`}
+            segment={segment}
+            disabled={!writable || busy || changed || outdated || !timingValid}
+            onDelete={() => onStructure({ kind: "delete" })}
+          />
+        )}
       {context && (
         <SegmentStructureControls
           key={segment.id}
@@ -458,25 +474,33 @@ function RunHistory({
           {event.operation ? (
             <>
               <p>
-                {event.operation === "INSERT"
-                  ? "발화 직접 추가"
-                  : event.operation === "REDO" &&
-                      event.redo_of_operation === "INSERT"
-                    ? "발화 추가 다시 실행"
-                    : event.operation === "UNDO" &&
-                        event.undo_of_operation === "INSERT"
-                      ? "발화 추가 되돌리기"
-                      : event.operation === "REDO"
-                        ? event.redo_of_operation === "SPLIT"
-                          ? "분할 다시 실행"
-                          : "병합 다시 실행"
-                        : event.operation === "UNDO"
-                          ? event.undo_of_operation === "SPLIT"
-                            ? "분할 되돌리기"
-                            : "병합 되돌리기"
-                          : event.operation === "SPLIT"
-                            ? "발화 분할"
-                            : "발화 병합"}{" "}
+                {event.operation === "DELETE"
+                  ? "직접 추가 발화 삭제"
+                  : event.operation === "UNDO" &&
+                      event.undo_of_operation === "DELETE"
+                    ? "발화 삭제 되돌리기"
+                    : event.operation === "REDO" &&
+                        event.redo_of_operation === "DELETE"
+                      ? "발화 삭제 다시 실행"
+                      : event.operation === "INSERT"
+                        ? "발화 직접 추가"
+                        : event.operation === "REDO" &&
+                            event.redo_of_operation === "INSERT"
+                          ? "발화 추가 다시 실행"
+                          : event.operation === "UNDO" &&
+                              event.undo_of_operation === "INSERT"
+                            ? "발화 추가 되돌리기"
+                            : event.operation === "REDO"
+                              ? event.redo_of_operation === "SPLIT"
+                                ? "분할 다시 실행"
+                                : "병합 다시 실행"
+                              : event.operation === "UNDO"
+                                ? event.undo_of_operation === "SPLIT"
+                                  ? "분할 되돌리기"
+                                  : "병합 되돌리기"
+                                : event.operation === "SPLIT"
+                                  ? "발화 분할"
+                                  : "발화 병합"}{" "}
                 · 구성 v{event.after_structure_revision}
               </p>
               <p>
@@ -609,7 +633,10 @@ export default function TranscriptEditor({
   async function changeStructure(action: StructureAction) {
     if (
       !context ||
-      ((action.kind === "split" || action.kind === "merge") && !segment) ||
+      ((action.kind === "split" ||
+        action.kind === "merge" ||
+        action.kind === "delete") &&
+        !segment) ||
       !writable ||
       structureLock.current
     )
@@ -633,7 +660,9 @@ export default function TranscriptEditor({
               : "저장하지 않은 초안이 있습니다. 저장 후 되돌리세요."
             : action.kind === "insert"
               ? "저장하지 않은 초안이 있습니다. 저장 후 발화를 추가하세요."
-              : "저장하지 않은 초안이 있습니다. 저장 후 분할·병합하세요.",
+              : action.kind === "delete"
+                ? "저장하지 않은 초안이 있습니다. 저장 후 삭제하세요."
+                : "저장하지 않은 초안이 있습니다. 저장 후 분할·병합하세요.",
         );
     }
     const next =
@@ -664,7 +693,13 @@ export default function TranscriptEditor({
             }
           : action.kind === "insert"
             ? { ...action.data }
-            : { ...common, target_event_id: action.event_id };
+            : action.kind === "delete"
+              ? {
+                  ...common,
+                  segment_id: segment!.id,
+                  revision: segment!.revision,
+                }
+              : { ...common, target_event_id: action.event_id };
     const key = JSON.stringify({ kind: action.kind, ...data });
     if (pendingStructure.current.key !== key)
       pendingStructure.current = {
@@ -695,12 +730,19 @@ export default function TranscriptEditor({
                   ...data,
                   request_id: pendingStructure.current.id,
                 } as Parameters<typeof api.insertSegment>[1])
-              : await (
-                  action.kind === "redo" ? api.redoStructure : api.undoStructure
-                )(context, {
-                  ...data,
-                  request_id: pendingStructure.current.id,
-                } as Parameters<typeof api.undoStructure>[1]);
+              : action.kind === "delete"
+                ? await api.deleteSegment(context, {
+                    ...data,
+                    request_id: pendingStructure.current.id,
+                  } as Parameters<typeof api.deleteSegment>[1])
+                : await (
+                    action.kind === "redo"
+                      ? api.redoStructure
+                      : api.undoStructure
+                  )(context, {
+                    ...data,
+                    request_id: pendingStructure.current.id,
+                  } as Parameters<typeof api.undoStructure>[1]);
       if (action.kind === "insert") {
         try {
           localStorage.removeItem(manualAdditionKey(draftScope));
@@ -1084,6 +1126,7 @@ export default function TranscriptEditor({
             segment={segment}
             context={context}
             writable={writable && !structureBusy}
+            canDelete={writable}
             structurePending={structureBusy}
             nextSegment={
               transcript.segments[
