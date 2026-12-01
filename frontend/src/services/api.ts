@@ -1,3 +1,8 @@
+import type {
+  DuplicateReport,
+  DuplicateDecision,
+  DuplicateRestoration,
+} from "../types";
 import type { ASRSelection } from "../types";
 import type { BatchRestore } from "../types";
 import type { AudioContext } from "../types";
@@ -281,6 +286,24 @@ export const api = {
     },
   ) =>
     request<StructureResult>(`${reviewPath(run)}/delete`, {
+      method: "POST",
+      body: body(data),
+    }),
+  duplicateCandidates: (run: ReviewContext, signal?: AbortSignal) =>
+    request<DuplicateReport>(`${reviewPath(run)}/duplicates`, { signal }),
+  resolveDuplicate: (
+    run: ReviewContext,
+    data: DuplicateDecision & { request_id: string },
+  ) =>
+    request<StructureResult>(`${reviewPath(run)}/duplicates/resolve`, {
+      method: "POST",
+      body: body(data),
+    }),
+  restoreDuplicate: (
+    run: ReviewContext,
+    data: DuplicateRestoration & { request_id: string },
+  ) =>
+    request<StructureResult>(`${reviewPath(run)}/duplicates/restore`, {
       method: "POST",
       body: body(data),
     }),

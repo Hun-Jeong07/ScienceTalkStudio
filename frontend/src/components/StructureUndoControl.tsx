@@ -33,35 +33,41 @@ function StructureActionControl({
       : "");
   const action = redo ? "다시 실행" : "되돌리기";
   const label =
-    candidate?.operation === "RESTORE"
-      ? redo
-        ? "발화 다시 복원"
-        : "복원한 발화 다시 삭제"
-      : candidate?.operation === "DELETE"
+    candidate?.operation === "DEDUPLICATE" ||
+    candidate?.operation === "RESTORE_DUPLICATE"
+      ? `${candidate.operation === "DEDUPLICATE" ? "중복 제외" : "중복 복원"} ${action}`
+      : candidate?.operation === "RESTORE"
         ? redo
-          ? "발화 다시 삭제"
-          : "삭제한 발화 복원"
-        : candidate?.operation === "INSERT"
+          ? "발화 다시 복원"
+          : "복원한 발화 다시 삭제"
+        : candidate?.operation === "DELETE"
           ? redo
-            ? "추가한 발화 다시 실행"
-            : "추가한 발화 되돌리기"
-          : redo
-            ? candidate?.operation === "SPLIT"
-              ? "분할 다시 실행"
-              : "병합 다시 실행"
-            : candidate?.operation === "SPLIT"
-              ? "마지막 분할 되돌리기"
-              : "마지막 병합 되돌리기";
+            ? "발화 다시 삭제"
+            : "삭제한 발화 복원"
+          : candidate?.operation === "INSERT"
+            ? redo
+              ? "추가한 발화 다시 실행"
+              : "추가한 발화 되돌리기"
+            : redo
+              ? candidate?.operation === "SPLIT"
+                ? "분할 다시 실행"
+                : "병합 다시 실행"
+              : candidate?.operation === "SPLIT"
+                ? "마지막 분할 되돌리기"
+                : "마지막 병합 되돌리기";
   return (
     <details className="structure-undo settings-card">
       <summary>
-        {candidate?.operation === "RESTORE"
-          ? "발화 복원"
-          : candidate?.operation === "DELETE"
-            ? "발화 삭제"
-            : candidate?.operation === "INSERT"
-              ? "발화 추가"
-              : "분할·병합"}{" "}
+        {candidate?.operation === "DEDUPLICATE" ||
+        candidate?.operation === "RESTORE_DUPLICATE"
+          ? "경계 중복 처리"
+          : candidate?.operation === "RESTORE"
+            ? "발화 복원"
+            : candidate?.operation === "DELETE"
+              ? "발화 삭제"
+              : candidate?.operation === "INSERT"
+                ? "발화 추가"
+                : "분할·병합"}{" "}
         {action}
       </summary>
       {candidate?.event_id ? (
@@ -69,7 +75,10 @@ function StructureActionControl({
           <p>
             {candidate.restored_segments.length
               ? `발화 ${candidate.restored_segments.length}개를 복원합니다.`
-              : "직접 추가한 발화를 목록에서 제외합니다."}{" "}
+              : candidate.operation === "DEDUPLICATE" ||
+                  candidate.operation === "RESTORE_DUPLICATE"
+                ? "선택한 경계 중복 처리를 다시 적용합니다."
+                : "직접 추가한 발화를 목록에서 제외합니다."}{" "}
             이후 수정이 있으면 실행할 수 없습니다.
           </p>
           <div className="structure-preview" aria-label={`${action} 미리보기`}>

@@ -108,12 +108,28 @@ export interface ReviewEvent {
     | "INSERT"
     | "DELETE"
     | "RESTORE"
+    | "DEDUPLICATE"
+    | "RESTORE_DUPLICATE"
     | "UNDO"
     | "REDO";
   undo_of_event_id?: string;
-  undo_of_operation?: "SPLIT" | "MERGE" | "INSERT" | "DELETE" | "RESTORE";
+  undo_of_operation?:
+    | "SPLIT"
+    | "MERGE"
+    | "INSERT"
+    | "DELETE"
+    | "RESTORE"
+    | "DEDUPLICATE"
+    | "RESTORE_DUPLICATE";
   redo_of_event_id?: string;
-  redo_of_operation?: "SPLIT" | "MERGE" | "INSERT" | "DELETE" | "RESTORE";
+  redo_of_operation?:
+    | "SPLIT"
+    | "MERGE"
+    | "INSERT"
+    | "DELETE"
+    | "RESTORE"
+    | "DEDUPLICATE"
+    | "RESTORE_DUPLICATE";
   before_segments?: Segment[];
   after_segments?: Segment[];
   after_structure_revision?: number;
@@ -125,10 +141,20 @@ export type StructureAction =
   | { kind: "insert"; data: ManualAddition }
   | { kind: "delete" }
   | { kind: "restore"; data: SelectedRestore }
-  | { kind: "restore_batch"; data: BatchRestore };
+  | { kind: "restore_batch"; data: BatchRestore }
+  | { kind: "deduplicate"; data: DuplicateDecision }
+  | { kind: "restore_duplicate"; data: DuplicateRestoration };
 export interface StructureUndo {
   event_id: string | null;
-  operation: "SPLIT" | "MERGE" | "INSERT" | "DELETE" | "RESTORE" | null;
+  operation:
+    | "SPLIT"
+    | "MERGE"
+    | "INSERT"
+    | "DELETE"
+    | "RESTORE"
+    | "DEDUPLICATE"
+    | "RESTORE_DUPLICATE"
+    | null;
   can_undo: boolean;
   blocked_reason: string;
   current_segments: Pick<
@@ -313,4 +339,67 @@ export interface ASRSelection {
   segmentation_strategy: "webrtc_boundary";
   vad_mode: number;
   plan_sha256: string;
+}
+
+export interface DuplicateDecision {
+  structure_revision: number;
+  result_sha256: string;
+  candidate_id: string;
+  remove_from: "left" | "right";
+  left_revision: number;
+  right_revision: number;
+}
+export interface DuplicateRestoration {
+  structure_revision: number;
+  result_sha256: string;
+  segment_id: string;
+  revision: number;
+  exclusion_event_id: string;
+  segment_revisions: Record<string, number>;
+}
+type DuplicateSegment = Pick<
+  Segment,
+  "id" | "text" | "speaker" | "start_ms" | "end_ms" | "revision"
+>;
+export interface DuplicateReport {
+  scan?: {
+    limited: boolean;
+    limited_reasons: string[];
+    comparisons: number;
+    characters_scanned: number;
+    comparison_limit: number;
+    character_budget: number;
+  };
+  algorithm_version: 2;
+  source_sha256: string;
+  result_sha256: string;
+  structure_revision: number;
+  segment_revisions: Record<string, number>;
+  automatically_removed: false;
+  candidate_limit: number;
+  boundary_segment_limit: number;
+  maximum_segment_characters: number;
+  candidate_limit_reached: boolean;
+  items: {
+    candidate_id: string;
+    matched_text: string;
+    reason: "exact_text_at_overlap" | "verbatim_suffix_prefix";
+    start_ms: number;
+    end_ms: number;
+    left: DuplicateSegment;
+    right: DuplicateSegment;
+    left_after_text: string;
+    right_after_text: string;
+    can_resolve: boolean;
+    blocked_reason: string;
+  }[];
+  excluded: {
+    segment: Segment;
+    replacement_segments: Segment[];
+    exclusion_event_id: string;
+    excluded_at: string;
+    excluded_by: string;
+    can_restore: boolean;
+    blocked_reason: string;
+  }[];
 }

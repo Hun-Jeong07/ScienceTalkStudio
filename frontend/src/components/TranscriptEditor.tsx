@@ -1,3 +1,4 @@
+import DuplicateReviewPanel from "./DuplicateReviewPanel";
 import { useEffect, useRef, useState } from "react";
 import { Check, Download, FileText, Save, X } from "lucide-react";
 import type {
@@ -479,41 +480,48 @@ function RunHistory({
           {event.operation ? (
             <>
               <p>
-                {event.operation === "RESTORE"
-                  ? "삭제 발화 선택 복원"
-                  : event.operation === "UNDO" &&
-                      event.undo_of_operation === "RESTORE"
-                    ? "발화 복원 되돌리기"
-                    : event.operation === "REDO" &&
-                        event.redo_of_operation === "RESTORE"
-                      ? "발화 복원 다시 실행"
-                      : event.operation === "DELETE"
-                        ? "직접 추가 발화 삭제"
-                        : event.operation === "UNDO" &&
-                            event.undo_of_operation === "DELETE"
-                          ? "발화 삭제 되돌리기"
-                          : event.operation === "REDO" &&
-                              event.redo_of_operation === "DELETE"
-                            ? "발화 삭제 다시 실행"
-                            : event.operation === "INSERT"
-                              ? "발화 직접 추가"
-                              : event.operation === "REDO" &&
-                                  event.redo_of_operation === "INSERT"
-                                ? "발화 추가 다시 실행"
-                                : event.operation === "UNDO" &&
-                                    event.undo_of_operation === "INSERT"
-                                  ? "발화 추가 되돌리기"
-                                  : event.operation === "REDO"
-                                    ? event.redo_of_operation === "SPLIT"
-                                      ? "분할 다시 실행"
-                                      : "병합 다시 실행"
-                                    : event.operation === "UNDO"
-                                      ? event.undo_of_operation === "SPLIT"
-                                        ? "분할 되돌리기"
-                                        : "병합 되돌리기"
-                                      : event.operation === "SPLIT"
-                                        ? "발화 분할"
-                                        : "발화 병합"}{" "}
+                {event.operation === "DEDUPLICATE" ||
+                event.operation === "RESTORE_DUPLICATE" ||
+                event.undo_of_operation === "DEDUPLICATE" ||
+                event.redo_of_operation === "DEDUPLICATE" ||
+                event.undo_of_operation === "RESTORE_DUPLICATE" ||
+                event.redo_of_operation === "RESTORE_DUPLICATE"
+                  ? `${event.operation === "RESTORE_DUPLICATE" || event.undo_of_operation === "RESTORE_DUPLICATE" || event.redo_of_operation === "RESTORE_DUPLICATE" ? "중복 처리 복원" : "경계 중복 제외"}${event.operation === "UNDO" ? " 되돌리기" : event.operation === "REDO" ? " 다시 실행" : ""}`
+                  : event.operation === "RESTORE"
+                    ? "삭제 발화 선택 복원"
+                    : event.operation === "UNDO" &&
+                        event.undo_of_operation === "RESTORE"
+                      ? "발화 복원 되돌리기"
+                      : event.operation === "REDO" &&
+                          event.redo_of_operation === "RESTORE"
+                        ? "발화 복원 다시 실행"
+                        : event.operation === "DELETE"
+                          ? "직접 추가 발화 삭제"
+                          : event.operation === "UNDO" &&
+                              event.undo_of_operation === "DELETE"
+                            ? "발화 삭제 되돌리기"
+                            : event.operation === "REDO" &&
+                                event.redo_of_operation === "DELETE"
+                              ? "발화 삭제 다시 실행"
+                              : event.operation === "INSERT"
+                                ? "발화 직접 추가"
+                                : event.operation === "REDO" &&
+                                    event.redo_of_operation === "INSERT"
+                                  ? "발화 추가 다시 실행"
+                                  : event.operation === "UNDO" &&
+                                      event.undo_of_operation === "INSERT"
+                                    ? "발화 추가 되돌리기"
+                                    : event.operation === "REDO"
+                                      ? event.redo_of_operation === "SPLIT"
+                                        ? "분할 다시 실행"
+                                        : "병합 다시 실행"
+                                      : event.operation === "UNDO"
+                                        ? event.undo_of_operation === "SPLIT"
+                                          ? "분할 되돌리기"
+                                          : "병합 되돌리기"
+                                        : event.operation === "SPLIT"
+                                          ? "발화 분할"
+                                          : "발화 병합"}{" "}
                 · 구성 v{event.after_structure_revision}
               </p>
               <p>
@@ -682,11 +690,15 @@ export default function TranscriptEditor({
               : "저장하지 않은 초안이 있습니다. 저장 후 되돌리세요."
             : action.kind === "insert"
               ? "저장하지 않은 초안이 있습니다. 저장 후 발화를 추가하세요."
-              : action.kind === "restore" || action.kind === "restore_batch"
+              : action.kind === "restore" ||
+                  action.kind === "restore_batch" ||
+                  action.kind === "restore_duplicate"
                 ? "저장하지 않은 초안이 있습니다. 저장 후 복원하세요."
-                : action.kind === "delete"
-                  ? "저장하지 않은 초안이 있습니다. 저장 후 삭제하세요."
-                  : "저장하지 않은 초안이 있습니다. 저장 후 분할·병합하세요.",
+                : action.kind === "deduplicate"
+                  ? "저장하지 않은 초안이 있습니다. 저장 후 중복을 검토하세요."
+                  : action.kind === "delete"
+                    ? "저장하지 않은 초안이 있습니다. 저장 후 삭제하세요."
+                    : "저장하지 않은 초안이 있습니다. 저장 후 분할·병합하세요.",
         );
     }
     const next =
@@ -717,7 +729,9 @@ export default function TranscriptEditor({
             }
           : action.kind === "insert" ||
               action.kind === "restore" ||
-              action.kind === "restore_batch"
+              action.kind === "restore_batch" ||
+              action.kind === "deduplicate" ||
+              action.kind === "restore_duplicate"
             ? { ...action.data }
             : action.kind === "delete"
               ? {
@@ -761,24 +775,34 @@ export default function TranscriptEditor({
                     ...data,
                     request_id: pendingStructure.current.id,
                   } as Parameters<typeof api.restoreSegments>[1])
-                : action.kind === "restore"
-                  ? await api.restoreSegment(context, {
-                      ...data,
+                : action.kind === "deduplicate"
+                  ? await api.resolveDuplicate(context, {
+                      ...action.data,
                       request_id: pendingStructure.current.id,
-                    } as Parameters<typeof api.restoreSegment>[1])
-                  : action.kind === "delete"
-                    ? await api.deleteSegment(context, {
-                        ...data,
+                    })
+                  : action.kind === "restore_duplicate"
+                    ? await api.restoreDuplicate(context, {
+                        ...action.data,
                         request_id: pendingStructure.current.id,
-                      } as Parameters<typeof api.deleteSegment>[1])
-                    : await (
-                        action.kind === "redo"
-                          ? api.redoStructure
-                          : api.undoStructure
-                      )(context, {
-                        ...data,
-                        request_id: pendingStructure.current.id,
-                      } as Parameters<typeof api.undoStructure>[1]);
+                      })
+                    : action.kind === "restore"
+                      ? await api.restoreSegment(context, {
+                          ...data,
+                          request_id: pendingStructure.current.id,
+                        } as Parameters<typeof api.restoreSegment>[1])
+                      : action.kind === "delete"
+                        ? await api.deleteSegment(context, {
+                            ...data,
+                            request_id: pendingStructure.current.id,
+                          } as Parameters<typeof api.deleteSegment>[1])
+                        : await (
+                            action.kind === "redo"
+                              ? api.redoStructure
+                              : api.undoStructure
+                          )(context, {
+                            ...data,
+                            request_id: pendingStructure.current.id,
+                          } as Parameters<typeof api.undoStructure>[1]);
       if (action.kind === "insert") {
         try {
           localStorage.removeItem(manualAdditionKey(draftScope));
@@ -986,6 +1010,25 @@ export default function TranscriptEditor({
               ? (data) => changeStructure({ kind: "insert", data })
               : undefined
           }
+        />
+      )}
+      {context && transcript.source && (
+        <DuplicateReviewPanel
+          key={`duplicates:${context.run_id}:${transcript.structure_revision || 0}:${transcript.segments.map((s) => `${s.id}:${s.revision}`).join("|")}`}
+          context={context}
+          transcript={transcript}
+          disabled={structureBusy || dirtyIds.size > 0}
+          onResolve={
+            writable
+              ? (data) => changeStructure({ kind: "deduplicate", data })
+              : undefined
+          }
+          onRestore={
+            writable
+              ? (data) => changeStructure({ kind: "restore_duplicate", data })
+              : undefined
+          }
+          onPlay={(range) => audioPlayback.current?.playRange(range)}
         />
       )}
       {context && (

@@ -21,7 +21,7 @@ def load_stack(repo, run, metadata):
     events = repo.structural_events(run, revision)
     source_hash = run["providers"]["cloudflare"]["result_sha256"]
     if (len(events) != revision or revision > 200
-            or any(e.get("operation") not in {"SPLIT", "MERGE", "INSERT", "DELETE", "RESTORE"} or e["after_structure_revision"] != i + 1
+            or any(e.get("operation") not in {"SPLIT", "MERGE", "INSERT", "DELETE", "RESTORE", "DEDUPLICATE", "RESTORE_DUPLICATE"} or e["after_structure_revision"] != i + 1
                    or e.get("source_result_sha256") != source_hash for i, e in enumerate(events))):
         raise HTTPException(409, "이전 구성 이력을 확인할 수 없습니다. 되돌리기를 중단했습니다.")
     return [stack_entry(e) for e in events]
@@ -41,7 +41,7 @@ def load_redo_stack(repo, run, metadata):
         if event.get("operation") != "UNDO":
             break
         if (len(tail) >= 200 or event.get("after_structure_revision") != revision - len(tail)
-                or event.get("source_result_sha256") != source_hash or operation_kind(event) not in {"SPLIT", "MERGE", "INSERT", "DELETE", "RESTORE"}):
+                or event.get("source_result_sha256") != source_hash or operation_kind(event) not in {"SPLIT", "MERGE", "INSERT", "DELETE", "RESTORE", "DEDUPLICATE", "RESTORE_DUPLICATE"}):
             raise HTTPException(409, "이전 되돌리기 이력을 확인할 수 없습니다.")
         tail.append(event)
     return [stack_entry(e) for e in reversed(tail)]
@@ -53,8 +53,8 @@ def operation_kind(event):
 
 
 def blocked_reason(target, entry, saved, source_hash, direction="UNDO"):
-    allowed = {"SPLIT", "MERGE", "INSERT", "DELETE", "RESTORE", "REDO"} if direction == "UNDO" else {"UNDO"}
-    if (not target or target.get("operation") not in allowed or operation_kind(target) not in {"SPLIT", "MERGE", "INSERT", "DELETE", "RESTORE"}
+    allowed = {"SPLIT", "MERGE", "INSERT", "DELETE", "RESTORE", "DEDUPLICATE", "RESTORE_DUPLICATE", "REDO"} if direction == "UNDO" else {"UNDO"}
+    if (not target or target.get("operation") not in allowed or operation_kind(target) not in {"SPLIT", "MERGE", "INSERT", "DELETE", "RESTORE", "DEDUPLICATE", "RESTORE_DUPLICATE"}
             or target.get("source_result_sha256") != source_hash):
         return "되돌릴 이력의 원본 참조가 다릅니다."
     for key, revision in entry["after_revisions"].items():
@@ -106,7 +106,7 @@ def replay(review, project_id, job_id, run_id, payload, user, direction):
     request_id = str(payload.request_id)
     fingerprint = hashlib.sha256(json.dumps({"operation": direction, **payload.model_dump(mode="json", exclude={"request_id"})}, sort_keys=True).encode()).hexdigest()
     target = review.repo.event(run, str(payload.target_event_id))
-    allowed = {"SPLIT", "MERGE", "INSERT", "DELETE", "RESTORE", "REDO"} if direction == "UNDO" else {"UNDO"}
+    allowed = {"SPLIT", "MERGE", "INSERT", "DELETE", "RESTORE", "DEDUPLICATE", "RESTORE_DUPLICATE", "REDO"} if direction == "UNDO" else {"UNDO"}
     if not target or target.get("operation") not in allowed:
         raise HTTPException(409, "선택한 발화 구성 이력을 실행할 수 없습니다.")
     stack = load_stack(review.repo, run, metadata)

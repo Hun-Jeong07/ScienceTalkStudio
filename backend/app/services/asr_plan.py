@@ -78,19 +78,5 @@ def slices(plan, source_sha256, duration_ms):
 
 
 def overlap_candidates(chunks):
-    """Conservative exact-text/time candidates; never remove deliberate repetitions."""
-    candidates = []
-    for previous, current in zip(chunks, chunks[1:]):
-        lower, upper = current['piece']['start_ms'], previous['piece']['end_ms']
-        if lower >= upper: continue
-        def boundary_segments(chunk):
-            return [s for s in chunk['segments'] if s.get('start_ms') is not None and s.get('end_ms') is not None
-                    and s['start_ms'] < upper and s['end_ms'] > lower][-20:]
-        for left in boundary_segments(previous):
-            for right in boundary_segments(current):
-                if left['text'].strip() and left['text'].strip() == right['text'].strip():
-                    candidates.append({'left_segment_id': left['id'], 'right_segment_id': right['id'],
-                                       'start_ms': lower, 'end_ms': upper, 'reason': 'exact_text_at_overlap',
-                                       'automatically_removed': False})
-                    if len(candidates) >= 1000: return candidates
-    return candidates
+    from app.services.overlap_duplicates import detect
+    return detect(chunks)

@@ -14,6 +14,7 @@ from app.services.audio_coverage import coverage
 from app.services.review_insert import insert
 from app.services.review_delete import delete
 from app.services.review_restore import deleted, restore
+from app.services import review_duplicates
 from app.services.term_statistics import TermOptions, statistics
 
 
@@ -76,6 +77,20 @@ class DeleteInput(StructureInput):
 
 class RestoreInput(DeleteInput):
     deletion_event_id: UUID
+    segment_revisions: dict[Annotated[str, Field(min_length=1, max_length=150, pattern=r"^[A-Za-z0-9:_-]+$")], Annotated[int, Field(ge=1, strict=True)]] = Field(max_length=5000)
+
+
+class DuplicateResolveInput(StructureInput):
+    result_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    candidate_id: str = Field(pattern=r"^[0-9a-f]{64}$")
+    remove_from: Literal["left", "right"]
+    left_revision: int = Field(ge=1, strict=True)
+    right_revision: int = Field(ge=1, strict=True)
+
+
+class DuplicateRestoreInput(DeleteInput):
+    result_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    exclusion_event_id: UUID
     segment_revisions: dict[Annotated[str, Field(min_length=1, max_length=150, pattern=r"^[A-Za-z0-9:_-]+$")], Annotated[int, Field(ge=1, strict=True)]] = Field(max_length=5000)
 
 
@@ -193,6 +208,21 @@ def restore_segment(project_id: str, job_id: UUID, run_id: UUID, payload: Restor
 @router.post("/restore-batch")
 def restore_segments(project_id: str, job_id: UUID, run_id: UUID, payload: BatchRestoreInput, request: Request, user: User = Depends(approved_user)):
     return restore(request.app.state.review, project_id, str(job_id), str(run_id), payload, user)
+
+
+@router.get("/duplicates")
+def duplicate_candidates(project_id: str, job_id: UUID, run_id: UUID, request: Request, user: User = Depends(approved_user)):
+    return review_duplicates.listing(request.app.state.review, project_id, str(job_id), str(run_id), user)
+
+
+@router.post("/duplicates/resolve")
+def resolve_duplicate(project_id: str, job_id: UUID, run_id: UUID, payload: DuplicateResolveInput, request: Request, user: User = Depends(approved_user)):
+    return review_duplicates.resolve(request.app.state.review, project_id, str(job_id), str(run_id), payload, user)
+
+
+@router.post("/duplicates/restore")
+def restore_duplicate(project_id: str, job_id: UUID, run_id: UUID, payload: DuplicateRestoreInput, request: Request, user: User = Depends(approved_user)):
+    return review_duplicates.restore(request.app.state.review, project_id, str(job_id), str(run_id), payload, user)
 
 
 @router.get("/export")

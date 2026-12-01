@@ -14,7 +14,8 @@ from app.schemas.transcription import ProviderState, TranscriptionRun
 from app.services.audio_chunks import extract_chunk, offset_transcript, plan_chunks
 from app.services.audio_storage import file_lock
 from app.services.operations import read_ledger
-from app.services.asr_plan import create_plan, slices, request_settings, overlap_candidates
+from app.services.overlap_duplicates import detect as detect_duplicates
+from app.services.asr_plan import create_plan, slices, request_settings
 
 
 class CloudflareRuns:
@@ -219,9 +220,11 @@ class CloudflareRuns:
                 run = self.progress(run, providers={**run["providers"], "cloudflare": state}, external_asr_calls=piece.index + 1, audio_processed=True)
             combined = ProviderTranscript(provider="cloudflare", model=CloudflareAdapter.model, mode="live", language="ko",
                                           text="\n".join(texts), segments=segments)
+            overlap = detect_duplicates(evidence, with_meta=True)
             envelope = {"mode": "live", "audio_processed": True, "source_sha256": run["source_sha256"], "chunk_count": len(pieces),
                         "plan_sha256": plan_digest, "segmentation_plan": plan,
-                        "overlap_review": {"candidates": overlap_candidates(evidence), "automatically_removed": False},
+                        "overlap_review": {"algorithm_version": 2, "candidates": overlap["items"],
+                                           "scan": {k:v for k,v in overlap.items() if k!="items"}, "automatically_removed": False},
                         "raw": {"chunks": chunks}, "transcript": combined.model_dump()}
             digest = self.service.write_result(run, "cloudflare", envelope)
             self.commit_success(marker, run, digest, len(pieces))

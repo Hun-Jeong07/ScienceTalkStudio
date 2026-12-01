@@ -381,6 +381,60 @@ def test_auth_approval_firestore_projects_and_isolation(tmp_path):
     assert newest.get("/api/v1/science-terms",headers=researcher).json()["revision"]==2
     assert newest.get(review,headers=researcher).json()==before_terms
     assert newest.get(review+"/history",headers=researcher).json()==before_term_history
+    # Boundary decisions exercise actual SDK transactions using synthetic 31s audio and fake ASR only.
+    output=io.BytesIO()
+    with wave.open(output,"wb") as sound:
+        sound.setnchannels(1);sound.setsampwidth(2);sound.setframerate(16000);sound.writeframes(b"\0\0"*16000*31)
+    duplicate_audio=output.getvalue()
+    duplicate_job=newest.post(jobs,headers=researcher,json={"request_id":str(uuid4()),"file_name":"sdk-boundary-synthetic.wav","size_bytes":len(duplicate_audio),"sha256":hashlib.sha256(duplicate_audio).hexdigest(),"consent":"authorized_non_student"})
+    assert duplicate_job.status_code==201,duplicate_job.text
+    duplicate_jid=duplicate_job.json()['id'];duplicate_base=f'{jobs}/{duplicate_jid}'
+    assert newest.put(duplicate_base+'/audio?offset=0',headers={**researcher,"Content-Type":"application/octet-stream"},content=duplicate_audio).status_code==200
+    assert newest.post(duplicate_base+'/complete',headers=researcher).status_code==202
+    for marker in newest.app.state.jobs.storage.root.glob('*/queue.json'):newest.app.state.jobs.process_one(marker)
+    assert newest.post(duplicate_base+'/speech-analysis',headers=researcher,json={}).status_code==200
+    duplicate_plan=newest.get(duplicate_base+'/cloudflare-estimate?segmentation_strategy=webrtc_boundary',headers=researcher).json()['segmentation_plan']
+    dispatched=[]
+    def duplicate_caller(audio):
+        index=len(dispatched);dispatched.append(1);piece=duplicate_plan['chunks'][index]
+        text='앞 설명 3 kg이 아니야' if index==0 else '3 kg이 아니야 뒤 설명'
+        raw={'success':True,'result':{'text':text,'segments':[{'text':text,'start':(piece['end_ms']-200)/1000 if index==0 else 0,'end':piece['end_ms']/1000 if index==0 else 0.2}]}}
+        return raw,normalize('cloudflare','sdk-fake-only',raw)
+    newest.app.state.transcription.live.call=duplicate_caller
+    duplicate_run=newest.post(duplicate_base+'/runs/cloudflare',headers=researcher,json={'request_id':str(uuid4()),'consent':'cloudflare_authorized_non_student','segmentation_strategy':'webrtc_boundary','vad_mode':1,'plan_sha256':duplicate_plan['sha256']})
+    assert duplicate_run.status_code==202,duplicate_run.text
+    duplicate_rid=duplicate_run.json()['id']
+    for marker in newest.app.state.jobs.storage.root.glob('*/runs/*/queue.json'):newest.app.state.transcription.process_one(marker)
+    duplicate_review=duplicate_base+'/runs/'+duplicate_rid+'/transcript'
+    duplicate_snapshot=newest.get(duplicate_review,headers=researcher).json()
+    duplicate_listing=newest.get(duplicate_review+'/duplicates',headers=researcher).json();candidate=duplicate_listing['items'][0]
+    assert len(duplicate_listing['items'])==1 and not duplicate_listing['automatically_removed']
+    assert newest.get(duplicate_review+'/duplicates',headers=outsider).status_code==200
+    assert newest.get(duplicate_review+'/duplicates',headers=admin).status_code==404
+    decision={'request_id':str(uuid4()),'structure_revision':0,'result_sha256':duplicate_listing['result_sha256'],'candidate_id':candidate['candidate_id'],'remove_from':'right','left_revision':1,'right_revision':1}
+    assert newest.post(duplicate_review+'/duplicates/resolve',headers=outsider,json=decision).status_code==404
+    decision_saved=newest.post(duplicate_review+'/duplicates/resolve',headers=researcher,json=decision)
+    assert decision_saved.status_code==200,decision_saved.text
+    duplicate_restarted=TestClient(create_app(settings))
+    assert duplicate_restarted.post(duplicate_review+'/duplicates/resolve',headers=researcher,json=decision).json()==decision_saved.json()
+    stale={**decision,'request_id':str(uuid4())}
+    assert duplicate_restarted.post(duplicate_review+'/duplicates/resolve',headers=researcher,json=stale).status_code==409
+    after=duplicate_restarted.get(duplicate_review,headers=researcher).json()
+    assert after['segments'][-1]['text']==' 뒤 설명' and after['structure_undo']['operation']=='DEDUPLICATE'
+    listing=duplicate_restarted.get(duplicate_review+'/duplicates',headers=researcher).json();excluded=listing['excluded'][0]
+    restore_duplicate={'request_id':str(uuid4()),'structure_revision':listing['structure_revision'],'segment_revisions':listing['segment_revisions'],'result_sha256':listing['result_sha256'],'segment_id':excluded['segment']['id'],'revision':excluded['segment']['revision'],'exclusion_event_id':excluded['exclusion_event_id']}
+    restored_duplicate=duplicate_restarted.post(duplicate_review+'/duplicates/restore',headers=researcher,json=restore_duplicate)
+    assert restored_duplicate.status_code==200,restored_duplicate.text
+    restored_state=restored_duplicate.json()['transcript']
+    assert [s['text'] for s in restored_state['segments']]==[s['text'] for s in duplicate_snapshot['segments']]
+    undo_duplicate=duplicate_restarted.post(duplicate_review+'/undo',headers=researcher,json={'request_id':str(uuid4()),'structure_revision':restored_state['structure_revision'],'target_event_id':restored_state['structure_undo']['event_id']})
+    assert undo_duplicate.status_code==200,undo_duplicate.text
+    undone_state=undo_duplicate.json()['transcript']
+    redo_duplicate=duplicate_restarted.post(duplicate_review+'/redo',headers=researcher,json={'request_id':str(uuid4()),'structure_revision':undone_state['structure_revision'],'target_event_id':undone_state['structure_redo']['event_id']})
+    assert redo_duplicate.status_code==200,redo_duplicate.text
+    assert newest.get(duplicate_base+'/audio',headers=researcher).content==duplicate_audio and len(dispatched)==2
+    exported_duplicate=duplicate_restarted.get(duplicate_review+'/export?format=json',headers=researcher).json()
+    assert any(e.get('duplicate_evidence',{}).get('matched_text')=='3 kg이 아니야' for e in exported_duplicate['edits'])
     # Operations expose only bounded metadata, with SDK policy audit/replay and no transcript bypass.
     from datetime import datetime, timezone
     op='/api/v1/admin/operations'
@@ -438,6 +492,9 @@ def test_auth_approval_firestore_projects_and_isolation(tmp_path):
     assert newest.post(review+"/science-terms",headers=researcher,json={}).status_code==403
     assert newest.get(op+'/policy',headers=researcher).status_code==403
     assert newest.get(op+'/pages?kind=jobs',headers=researcher).status_code==403
+    assert newest.get(duplicate_review+'/duplicates',headers=researcher).status_code==403
+    assert newest.post(duplicate_review+'/duplicates/resolve',headers=researcher,json=decision).status_code==403
+    assert newest.post(duplicate_review+'/duplicates/restore',headers=researcher,json=restore_duplicate).status_code==403
     # Exercise throttling separately from approval assertions; admins have no rate bypass.
     policy=policy_restarted.get(op+'/policy',headers=admin).json()
     limited_policy={**change,'request_id':str(uuid4()),'expected_revision':policy['revision'],'policy':{**policy['policy'],'analysis_per_minute':1}}

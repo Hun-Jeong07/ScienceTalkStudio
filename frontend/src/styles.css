@@ -1837,3 +1837,7 @@ select {
   color: var(--green);
 }
 .concordance, .research-explorer pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.duplicate-review pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.duplicate-review button { margin: .25rem .35rem .25rem 0; }
+.duplicate-review [aria-label="중복 후보 목록"] { display: flex; flex-wrap: wrap; gap: .35rem; }

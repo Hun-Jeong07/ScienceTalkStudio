@@ -134,7 +134,9 @@ def test_overlap_candidates_preserve_raw_repetitions_and_ignore_distant_text():
     assert chunks==original and len(found)==1
     assert found[0]['left_segment_id']=='a' and found[0]['right_segment_id']=='b' and not found[0]['automatically_removed']
     chunks[1]['segments'][0]['text']='아니 3 kg'
-    assert asr_plan.overlap_candidates(chunks)==[]
+    partial=asr_plan.overlap_candidates(chunks)
+    assert len(partial)==1 and partial[0]['reason']=='verbatim_suffix_prefix'
+    assert partial[0]['matched_text']=='아니 3 kg' and not partial[0]['automatically_removed']
 
 
 def test_legacy_unplanned_run_keeps_fixed_offsets(setup,monkeypatch):

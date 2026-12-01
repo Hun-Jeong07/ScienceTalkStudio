@@ -136,7 +136,7 @@ class ReviewRepository:
                 self.repo.write(data)
             return deepcopy(result)
 
-    def restructure(self, run, bases, before, after, expected_revision, request_id, fingerprint, operation, user, undo_stack=None, guards=None, restore_from=None):
+    def restructure(self, run, bases, before, after, expected_revision, request_id, fingerprint, operation, user, undo_stack=None, guards=None, restore_from=None, evidence=None):
         source_hash = run["providers"]["cloudflare"]["result_sha256"]
         affected = list(dict.fromkeys([s["id"] for s in before + after + (guards or [])]))
 
@@ -170,7 +170,7 @@ class ReviewRepository:
             retired = {s["id"]: {**(saved.get(s["id"]) or {}), **s, "active": False,
                                   "revision": s["revision"] + 1, "replaced_by": [a["id"] for a in after],
                                   "updated_at": timestamp, "modified_by": user.uid, "source_result_sha256": source_hash,
-                                  "deleted_by_event_id": request_id if operation == "DELETE" else None} for s in before}
+                                  "deleted_by_event_id": request_id if operation in {"DELETE", "DEDUPLICATE"} else None} for s in before}
             created = {s["id"]: ({**saved[s["id"]], **s, "deleted_by_event_id": None} if restore_from else
                                  {**s, "created_base": deepcopy(s), "active": True, "source_result_sha256": source_hash}) for s in after}
             event = {"id": request_id, "operation": operation, "segment_id": (before or after)[0]["id"],
@@ -178,6 +178,8 @@ class ReviewRepository:
                      "fingerprint": fingerprint, "source_result_sha256": source_hash,
                      "before": before[0] if before else None, "after": after[0] if after else None, "before_segments": before, "after_segments": after,
                      "before_structure_revision": revision, "after_structure_revision": revision + 1}
+            if evidence:
+                event["duplicate_evidence"] = deepcopy(evidence)
             if restore_from:
                 event["restore_of_event_ids"] = [restore_from["event_ids"][segment["id"]] for segment in after]
                 if len(after) == 1:
@@ -258,7 +260,7 @@ class ReviewRepository:
             for s in before:
                 records[s["id"]] = {**saved[s["id"]], "active": False, "replaced_by": [p["id"] for p in restored],
                                     "revision": s["revision"] + 1, "modified_by": user.uid, "updated_at": timestamp,
-                                    "deleted_by_event_id": request_id if (direction == "REDO" and operation_kind(target) == "DELETE" or direction == "UNDO" and operation_kind(target) == "RESTORE") else None}
+                                    "deleted_by_event_id": request_id if (direction == "REDO" and operation_kind(target) in {"DELETE", "DEDUPLICATE"} or direction == "UNDO" and operation_kind(target) in {"RESTORE", "RESTORE_DUPLICATE"}) else None}
             remaining_undo = deepcopy(undo_stack[:-1] if direction == "UNDO" else undo_stack)
             remaining_redo = deepcopy(redo_stack[:-1] if direction == "REDO" else redo_stack)
             for entry in remaining_undo + remaining_redo:
@@ -266,7 +268,7 @@ class ReviewRepository:
                 for old, new in zip(target["before_segments"], restored):
                     if entry["after_revisions"].get(old["id"]) == old["revision"]:
                         entry["after_revisions"][old["id"]] = new["revision"]
-                    if operation_kind(target) == "RESTORE" and entry["before_revisions"].get(old["id"]) == saved[old["id"]]["revision"]:
+                    if operation_kind(target) in {"RESTORE", "RESTORE_DUPLICATE"} and entry["before_revisions"].get(old["id"]) == saved[old["id"]]["revision"]:
                         entry["before_revisions"][old["id"]] = new["revision"]
             for entry in remaining_undo + remaining_redo:
                 for old in before:
@@ -278,6 +280,8 @@ class ReviewRepository:
                      "created_at": timestamp, "fingerprint": fingerprint, "source_result_sha256": source_hash,
                      "before": before[0] if before else None, "after": restored[0] if restored else None, "before_segments": before, "after_segments": restored,
                      "before_structure_revision": revision, "after_structure_revision": revision + 1}
+            if target.get("duplicate_evidence"):
+                event["duplicate_evidence"] = deepcopy(target["duplicate_evidence"])
             import json
             if len(json.dumps(event, ensure_ascii=False).encode()) > 700_000:
                 raise HTTPException(422, f"{label} 이력이 너무 큽니다.")
