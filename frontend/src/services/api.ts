@@ -24,6 +24,16 @@ import type { ComparisonReport, EvaluationResult } from "../types/validation";
 import type { AudioCoverage } from "../types/audio-coverage";
 import type { ManualAddition } from "./manual-addition";
 import type { TermOptions, TermStatistics } from "../types/term-statistics";
+import type {
+  ScienceCatalog,
+  CatalogFile,
+  CatalogImport,
+  CatalogPreviewResult,
+  CatalogReceipt,
+  CatalogMeta,
+  CatalogMatchInput,
+  ScienceMatches,
+} from "../types/science-terms";
 const base = (import.meta.env.VITE_API_BASE_URL || "").replace(/\/$/, "");
 export class ApiError extends Error {
   constructor(
@@ -83,6 +93,50 @@ async function downloadFile(
   return { url, filename };
 }
 export const api = {
+  scienceCatalog: (signal?: AbortSignal) =>
+    request<ScienceCatalog>("/api/v1/science-terms", { signal }),
+  previewScienceCatalog: (data: CatalogFile) =>
+    request<CatalogPreviewResult>("/api/v1/admin/science-terms/preview", {
+      method: "POST",
+      body: body(data),
+    }),
+  importScienceCatalog: (data: CatalogImport) =>
+    request<CatalogReceipt>("/api/v1/admin/science-terms/import", {
+      method: "POST",
+      body: body(data),
+    }),
+  restoreScienceCatalog: (data: {
+    request_id: string;
+    expected_revision: number;
+    version_id: string;
+  }) =>
+    request<CatalogReceipt>("/api/v1/admin/science-terms/restore", {
+      method: "POST",
+      body: body(data),
+    }),
+  scienceCatalogHistory: (offset = 0) =>
+    request<{ items: CatalogMeta[]; next_offset: number | null }>(
+      `/api/v1/admin/science-terms/history?offset=${offset}`,
+    ),
+  scienceCatalogVersion: (id: string) =>
+    request<ScienceCatalog>(
+      `/api/v1/admin/science-terms/versions/${encodeURIComponent(id)}`,
+    ),
+  downloadScienceCatalog: (format: "csv" | "json", versionId?: string) =>
+    downloadFile(
+      `/api/v1/admin/science-terms/export?format=${format}${versionId ? `&version_id=${encodeURIComponent(versionId)}` : ""}`,
+      `science-terms.${format}`,
+    ),
+  matchScienceTerms: (
+    run: ReviewContext,
+    data: CatalogMatchInput,
+    signal?: AbortSignal,
+  ) =>
+    request<ScienceMatches>(`${reviewPath(run)}/science-terms`, {
+      method: "POST",
+      body: body(data),
+      signal,
+    }),
   termStatistics: (
     run: ReviewContext,
     options: TermOptions,

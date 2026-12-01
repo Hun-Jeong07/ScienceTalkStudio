@@ -321,6 +321,40 @@ def test_auth_approval_firestore_projects_and_isolation(tmp_path):
     assert TestClient(create_app(settings)).post(review+"/term-statistics",headers=researcher,json={}).json()==term_result
     assert newest.get(review,headers=researcher).json()==before_terms
     assert newest.get(review+"/history",headers=researcher).json()==before_term_history
+    # Global reference material is admin-managed; matching keeps transcript access checks.
+    import json
+    base="/api/v1/admin/science-terms"
+    catalog_source={"title":"SDK 합성 용어 자료","version":"test-1","url":"https://example.invalid/sdk","usagePermission":"테스트 전용, 공식 자료 아님","rightsConfirmed":True}
+    file={"file_name":"sdk-synthetic.json","file_text":json.dumps({"terms":[{"term":"질량"}]},ensure_ascii=False),"source":catalog_source}
+    assert newest.get("/api/v1/science-terms",headers=researcher).json()["revision"]==0
+    assert newest.post(base+"/preview",headers=researcher,json=file).status_code==403
+    preview=newest.post(base+"/preview",headers=admin,json=file)
+    assert preview.status_code==200,preview.text
+    assert not newest.app.state.repo.db.collection("reference_catalogs").document("science").get().exists
+    body={**file,"request_id":str(uuid4()),**{k:preview.json()[k] for k in ("expected_revision","preview_sha256","preview_token")}}
+    receipt=newest.post(base+"/import",headers=admin,json=body)
+    assert receipt.status_code==200,receipt.text
+    assert receipt.json()["revision"]==1
+    catalog_restarted=TestClient(create_app(settings))
+    assert catalog_restarted.post(base+"/import",headers=admin,json=body).json()==receipt.json()
+    current_catalog=catalog_restarted.get("/api/v1/science-terms",headers=researcher).json()
+    assert current_catalog["source"]==catalog_source and current_catalog["term_count"]==1
+    assert catalog_restarted.get(base+"/history",headers=admin).json()["items"][0]["content_sha256"]==current_catalog["content_sha256"]
+    assert catalog_restarted.get(base+"/export?format=json",headers=admin).json()==current_catalog
+    matched=catalog_restarted.post(review+"/science-terms",headers=researcher,json={})
+    assert matched.status_code==200,matched.text
+    assert matched.json()["matched_terms"][0]["saved_occurrences"]==3
+    assert catalog_restarted.post(review+"/science-terms",headers=outsider,json={}).json()==matched.json()
+    assert catalog_restarted.post(review+"/science-terms",headers=admin,json={}).status_code==404
+    restoring={"request_id":str(uuid4()),"expected_revision":1,"version_id":receipt.json()["version_id"]}
+    restored=catalog_restarted.post(base+"/restore",headers=admin,json=restoring)
+    assert restored.status_code==200,restored.text
+    assert restored.json()["revision"]==2
+    assert TestClient(create_app(settings)).post(base+"/restore",headers=admin,json=restoring).json()==restored.json()
+    assert newest.post(base+"/import",headers=admin,json=body).json()==receipt.json()
+    assert newest.get("/api/v1/science-terms",headers=researcher).json()["revision"]==2
+    assert newest.get(review,headers=researcher).json()==before_terms
+    assert newest.get(review+"/history",headers=researcher).json()==before_term_history
     assert client.get("/api/v1/me",headers={"Authorization":"Bearer mock-admin"}).status_code == 401
     assert client.patch(f"/api/v1/admin/users/{uid}",json={"role":"pending"},headers=admin).status_code == 200
     assert client.get(f"/api/v1/projects/{pid}",headers=researcher).status_code == 403
@@ -342,3 +376,5 @@ def test_auth_approval_firestore_projects_and_isolation(tmp_path):
 
     assert newest.post(review+"/restore-batch",headers=researcher,json=batch_payload).status_code==403
     assert newest.post(review+"/term-statistics",headers=researcher,json={}).status_code==403
+    assert newest.get("/api/v1/science-terms",headers=researcher).status_code==403
+    assert newest.post(review+"/science-terms",headers=researcher,json={}).status_code==403

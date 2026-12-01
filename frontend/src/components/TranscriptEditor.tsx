@@ -17,6 +17,7 @@ import ManualDeletionControl from "./ManualDeletionControl";
 import DeletedUtterancesPanel from "./DeletedUtterancesPanel";
 import TermStatisticsPanel from "./TermStatisticsPanel";
 import ReviewSummary from "./ReviewSummary";
+import ScienceTermsPanel from "./ScienceTermsPanel";
 import { manualAdditionKey } from "../services/manual-addition";
 import StructureUndoControl, {
   StructureRedoControl,
@@ -892,6 +893,26 @@ export default function TranscriptEditor({
           ? "Cloudflare 실제 전사 · 단일 제공자 · 연구자 검토 필요"
           : "합성 전사문 · 원본 음성 없음"}
       </p>
+      {context && transcript.source && (
+        <ScienceTermsPanel
+          key={`science:${context.project_id}:${context.job_id}:${context.run_id}:${transcript.structure_revision || 0}:${JSON.stringify(transcript.segments.map((s) => [s.id, s.revision]))}`}
+          context={context}
+          transcript={transcript}
+          disabled={structureBusy || dirtyIds.size > 0}
+          onNavigate={(id) => {
+            if (!structureBusy && !dirtyIds.size) {
+              setFilter("all");
+              setSelected(id);
+              setAnalysisTarget({ id });
+              setFollowPlayback(false);
+            }
+          }}
+          onPlay={(range) => {
+            if (!structureBusy && !dirtyIds.size)
+              audioPlayback.current?.playRange(range);
+          }}
+        />
+      )}
       {context && transcript.source && (
         <TermStatisticsPanel
           key={`terms:${context.project_id}:${context.job_id}:${context.run_id}:${transcript.structure_revision || 0}:${JSON.stringify(transcript.segments.map((s) => [s.id, s.revision]))}`}

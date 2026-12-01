@@ -55,6 +55,15 @@ beforeEach(async () => {
 after(async () => {
   await env?.cleanup();
 });
+test("용어 목록과 불변 버전은 관리자도 브라우저에서 직접 읽거나 변경할 수 없다", async () => {
+  for (const uid of ["owner", "member", "admin", "pending"]) {
+    const db = env.authenticatedContext(uid).firestore();
+    for (const parts of [["reference_catalogs", "science"], ["reference_catalogs", "science", "versions", "v1"]]) {
+      await assertFails(getDoc(doc(db, ...parts)));
+      await assertFails(setDoc(doc(db, ...parts), { revision: 1 }));
+    }
+  }
+});
 test("작업 메타데이터는 소유자도 브라우저에서 직접 읽거나 변경할 수 없다", async () => {
   await env.withSecurityRulesDisabled(async (context) => {
     await setDoc(doc(context.firestore(), "projects", "p1", "jobs", "job1"), {

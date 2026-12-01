@@ -3,6 +3,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 
 from app.api.projects import approved_user, router as projects_router
@@ -11,6 +12,7 @@ from app.api.jobs import router as jobs_router
 from app.api.transcription import router as transcription_router
 from app.api.review import router as review_router
 from app.api.validation import router as validation_router
+from app.api.science_terms import router as science_terms_router
 from app.config import Settings
 from app.repositories.local import LocalRepository
 from app.schemas.models import SegmentEdit, User
@@ -18,6 +20,7 @@ from app.services.export import export_transcript
 from app.services.jobs import JobService
 from app.services.transcription import TranscriptionService
 from app.services.review import ReviewService
+from app.services.science_terms import ScienceCatalog
 
 
 def create_app(settings: Settings | None = None, repository=None, identity=None) -> FastAPI:
@@ -48,19 +51,28 @@ def create_app(settings: Settings | None = None, repository=None, identity=None)
             transcription.stop()
             jobs.stop()
 
-    api = FastAPI(title="ScienceTalk Studio", version="0.26.0", description="인증·전사·편집·음성 재생 API", lifespan=lifespan)
+    api = FastAPI(title="ScienceTalk Studio", version="0.27.0", description="인증·전사·편집·음성 재생 API", lifespan=lifespan)
     api.state.settings = settings
     api.state.repo = repo
     api.state.identity = identity
     api.state.jobs = jobs
     api.state.transcription = transcription
     api.state.review = ReviewService(transcription)
+    api.state.science_catalog = ScienceCatalog(repo)
+
+    @api.exception_handler(RequestValidationError)
+    async def invalid_request(request, error):
+        # Uploaded text and credentials must not be echoed in validation errors.
+        details = [{"loc": e["loc"], "msg": e["msg"], "type": e["type"]} for e in error.errors()]
+        return JSONResponse({"detail": details}, status_code=422)
+
     api.include_router(projects_router)
     api.include_router(users_router)
     api.include_router(jobs_router)
     api.include_router(transcription_router)
     api.include_router(review_router)
     api.include_router(validation_router)
+    api.include_router(science_terms_router)
     api.add_middleware(CORSMiddleware, allow_origins=settings.allowed_origins,
                        allow_credentials=False, allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
                        allow_headers=["Authorization", "Content-Type"])
@@ -74,7 +86,7 @@ def create_app(settings: Settings | None = None, repository=None, identity=None)
 
     @api.get("/health")
     def health():
-        return {"status": "ok", "service": "sciencetalk-api", "mode": settings.asr_mode, "auth_mode": settings.auth_mode, "version": "0.26.0"}
+        return {"status": "ok", "service": "sciencetalk-api", "mode": settings.asr_mode, "auth_mode": settings.auth_mode, "version": "0.27.0"}
 
     @api.get("/api/v1/system")
     def system(user: User = Depends(approved_user)):

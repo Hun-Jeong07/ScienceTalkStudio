@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api } from "../../services/api";
 import type { AppUser } from "../../types";
+import ScienceTermsAdmin from "./ScienceTermsAdmin";
 const labels = {
   pending: "승인 대기",
   researcher: "연구자",
@@ -64,6 +65,7 @@ export default function AdminPanel() {
           {error}
         </p>
       )}
+      <ScienceTermsAdmin />
       <section className="settings-card user-list">
         {users.map((user) => (
           <div className="user-row" key={user.uid}>
