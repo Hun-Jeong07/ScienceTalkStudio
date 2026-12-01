@@ -15,6 +15,7 @@ describe("인증 API 요청", () => {
     const controller = new AbortController();
     const options = {
       profile: "nouns" as const,
+      tfidf_unit: "speaker" as const,
       include_numbers: true,
       stopwords: ["질량"],
     };

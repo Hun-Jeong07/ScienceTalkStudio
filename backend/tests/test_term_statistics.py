@@ -176,7 +176,7 @@ def test_deterministic_pos_case_stopword_and_denominator_rules():
     tokens = [("질량", "NNG"), ("질량", "NNP"), ("kg", "SL"), ("Kg", "SL"),
               ("3.0", "SN"), ("아니", "MAG"), ("변하", "VV-R"), ("은", "JX")]
     engine = SimpleNamespace(tokenize=lambda text, **kw: [SimpleNamespace(form=form, tag=tag) for form, tag in tokens])
-    segments = [{"speaker": "A", "text": "untouched"}]
+    segments = [{"id": "a", "speaker": "A", "text": "untouched"}]
     default = terms.summarize(segments, terms.TermOptions(), engine)
     assert default["included_tokens"] == 4 and default["unique_terms"] == 4
     assert {t["pos"] for t in default["terms"] if t["term"] == "질량"} == {"NNG", "NNP"}
@@ -188,12 +188,12 @@ def test_deterministic_pos_case_stopword_and_denominator_rules():
 
 def test_actual_numbers_units_negation_and_unicode_are_analysis_only():
     original = "  아니야. 질량은 3.0 kg이고 속도는 5 m/s, 변하지 않아. 질량은 속도가 아니다.  "
-    segments = [{"text": original, "speaker": "검증"}]
+    segments = [{"id": "a", "text": original, "speaker": "검증"}]
     result = terms.summarize(segments, terms.TermOptions(profile="content", include_numbers=True), terms.tokenizer())
     forms = {t["term"] for t in result["terms"]}
     assert {"질량", "kg", "속도", "3.0", "5", "않"} <= forms
     assert any(t["pos"] == "VCN" for t in result["terms"])
-    assert segments == [{"text": original, "speaker": "검증"}]
+    assert segments == [{"id": "a", "text": original, "speaker": "검증"}]
 
 
 def test_archived_read_is_allowed_but_tampered_source_is_rejected(reviewed):

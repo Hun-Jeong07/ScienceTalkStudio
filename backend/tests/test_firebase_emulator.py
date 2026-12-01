@@ -300,6 +300,12 @@ def test_auth_approval_firestore_projects_and_isolation(tmp_path):
     assert term_result["counts"]["analyzed"]==2 and term_result["included_tokens"]==5
     assert term_result["terms"][0]["term"]=="질량" and term_result["terms"][0]["count"]==3
     assert term_result["speakers"][0]["terms"][0]["per_1000"]==666.667
+    assert term_result["tfidf"]["document_unit"]=="utterance" and term_result["tfidf"]["document_count"]==2
+    assert next(t for t in term_result["tfidf"]["terms"] if t["term"]=="질량")["idf"]==1
+    assert all(t["document_frequency"]==1 for t in term_result["tfidf"]["terms"] if t["term"]!="질량")
+    speaker_terms=newest.post(review+"/term-statistics",headers=researcher,json={"tfidf_unit":"speaker"}).json()
+    assert speaker_terms["tfidf"]["document_count"]==2 and speaker_terms["tfidf"]["document_unit"]=="speaker"
+    assert newest.post(review+"/term-statistics",headers=outsider,json={"tfidf_unit":"speaker"}).json()==speaker_terms
     assert newest.post(review+"/term-statistics",headers=outsider,json={}).json()==term_result
     assert TestClient(create_app(settings)).post(review+"/term-statistics",headers=researcher,json={}).json()==term_result
     assert newest.get(review,headers=researcher).json()==before_terms

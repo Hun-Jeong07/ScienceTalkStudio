@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../services/api";
-import { termCSV } from "../services/term-export";
+import { termCSV, tfidfCSV } from "../services/term-export";
+import TfidfResults from "./TfidfResults";
 import type { ReviewContext, Transcript } from "../types";
 import type { TermOptions, TermStatistics } from "../types/term-statistics";
 
@@ -15,6 +16,9 @@ export default function TermStatisticsPanel({
 }) {
   const [profile, setProfile] = useState<TermOptions["profile"]>("nouns");
   const [numbers, setNumbers] = useState(false);
+  const [tfidfUnit, setTfidfUnit] = useState<"utterance" | "speaker">(
+    "utterance",
+  );
   const [stopwords, setStopwords] = useState("");
   const [result, setResult] = useState<TermStatistics | null>(null);
   const [loading, setLoading] = useState(false);
@@ -42,6 +46,7 @@ export default function TermStatisticsPanel({
     if (disabled || loading) return;
     const options: TermOptions = {
       profile,
+      tfidf_unit: tfidfUnit,
       include_numbers: numbers,
       stopwords: [
         ...new Set(
@@ -84,6 +89,7 @@ export default function TermStatisticsPanel({
           (id) => revisions[id] !== data.segment_revisions[id],
         ) ||
         data.scope !== "server_saved_reviewed_active" ||
+        data.tfidf?.document_unit !== tfidfUnit ||
         !data.complete
       )
         throw new Error(
@@ -100,10 +106,14 @@ export default function TermStatisticsPanel({
       if (!request.signal.aborted) setLoading(false);
     }
   }
-  function download(format: "json" | "csv") {
+  function download(format: "json" | "csv" | "tfidf") {
     if (!result || disabled) return;
     const data =
-      format === "json" ? JSON.stringify(result, null, 2) : termCSV(result);
+      format === "json"
+        ? JSON.stringify(result, null, 2)
+        : format === "tfidf"
+          ? tfidfCSV(result)
+          : termCSV(result);
     const url = URL.createObjectURL(
       new Blob([data], {
         type:
@@ -115,7 +125,10 @@ export default function TermStatisticsPanel({
     downloads.current.push(url);
     const link = document.createElement("a");
     link.href = url;
-    link.download = `sciencetalk-terms-${context.run_id}.${format}`;
+    link.download =
+      format === "tfidf"
+        ? `sciencetalk-tfidf-${context.run_id}.csv`
+        : `sciencetalk-terms-${context.run_id}.${format}`;
     document.body.append(link);
     link.click();
     link.remove();
@@ -135,6 +148,19 @@ export default function TermStatisticsPanel({
       </p>
       <fieldset disabled={disabled || loading} className="term-options">
         <legend>Kiwi 분석 설정</legend>
+        <label className="field">
+          TF-IDF 문서 단위
+          <select
+            value={tfidfUnit}
+            onChange={(e) => {
+              setTfidfUnit(e.target.value as "utterance" | "speaker");
+              setResult(null);
+            }}
+          >
+            <option value="utterance">검토 완료 발화별</option>
+            <option value="speaker">화자별 발화 묶음</option>
+          </select>
+        </label>
         <label className="field">
           품사 범위
           <select
@@ -298,6 +324,7 @@ export default function TermStatisticsPanel({
               )}
             </>
           )}
+          <TfidfResults analysis={result.tfidf} />
           <details>
             <summary>분석 기준·저장본 버전</summary>
             <p>
@@ -310,11 +337,18 @@ export default function TermStatisticsPanel({
               표기 기준입니다.
             </p>
             <p>
-              설정·전체 빈도·발화 버전은 JSON에 포함됩니다. CSV에는 전체·화자별
-              빈도와 분모를 담습니다.
+              JSON에는 빈도·TF-IDF 전체 결과·설정·발화 버전을 담습니다. CSV는
+              빈도와 TF-IDF를 각각 내보냅니다.
             </p>
           </details>
           <div className="coverage-actions">
+            <button
+              type="button"
+              className="button secondary"
+              onClick={() => download("tfidf")}
+            >
+              TF-IDF CSV
+            </button>
             <button
               type="button"
               className="button secondary"

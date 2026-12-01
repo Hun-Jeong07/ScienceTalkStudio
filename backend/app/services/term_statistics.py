@@ -9,6 +9,7 @@ from fastapi import HTTPException
 from pydantic import Field, field_validator
 
 from app.schemas.models import StrictModel
+from app.services.tfidf import analyze as analyze_tfidf
 
 NOUNS = frozenset({"NNG", "NNP", "SL", "SH"})
 CONTENT = NOUNS | {"VV", "VA", "VX", "VCP", "VCN", "MAG", "MAJ", "XR"}
@@ -22,6 +23,7 @@ _slot = BoundedSemaphore(1)
 
 class TermOptions(StrictModel):
     profile: Literal["nouns", "content"] = "nouns"
+    tfidf_unit: Literal["utterance", "speaker"] = "utterance"
     include_numbers: bool = Field(default=False, strict=True)
     stopwords: list[Annotated[str, Field(min_length=1, max_length=60)]] = Field(default_factory=list, max_length=100)
 
@@ -57,6 +59,7 @@ def summarize(segments, options, engine):
     speaker_counts = defaultdict(Counter)
     speaker_segments = defaultdict(Counter)
     speaker_utterances = Counter()
+    utterance_counts = []
     emitted = 0
     for segment in segments:
         speaker = segment["speaker"]
@@ -74,6 +77,7 @@ def summarize(segments, options, engine):
         global_segments.update(current.keys())
         speaker_counts[speaker].update(current)
         speaker_segments[speaker].update(current.keys())
+        utterance_counts.append((segment, current))
         if len(global_counts) > MAX_UNIQUE:
             raise HTTPException(422, "서로 다른 용어가 5,000개를 넘습니다. 프로젝트를 나누어 분석하세요.")
 
@@ -90,7 +94,7 @@ def summarize(segments, options, engine):
                           "included_tokens": speaker_counts[name].total(),
                           "terms": rows(speaker_counts[name], speaker_segments[name])}
                          for name, count in sorted(speaker_utterances.items())],
-            "included_pos": sorted(tags)}
+            "included_pos": sorted(tags), "tfidf": analyze_tfidf(utterance_counts, options.tfidf_unit)}
 
 
 def statistics(review, project_id, job_id, run_id, user, options):

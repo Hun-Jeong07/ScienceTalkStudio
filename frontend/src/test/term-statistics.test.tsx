@@ -10,7 +10,7 @@ import {
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import TermStatisticsPanel from "../components/TermStatisticsPanel";
 import { api } from "../services/api";
-import { termCSV } from "../services/term-export";
+import { termCSV, tfidfCSV } from "../services/term-export";
 import type { Transcript } from "../types";
 import type { TermStatistics } from "../types/term-statistics";
 
@@ -74,7 +74,71 @@ const report: TermStatistics = {
     unit: "form_and_pos",
     rate_denominator: "included_tokens",
   },
-  options: { profile: "nouns", include_numbers: false, stopwords: [] },
+  options: {
+    profile: "nouns",
+    tfidf_unit: "utterance",
+    include_numbers: false,
+    stopwords: [],
+  },
+  tfidf: {
+    document_unit: "utterance",
+    document_count: 2,
+    nonempty_document_count: 2,
+    vocabulary_size: 2,
+    terms: [
+      {
+        term: "질량",
+        pos: "NNG",
+        count: 3,
+        document_frequency: 2,
+        idf: 1,
+        score: 0.65,
+      },
+    ],
+    documents: [
+      {
+        id: "s1",
+        label: "검토 발화 1 · 화자 A",
+        segment_ids: ["s1"],
+        included_tokens: 3,
+        terms: [
+          {
+            term: "질량",
+            pos: "NNG",
+            count: 2,
+            document_frequency: 2,
+            idf: 1,
+            score: 0.8,
+          },
+        ],
+      },
+      {
+        id: "s2",
+        label: "검토 발화 2 · 화자 B",
+        segment_ids: ["s2"],
+        included_tokens: 2,
+        terms: [
+          {
+            term: "질량",
+            pos: "NNG",
+            count: 1,
+            document_frequency: 2,
+            idf: 1,
+            score: 0.5,
+          },
+        ],
+      },
+    ],
+    method: {
+      implementation: "sciencetalk_sparse_tfidf_v1",
+      tf: "raw_count",
+      idf: "ln((1+N)/(1+df))+1",
+      norm: "l2",
+      global_score: "mean_over_all_documents",
+      zero_term_documents: "included_in_N",
+      round_decimals: 8,
+    },
+  },
   included_pos: ["NNG", "NNP", "SL", "SH"],
   counts: {
     active: 4,
@@ -179,7 +243,12 @@ it("품사·숫자·제외어 설정을 보내고 설정이 바뀌면 이전 결
   await analyze();
   expect(api.termStatistics).toHaveBeenLastCalledWith(
     context,
-    { profile: "content", include_numbers: true, stopwords: ["질량", "kg"] },
+    {
+      profile: "content",
+      tfidf_unit: "utterance",
+      include_numbers: true,
+      stopwords: ["질량", "kg"],
+    },
     expect.any(AbortSignal),
   );
 });
@@ -325,4 +394,89 @@ it("CSV에 화자별 빈도·분모를 포함하고 수식·따옴표를 안전�
   expect(csv).toContain('"\'=SUM(1,""2"")"');
   expect(csv).toContain('"화자","\'=화자","질량","NNG","2","1","666.667","3"');
   expect(report.speakers[0].speaker).toBe("화자 A");
+});
+
+it("TF-IDF 문서 단위 설정을 전달하고 단위 변경 시 이전 분석을 지운다", async () => {
+  show();
+  await analyze();
+  fireEvent.change(screen.getByLabelText("TF-IDF 문서 단위"), {
+    target: { value: "speaker" },
+  });
+  expect(screen.queryByText(/분석 2발화/)).not.toBeInTheDocument();
+  vi.mocked(api.termStatistics).mockResolvedValueOnce({
+    ...report,
+    tfidf: { ...report.tfidf, document_unit: "speaker" },
+  });
+  await analyze();
+  expect(api.termStatistics).toHaveBeenLastCalledWith(
+    context,
+    { ...report.options, tfidf_unit: "speaker" },
+    expect.any(AbortSignal),
+  );
+});
+
+it("요청과 다른 TF-IDF 문서 단위 응답은 표시·내보내기를 거절한다", async () => {
+  vi.mocked(api.termStatistics).mockResolvedValueOnce({
+    ...report,
+    tfidf: { ...report.tfidf, document_unit: "speaker" },
+  });
+  show();
+  fireEvent.click(screen.getByRole("button", { name: "검토 완료본 분석" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "저장본이 바뀌었습니다",
+  );
+  expect(
+    screen.queryByRole("button", { name: "TF-IDF CSV" }),
+  ).not.toBeInTheDocument();
+});
+
+it("TF-IDF CSV는 표시 범위와 무관하게 전체·모든 문서 점수와 계산 설정을 담는다", () => {
+  const changed = structuredClone(report);
+  changed.tfidf.documents[0].label = '=화자,"검증"';
+  const csv = tfidfCSV(changed);
+  expect(csv.startsWith("\uFEFF")).toBe(true);
+  expect(csv).toContain('"전체 평균"');
+  expect(csv).toContain('"\'=화자,""검증"""');
+  expect(csv).toContain('"s2"');
+  expect(csv).toContain('"ln((1+N)/(1+df))+1","l2","mean_over_all_documents"');
+  expect(report.tfidf.documents[0].label).toBe("검토 발화 1 · 화자 A");
+});
+
+it("TF-IDF CSV 버튼이 별도 파일명과 전체 분석 CSV를 만든다", async () => {
+  const create = vi.fn().mockReturnValue("blob:tfidf");
+  vi.stubGlobal("URL", { createObjectURL: create, revokeObjectURL: vi.fn() });
+  const click = vi
+    .spyOn(HTMLAnchorElement.prototype, "click")
+    .mockImplementation(function (this: HTMLAnchorElement) {
+      expect(this.download).toBe("sciencetalk-tfidf-r.csv");
+    });
+  show();
+  await analyze();
+  fireEvent.click(screen.getByRole("button", { name: "TF-IDF CSV" }));
+  const text = await new Promise<string>((resolve) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.readAsText(create.mock.calls[0][0]);
+  });
+  expect(text).toContain('"전체 평균"');
+  expect(text).toContain('"s1"');
+  expect(text).toContain('"s2"');
+  expect(click).toHaveBeenCalledTimes(1);
+  click.mockRestore();
+});
+
+it("모든 용어가 제외돼도 TF-IDF CSV에 문서 수·빈 문서·참조를 남긴다", () => {
+  const empty = structuredClone(report);
+  empty.tfidf.nonempty_document_count = 0;
+  empty.tfidf.terms = [];
+  empty.tfidf.documents = empty.tfidf.documents.map((d) => ({
+    ...d,
+    terms: [],
+    included_tokens: 0,
+  }));
+  const csv = tfidfCSV(empty);
+  expect(csv).toContain('"전체 평균","","전체 평균","utterance","2","2"');
+  expect(csv).toContain('"문서","s1"');
+  expect(csv).toContain('"문서","s2"');
+  expect(csv).not.toContain('"질량"');
 });

@@ -1,5 +1,6 @@
 export interface TermOptions {
   profile: "nouns" | "content";
+  tfidf_unit?: "utterance" | "speaker";
   include_numbers: boolean;
   stopwords: string[];
 }
@@ -10,7 +11,39 @@ export interface TermFrequency {
   segment_count: number;
   per_1000: number;
 }
+export interface TfidfTerm {
+  term: string;
+  pos: string;
+  count: number;
+  document_frequency: number;
+  idf: number;
+  score: number;
+}
+export interface TfidfAnalysis {
+  document_unit: "utterance" | "speaker";
+  document_count: number;
+  nonempty_document_count: number;
+  vocabulary_size: number;
+  terms: TfidfTerm[];
+  documents: {
+    id: string;
+    label: string;
+    segment_ids: string[];
+    included_tokens: number;
+    terms: TfidfTerm[];
+  }[];
+  method: {
+    implementation: string;
+    tf: string;
+    idf: string;
+    norm: string;
+    global_score: string;
+    zero_term_documents: string;
+    round_decimals: number;
+  };
+}
 export interface TermStatistics {
+  tfidf: TfidfAnalysis;
   project_id: string;
   job_id: string;
   run_id: string;
