@@ -1836,3 +1836,4 @@ select {
 .term-table thead {
   color: var(--green);
 }
+.concordance, .research-explorer pre { white-space: pre-wrap; overflow-wrap: anywhere; }

@@ -99,3 +99,93 @@ export function tfidfCSV(result: TermStatistics) {
       );
   return `\uFEFF${rows.join("\r\n")}\r\n`;
 }
+
+export function cooccurrenceCSV(result: TermStatistics) {
+  const c = result.cooccurrence;
+  const rows: (string | number)[][] = [
+    [
+      "용어 A",
+      "품사 A",
+      "용어 B",
+      "품사 B",
+      "함께 나온 발화 수",
+      "A 발화 수",
+      "B 발화 수",
+      "Jaccard",
+      "선택 어휘",
+      "전체 어휘",
+      "발화 수",
+    ],
+  ];
+  for (const p of c.pairs)
+    rows.push([
+      p.left.term,
+      p.left.pos,
+      p.right.term,
+      p.right.pos,
+      p.count,
+      p.left_df,
+      p.right_df,
+      p.jaccard,
+      c.selected_vocabulary,
+      c.eligible_vocabulary,
+      c.document_count,
+    ]);
+  if (!c.pairs.length)
+    rows.push([
+      "",
+      "",
+      "",
+      "",
+      0,
+      0,
+      0,
+      "",
+      c.selected_vocabulary,
+      c.eligible_vocabulary,
+      c.document_count,
+    ]);
+  return `\uFEFF${rows.map((row) => row.map(cell).join(",")).join("\r\n")}\r\n`;
+}
+export function topicsCSV(result: TermStatistics) {
+  const m = result.topic_model;
+  const rows: (string | number)[][] = [
+    [
+      "범위",
+      "토픽",
+      "용어/문서",
+      "품사/문서 ID",
+      "비중",
+      "상태",
+      "분석 단위",
+      "라이브러리",
+      "시드",
+      "최대 반복",
+      "전체 어휘",
+    ],
+  ];
+  const meta = [
+    m.status,
+    result.tfidf.document_unit,
+    m.library_version || "",
+    m.method.random_state,
+    m.method.max_iter,
+    m.vocabulary_size ?? 0,
+  ];
+  for (const t of m.topics)
+    for (const term of t.terms)
+      rows.push([
+        "상위 용어",
+        t.id + 1,
+        term.term,
+        term.pos,
+        term.weight,
+        ...meta,
+      ]);
+  for (const d of m.documents)
+    d.weights.forEach((weight, i) =>
+      rows.push(["문서", i + 1, d.label, d.id, weight, ...meta]),
+    );
+  if (m.status !== "ready") rows.push(["상태", "", m.reason, "", "", ...meta]);
+  return `\uFEFF${rows.map((row) => row.map(cell).join(",")).join("\r\n")}\r\n`;
+}

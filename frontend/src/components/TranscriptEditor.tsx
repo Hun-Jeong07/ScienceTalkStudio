@@ -584,6 +584,9 @@ export default function TranscriptEditor({
   onReload?: () => Promise<void>;
 }) {
   const [selected, setSelected] = useState(transcript.segments[0]?.id || "");
+  const [analysisTarget, setAnalysisTarget] = useState<{ id: string } | null>(
+    null,
+  );
   const [filter, setFilter] = useState("all");
   const [error, setError] = useState("");
   const segment = transcript.segments.find((s) => s.id === selected);
@@ -602,6 +605,12 @@ export default function TranscriptEditor({
   const [followPlayback, setFollowPlayback] = useState(true);
   const segmentList = useRef<HTMLDivElement>(null);
   const segmentRows = useRef(new Map<string, HTMLButtonElement>());
+  useEffect(() => {
+    if (analysisTarget)
+      segmentRows.current
+        .get(analysisTarget.id)
+        ?.scrollIntoView?.({ block: "nearest" });
+  }, [analysisTarget]);
   latest.current = transcript;
   useEffect(() => {
     setDirtyIds((previous) => {
@@ -891,6 +900,22 @@ export default function TranscriptEditor({
           context={context}
           transcript={transcript}
           disabled={structureBusy || dirtyIds.size > 0}
+          onNavigate={(id) => {
+            if (
+              structureBusy ||
+              dirtyIds.size > 0 ||
+              !transcript.segments.some((s) => s.id === id)
+            )
+              return;
+            setFilter("all");
+            setSelected(id);
+            setAnalysisTarget({ id });
+            setFollowPlayback(false);
+          }}
+          onPlay={(range) => {
+            if (!structureBusy && dirtyIds.size === 0)
+              audioPlayback.current?.playRange(range);
+          }}
         />
       )}
       {context && transcript.audio && transcript.source && (

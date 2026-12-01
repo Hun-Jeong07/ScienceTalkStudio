@@ -1,6 +1,6 @@
 # 검토 완료본의 Kiwi 용어·화자별 빈도
 
-앱 0.24.0, 2026-12-01. 발화를 **검토 완료**로 저장한 뒤 편집기의 **용어·화자별 빈도 → 검토 완료본 분석**을 누릅니다. 원본 ASR·수정본·검토 상태·수정 이력을 변경하지 않는 조회 기능입니다. 자동 실행이나 단축키는 없습니다. 같은 분석에 [TF-IDF 핵심 용어](tfidf.md)를 추가했으며 문서 단위를 발화별/화자별로 선택할 수 있습니다.
+앱 0.25.0, 2026-12-01. 발화를 **검토 완료**로 저장한 뒤 편집기의 **용어·화자별 빈도 → 검토 완료본 분석**을 누릅니다. 원본 ASR·수정본·검토 상태·수정 이력을 변경하지 않는 조회 기능입니다. 자동 실행이나 단축키는 없습니다. 같은 분석에서 [TF-IDF](tfidf.md)와 [문맥·유사 발화·동시출현·선택 실행 LDA](research-explorer.md)를 제공합니다.
 
 ## 분석 기준
 
@@ -13,13 +13,13 @@
 
 ## 실행·권한·한도
 
-`POST /api/v1/projects/{project_id}/jobs/{job_id}/runs/{run_id}/transcript/term-statistics`는 `profile`, `include_numbers`, `stopwords`, `tfidf_unit` 설정만 받습니다. 임의 전사문·저장 필드·검토 상태는 받지 않습니다. 승인/소유·공유 검사와 성공한 실제 ASR 출처 해시 검증을 거쳐 리뷰 스냅샷을 읽습니다. 공유 읽기 전용·보관 프로젝트는 기존 읽기 권한으로 조회하고 공유/승인 철회 시 거절합니다.
+`POST /api/v1/projects/{project_id}/jobs/{job_id}/runs/{run_id}/transcript/term-statistics`는 `profile`, `include_numbers`, `stopwords`, `tfidf_unit`, `topic_count` 설정만 받습니다. 임의 전사문·저장 필드·검토 상태는 받지 않습니다. 승인/소유·공유 검사와 성공한 실제 ASR 출처 해시 검증을 거쳐 리뷰 스냅샷을 읽습니다. 공유 읽기 전용·보관 프로젝트는 기존 읽기 권한으로 조회하고 공유/승인 철회 시 거절합니다.
 
 Kiwi **0.25.1**, 패키지 모델 **0.25.0**, `cong`, 작업자 1개입니다. 전사문을 외부 NLP 서비스로 전송하지 않습니다. `typos=None`, `normalize_coda=False`, `integrate_allomorph=False`, 오타/다어절 사전 비활성화이며 기본 형태소 사전은 사용합니다. 첫 분석에서 모델만 한 번 초기화하고 대상 0개이면 초기화하지 않습니다. 모델 실패는 **503**으로 알리고 대체 분석기/가짜 결과로 전환하지 않습니다.
 
 요청당 검토 완료 **1,000발화·50,000자·100화자**, 생성된 전체 형태소 **20,000개**, 통과한 고유 용어 **5,000개**입니다. 제외어는 **100개·각 60자**입니다. 한도 초과는 **422**로 거절하며 일부 집계 결과를 반환하지 않습니다. 프로세스당 동시 분석 1개, 사용 중에는 **429**입니다. HTTP 취소가 이미 실행 중인 네이티브 Kiwi 연산을 강제 중단하지는 않으므로 한도로 작업량을 제한합니다.
 
-기존 가상환경에 `python -m pip install -r backend/requirements.lock`로 설치합니다. Kiwi·모델·NumPy·tqdm만 고정 추가했습니다. API 키·Firebase 설정·Rules·인덱스 변경이 필요하지 않습니다. 결과·전사문을 서버 파일/Firestore에 새로 저장하지 않으며 Firebase Spark·Workers Free·기존 자원과 ASR 호출 수를 유지합니다.
+기존 가상환경에 `python -m pip install -r backend/requirements.lock`로 설치합니다. Kiwi·모델과 로컬 LDA용 scikit-learn을 포함한 의존성을 고정합니다. API 키·Firebase 설정·Rules·인덱스 변경이 필요하지 않습니다. 결과·전사문을 서버 파일/Firestore에 새로 저장하지 않으며 Firebase Spark·Workers Free·기존 자원과 ASR 호출 수를 유지합니다.
 
 ## 화면과 내보내기
 

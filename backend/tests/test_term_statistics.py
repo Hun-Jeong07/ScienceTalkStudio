@@ -175,7 +175,7 @@ def test_manual_reviewed_included_then_deleted_excluded(reviewed):
 def test_deterministic_pos_case_stopword_and_denominator_rules():
     tokens = [("질량", "NNG"), ("질량", "NNP"), ("kg", "SL"), ("Kg", "SL"),
               ("3.0", "SN"), ("아니", "MAG"), ("변하", "VV-R"), ("은", "JX")]
-    engine = SimpleNamespace(tokenize=lambda text, **kw: [SimpleNamespace(form=form, tag=tag) for form, tag in tokens])
+    engine = SimpleNamespace(tokenize=lambda text, **kw: [SimpleNamespace(form=form, tag=tag, start=0, len=1) for form, tag in tokens])
     segments = [{"id": "a", "speaker": "A", "text": "untouched"}]
     default = terms.summarize(segments, terms.TermOptions(), engine)
     assert default["included_tokens"] == 4 and default["unique_terms"] == 4

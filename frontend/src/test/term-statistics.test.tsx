@@ -9,6 +9,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import TermStatisticsPanel from "../components/TermStatisticsPanel";
+import { emptyResearch } from "./research-fixture";
 import { api } from "../services/api";
 import { termCSV, tfidfCSV } from "../services/term-export";
 import type { Transcript } from "../types";
@@ -53,6 +54,7 @@ const mass = {
   per_1000: 600,
 };
 const report: TermStatistics = {
+  ...structuredClone(emptyResearch),
   ...context,
   source_sha256: "audio",
   result_sha256: "result",
@@ -77,6 +79,7 @@ const report: TermStatistics = {
   options: {
     profile: "nouns",
     tfidf_unit: "utterance",
+    topic_count: 0,
     include_numbers: false,
     stopwords: [],
   },
@@ -246,6 +249,7 @@ it("품사·숫자·제외어 설정을 보내고 설정이 바뀌면 이전 결
     {
       profile: "content",
       tfidf_unit: "utterance",
+      topic_count: 0,
       include_numbers: true,
       stopwords: ["질량", "kg"],
     },

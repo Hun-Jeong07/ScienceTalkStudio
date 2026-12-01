@@ -1,6 +1,7 @@
 export interface TermOptions {
   profile: "nouns" | "content";
   tfidf_unit?: "utterance" | "speaker";
+  topic_count?: 0 | 2 | 3 | 4 | 5 | 6;
   include_numbers: boolean;
   stopwords: string[];
 }
@@ -43,6 +44,62 @@ export interface TfidfAnalysis {
   };
 }
 export interface TermStatistics {
+  evidence: {
+    segment_id: string;
+    unlocated?: { term: string; pos: string; count: number }[];
+    spans: { term: string; pos: string; start: number; end: number }[];
+  }[];
+  similarity: { basis: string; documents: TfidfAnalysis["documents"] };
+  cooccurrence: {
+    unit: string;
+    document_count: number;
+    eligible_vocabulary: number;
+    selected_vocabulary: number;
+    vocabulary_limited: boolean;
+    vocabulary_limit: number;
+    selection: string;
+    pairs: {
+      left: { term: string; pos: string };
+      right: { term: string; pos: string };
+      count: number;
+      left_df: number;
+      right_df: number;
+      jaccard: number;
+    }[];
+  };
+  topic_model: {
+    status: "disabled" | "insufficient" | "limited" | "ready";
+    reason: string;
+    requested_topics: number;
+    document_count?: number;
+    vocabulary_size?: number;
+    library_version?: string;
+    iterations?: number;
+    excluded_empty_document_ids: string[];
+    method: {
+      name: string;
+      input: string;
+      random_state: number;
+      learning_method: string;
+      max_iter: number;
+      max_doc_update_iter: number;
+      n_jobs: number;
+      native_threads: number;
+      top_words: number;
+    };
+    topics: {
+      id: number;
+      share: number;
+      terms_limited: boolean;
+      terms: { term: string; pos: string; weight: number }[];
+    }[];
+    documents: {
+      id: string;
+      label: string;
+      segment_ids: string[];
+      weights: number[];
+    }[];
+  };
   tfidf: TfidfAnalysis;
   project_id: string;
   job_id: string;

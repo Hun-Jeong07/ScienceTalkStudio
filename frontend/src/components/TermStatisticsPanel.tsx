@@ -1,7 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../services/api";
-import { termCSV, tfidfCSV } from "../services/term-export";
+import {
+  termCSV,
+  tfidfCSV,
+  cooccurrenceCSV,
+  topicsCSV,
+} from "../services/term-export";
 import TfidfResults from "./TfidfResults";
+import ResearchExplorer from "./ResearchExplorer";
 import type { ReviewContext, Transcript } from "../types";
 import type { TermOptions, TermStatistics } from "../types/term-statistics";
 
@@ -9,16 +15,31 @@ export default function TermStatisticsPanel({
   context,
   transcript,
   disabled,
+  onNavigate,
+  onPlay,
 }: {
   context: ReviewContext;
   transcript: Transcript;
   disabled: boolean;
+  onNavigate?: (id: string) => void;
+  onPlay?: (range: { start_ms: number; end_ms: number }) => void;
 }) {
   const [profile, setProfile] = useState<TermOptions["profile"]>("nouns");
   const [numbers, setNumbers] = useState(false);
   const [tfidfUnit, setTfidfUnit] = useState<"utterance" | "speaker">(
     "utterance",
   );
+  const [topicCount, setTopicCount] =
+    useState<NonNullable<TermOptions["topic_count"]>>(0);
+  const [focusTerm, setFocusTerm] = useState<{
+    term: string;
+    pos: string;
+  } | null>(null);
+  const [focusSerial, setFocusSerial] = useState(0);
+  function focus(term: { term: string; pos: string }) {
+    setFocusTerm(term);
+    setFocusSerial((n) => n + 1);
+  }
   const [stopwords, setStopwords] = useState("");
   const [result, setResult] = useState<TermStatistics | null>(null);
   const [loading, setLoading] = useState(false);
@@ -47,6 +68,7 @@ export default function TermStatisticsPanel({
     const options: TermOptions = {
       profile,
       tfidf_unit: tfidfUnit,
+      topic_count: topicCount,
       include_numbers: numbers,
       stopwords: [
         ...new Set(
@@ -90,12 +112,14 @@ export default function TermStatisticsPanel({
         ) ||
         data.scope !== "server_saved_reviewed_active" ||
         data.tfidf?.document_unit !== tfidfUnit ||
+        data.topic_model?.requested_topics !== topicCount ||
         !data.complete
       )
         throw new Error(
           "저장본이 바뀌었습니다. 저장본 새로고침 후 다시 분석하세요.",
         );
       setResult(data);
+      setFocusTerm(null);
       setSpeaker("");
       setSearch("");
       setLimit(50);
@@ -106,14 +130,20 @@ export default function TermStatisticsPanel({
       if (!request.signal.aborted) setLoading(false);
     }
   }
-  function download(format: "json" | "csv" | "tfidf") {
+  function download(
+    format: "json" | "csv" | "tfidf" | "cooccurrence" | "topics",
+  ) {
     if (!result || disabled) return;
     const data =
       format === "json"
         ? JSON.stringify(result, null, 2)
         : format === "tfidf"
           ? tfidfCSV(result)
-          : termCSV(result);
+          : format === "cooccurrence"
+            ? cooccurrenceCSV(result)
+            : format === "topics"
+              ? topicsCSV(result)
+              : termCSV(result);
     const url = URL.createObjectURL(
       new Blob([data], {
         type:
@@ -125,10 +155,9 @@ export default function TermStatisticsPanel({
     downloads.current.push(url);
     const link = document.createElement("a");
     link.href = url;
-    link.download =
-      format === "tfidf"
-        ? `sciencetalk-tfidf-${context.run_id}.csv`
-        : `sciencetalk-terms-${context.run_id}.${format}`;
+    link.download = ["tfidf", "cooccurrence", "topics"].includes(format)
+      ? `sciencetalk-${format}-${context.run_id}.csv`
+      : `sciencetalk-terms-${context.run_id}.${format}`;
     document.body.append(link);
     link.click();
     link.remove();
@@ -148,6 +177,27 @@ export default function TermStatisticsPanel({
       </p>
       <fieldset disabled={disabled || loading} className="term-options">
         <legend>Kiwi 분석 설정</legend>
+        <label className="field">
+          LDA 토픽 수
+          <select
+            value={topicCount}
+            onChange={(e) => {
+              setTopicCount(
+                Number(e.target.value) as NonNullable<
+                  TermOptions["topic_count"]
+                >,
+              );
+              setResult(null);
+            }}
+          >
+            <option value={0}>사용 안 함</option>
+            {[2, 3, 4, 5, 6].map((n) => (
+              <option key={n} value={n}>
+                {n}개
+              </option>
+            ))}
+          </select>
+        </label>
         <label className="field">
           TF-IDF 문서 단위
           <select
@@ -302,7 +352,15 @@ export default function TermStatisticsPanel({
                   <tbody>
                     {visible.slice(0, limit).map((row) => (
                       <tr key={`${row.term}:${row.pos}`}>
-                        <th scope="row">{row.term}</th>
+                        <th scope="row">
+                          <button
+                            type="button"
+                            className="button text-button"
+                            onClick={() => focus(row)}
+                          >
+                            {row.term}
+                          </button>
+                        </th>
                         <td>{row.pos}</td>
                         <td>{row.count}</td>
                         <td>{row.segment_count}</td>
@@ -324,7 +382,15 @@ export default function TermStatisticsPanel({
               )}
             </>
           )}
-          <TfidfResults analysis={result.tfidf} />
+          <TfidfResults analysis={result.tfidf} onTerm={focus} />
+          <ResearchExplorer
+            key={`explore:${focusSerial}`}
+            result={result}
+            transcript={transcript}
+            focus={focusTerm}
+            onNavigate={onNavigate}
+            onPlay={onPlay}
+          />
           <details>
             <summary>분석 기준·저장본 버전</summary>
             <p>
@@ -342,6 +408,20 @@ export default function TermStatisticsPanel({
             </p>
           </details>
           <div className="coverage-actions">
+            <button
+              type="button"
+              className="button secondary"
+              onClick={() => download("cooccurrence")}
+            >
+              동시출현 CSV
+            </button>
+            <button
+              type="button"
+              className="button secondary"
+              onClick={() => download("topics")}
+            >
+              토픽 CSV
+            </button>
             <button
               type="button"
               className="button secondary"

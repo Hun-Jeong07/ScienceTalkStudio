@@ -300,6 +300,14 @@ def test_auth_approval_firestore_projects_and_isolation(tmp_path):
     assert term_result["counts"]["analyzed"]==2 and term_result["included_tokens"]==5
     assert term_result["terms"][0]["term"]=="질량" and term_result["terms"][0]["count"]==3
     assert term_result["speakers"][0]["terms"][0]["per_1000"]==666.667
+    assert len(term_result["evidence"])==len(term_result["similarity"]["documents"])==2
+    assert term_result["cooccurrence"]["pairs"] and term_result["topic_model"]["status"]=="disabled"
+    research_response=newest.post(review+"/term-statistics",headers=researcher,json={"topic_count":2})
+    assert research_response.status_code==200,research_response.text
+    research_result=research_response.json()
+    assert research_result["topic_model"]["status"]=="ready"
+    assert all(abs(sum(d["weights"])-1)<1e-6 for d in research_result["topic_model"]["documents"])
+    assert newest.post(review+"/term-statistics",headers=outsider,json={"topic_count":2}).json()==research_result
     assert term_result["tfidf"]["document_unit"]=="utterance" and term_result["tfidf"]["document_count"]==2
     assert next(t for t in term_result["tfidf"]["terms"] if t["term"]=="질량")["idf"]==1
     assert all(t["document_frequency"]==1 for t in term_result["tfidf"]["terms"] if t["term"]!="질량")

@@ -3,8 +3,10 @@ import type { TfidfAnalysis } from "../types/term-statistics";
 
 export default function TfidfResults({
   analysis,
+  onTerm,
 }: {
   analysis: TfidfAnalysis;
+  onTerm?: (term: { term: string; pos: string }) => void;
 }) {
   const [document, setDocument] = useState("");
   const [query, setQuery] = useState("");
@@ -86,7 +88,19 @@ export default function TfidfResults({
               <tbody>
                 {rows.slice(0, limit).map((row) => (
                   <tr key={`${row.term}:${row.pos}`}>
-                    <th scope="row">{row.term}</th>
+                    <th scope="row">
+                      {onTerm ? (
+                        <button
+                          type="button"
+                          className="button text-button"
+                          onClick={() => onTerm(row)}
+                        >
+                          {row.term}
+                        </button>
+                      ) : (
+                        row.term
+                      )}
+                    </th>
                     <td>{row.pos}</td>
                     <td>{row.score.toFixed(8)}</td>
                     <td>{row.count}</td>

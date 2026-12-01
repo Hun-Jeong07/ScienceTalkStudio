@@ -1,7 +1,7 @@
 {
   "name": "sciencetalk-studio",
   "private": true,
-  "version": "0.24.0",
+  "version": "0.25.0",
   "type": "module",
   "overrides": {
     "@grpc/grpc-js": "1.14.7"

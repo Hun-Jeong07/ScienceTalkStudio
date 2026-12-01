@@ -9,7 +9,8 @@ from fastapi import HTTPException
 from pydantic import Field, field_validator
 
 from app.schemas.models import StrictModel
-from app.services.tfidf import analyze as analyze_tfidf
+from app.services.tfidf import analyze as analyze_tfidf, group_documents
+from app.services.research_analysis import cooccurrence, topic_model
 
 NOUNS = frozenset({"NNG", "NNP", "SL", "SH"})
 CONTENT = NOUNS | {"VV", "VA", "VX", "VCP", "VCN", "MAG", "MAJ", "XR"}
@@ -24,6 +25,7 @@ _slot = BoundedSemaphore(1)
 class TermOptions(StrictModel):
     profile: Literal["nouns", "content"] = "nouns"
     tfidf_unit: Literal["utterance", "speaker"] = "utterance"
+    topic_count: Literal[0, 2, 3, 4, 5, 6] = 0
     include_numbers: bool = Field(default=False, strict=True)
     stopwords: list[Annotated[str, Field(min_length=1, max_length=60)]] = Field(default_factory=list, max_length=100)
 
@@ -60,11 +62,17 @@ def summarize(segments, options, engine):
     speaker_segments = defaultdict(Counter)
     speaker_utterances = Counter()
     utterance_counts = []
+    evidence = []
     emitted = 0
     for segment in segments:
         speaker = segment["speaker"]
         speaker_utterances[speaker] += 1
         current = Counter()
+        spans = []
+        unlocated = Counter()
+        offsets = [0]
+        for character in segment["text"]:
+            offsets.append(offsets[-1] + (2 if ord(character) > 0xFFFF else 1))
         for token in engine.tokenize(segment["text"], normalize_coda=False):
             emitted += 1
             if emitted > MAX_TOKENS:
@@ -73,11 +81,20 @@ def summarize(segments, options, engine):
             tag = token.tag.split("-", 1)[0]
             if tag in tags and token.form not in stopwords:
                 current[(token.form, tag)] += 1
+                start, end = token.start, token.start + token.len
+                if not 0 <= start <= end <= len(segment["text"]):
+                    raise ValueError("Invalid Kiwi source span")
+                if start == end:
+                    unlocated[(token.form, tag)] += 1
+                else:
+                    spans.append({"term": token.form, "pos": tag, "start": offsets[start], "end": offsets[end]})
         global_counts.update(current)
         global_segments.update(current.keys())
         speaker_counts[speaker].update(current)
         speaker_segments[speaker].update(current.keys())
         utterance_counts.append((segment, current))
+        evidence.append({"segment_id": segment["id"], "spans": spans,
+                         "unlocated": [{"term": term, "pos": pos, "count": count} for (term, pos), count in sorted(unlocated.items())]})
         if len(global_counts) > MAX_UNIQUE:
             raise HTTPException(422, "서로 다른 용어가 5,000개를 넘습니다. 프로젝트를 나누어 분석하세요.")
 
@@ -88,13 +105,18 @@ def summarize(segments, options, engine):
                  "per_1000": round(count / total * 1000, 3) if total else 0}
                 for (term, pos), count in sorted(counts.items(), key=lambda item: (-item[1], *item[0]))]
 
+    tfidf = analyze_tfidf(utterance_counts, options.tfidf_unit)
+    utterance_tfidf = tfidf if options.tfidf_unit == "utterance" else analyze_tfidf(utterance_counts, "utterance")
     return {"included_tokens": global_counts.total(), "emitted_tokens": emitted,
+            "evidence": evidence, "cooccurrence": cooccurrence(utterance_counts),
+            "similarity": {"basis": "reviewed_utterance_tfidf_cosine", "documents": utterance_tfidf["documents"]},
+            "topic_model": topic_model(group_documents(utterance_counts, options.tfidf_unit), options.topic_count),
             "unique_terms": len(global_counts), "terms": rows(global_counts, global_segments),
             "speakers": [{"speaker": name, "segment_count": count,
                           "included_tokens": speaker_counts[name].total(),
                           "terms": rows(speaker_counts[name], speaker_segments[name])}
                          for name, count in sorted(speaker_utterances.items())],
-            "included_pos": sorted(tags), "tfidf": analyze_tfidf(utterance_counts, options.tfidf_unit)}
+            "included_pos": sorted(tags), "tfidf": tfidf}
 
 
 def statistics(review, project_id, job_id, run_id, user, options):
@@ -116,7 +138,7 @@ def statistics(review, project_id, job_id, run_id, user, options):
         except HTTPException:
             raise
         except Exception as exc:
-            raise HTTPException(503, "로컬 Kiwi 모델을 실행할 수 없습니다. 고정된 백엔드 의존성을 설치한 뒤 다시 실행하세요.") from exc
+            raise HTTPException(503, "로컬 분석기를 실행할 수 없습니다. 고정된 백엔드 의존성을 설치한 뒤 다시 실행하세요.") from exc
     finally:
         _slot.release()
     return {**result, "engine": details, "options": options.model_dump(),

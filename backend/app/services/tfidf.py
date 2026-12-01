@@ -3,7 +3,7 @@ from collections import Counter
 from math import fsum, log, sqrt
 
 
-def analyze(utterances, unit):
+def group_documents(utterances, unit):
     documents = []
     if unit == "utterance":
         documents = [{"id": segment["id"], "label": f"검토 발화 {index + 1} · {segment['speaker']}",
@@ -18,6 +18,11 @@ def analyze(utterances, unit):
         documents = [{"id": f"speaker:{index}", "label": name, **group}
                      for index, (name, group) in enumerate(sorted(groups.items()))]
 
+    return documents
+
+
+def analyze(utterances, unit):
+    documents = group_documents(utterances, unit)
     n = len(documents)
     df, totals = Counter(), Counter()
     for document in documents:
