@@ -1802,3 +1802,37 @@ select {
 
 .deleted-choice { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: 10px; }
 .deleted-choice input[type='checkbox'] { width: 18px; height: 18px; margin: 14px 0; }
+/* Local, read-only research statistics. */
+.term-options {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  display: grid;
+  gap: 12px;
+  padding: 14px;
+  margin: 12px 0;
+}
+.term-table-wrap {
+  max-width: 100%;
+  overflow-x: auto;
+  margin: 12px 0;
+}
+.term-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9rem;
+}
+.term-table caption {
+  text-align: left;
+  font-weight: 600;
+  padding: 8px 0;
+}
+.term-table th,
+.term-table td {
+  text-align: left;
+  padding: 8px;
+  border-bottom: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+.term-table thead {
+  color: var(--green);
+}

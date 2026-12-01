@@ -23,6 +23,7 @@ import { getToken } from "./auth-token";
 import type { ComparisonReport, EvaluationResult } from "../types/validation";
 import type { AudioCoverage } from "../types/audio-coverage";
 import type { ManualAddition } from "./manual-addition";
+import type { TermOptions, TermStatistics } from "../types/term-statistics";
 const base = (import.meta.env.VITE_API_BASE_URL || "").replace(/\/$/, "");
 export class ApiError extends Error {
   constructor(
@@ -82,6 +83,16 @@ async function downloadFile(
   return { url, filename };
 }
 export const api = {
+  termStatistics: (
+    run: ReviewContext,
+    options: TermOptions,
+    signal?: AbortSignal,
+  ) =>
+    request<TermStatistics>(`${reviewPath(run)}/term-statistics`, {
+      method: "POST",
+      body: body(options),
+      signal,
+    }),
   waveform: (run: ReviewContext, signal: AbortSignal) =>
     request<AudioWaveform>(
       `/api/v1/projects/${encodeURIComponent(run.project_id)}/jobs/${encodeURIComponent(run.job_id)}/waveform`,

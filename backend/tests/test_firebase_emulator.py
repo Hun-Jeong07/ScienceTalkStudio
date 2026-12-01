@@ -284,6 +284,26 @@ def test_auth_approval_firestore_projects_and_isolation(tmp_path):
         assert replayed.status_code==200,replayed.text
         current=replayed.json()["transcript"]
         assert len(newest.get(review+"/deleted",headers=researcher).json()["items"])==(2 if direction=="undo" else 0)
+    # Local Kiwi uses a coherent SDK snapshot and adds no review writes or audit events.
+    for index, segment in enumerate(current["segments"]):
+        payload={"request_id":str(uuid4()),"revision":segment["revision"],
+                 "text":["질량 질량 에너지","질량 속도",segment["text"]][index],
+                 "speaker":["화자 A","화자 B",segment["speaker"]][index],
+                 "status":"REVIEWED" if index<2 else "NEEDS_REVIEW"}
+        saved_term=newest.patch(review+"/segments/"+segment["id"],headers=researcher,json=payload)
+        assert saved_term.status_code==200,saved_term.text
+    before_terms=newest.get(review,headers=researcher).json()
+    before_term_history=newest.get(review+"/history",headers=researcher).json()
+    term_response=newest.post(review+"/term-statistics",headers=researcher,json={})
+    assert term_response.status_code==200,term_response.text
+    term_result=term_response.json()
+    assert term_result["counts"]["analyzed"]==2 and term_result["included_tokens"]==5
+    assert term_result["terms"][0]["term"]=="질량" and term_result["terms"][0]["count"]==3
+    assert term_result["speakers"][0]["terms"][0]["per_1000"]==666.667
+    assert newest.post(review+"/term-statistics",headers=outsider,json={}).json()==term_result
+    assert TestClient(create_app(settings)).post(review+"/term-statistics",headers=researcher,json={}).json()==term_result
+    assert newest.get(review,headers=researcher).json()==before_terms
+    assert newest.get(review+"/history",headers=researcher).json()==before_term_history
     assert client.get("/api/v1/me",headers={"Authorization":"Bearer mock-admin"}).status_code == 401
     assert client.patch(f"/api/v1/admin/users/{uid}",json={"role":"pending"},headers=admin).status_code == 200
     assert client.get(f"/api/v1/projects/{pid}",headers=researcher).status_code == 403
@@ -304,3 +324,4 @@ def test_auth_approval_firestore_projects_and_isolation(tmp_path):
     assert newest.post(review+"/restore",headers=researcher,json=restore_payload).status_code==403
 
     assert newest.post(review+"/restore-batch",headers=researcher,json=batch_payload).status_code==403
+    assert newest.post(review+"/term-statistics",headers=researcher,json={}).status_code==403

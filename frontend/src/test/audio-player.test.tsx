@@ -881,14 +881,18 @@ describe("원본과 구간 재생", () => {
     expect(current).toBe(1);
     expect(paused).toBe(false);
     fireEvent.click(screen.getByRole("button", { name: "처음부터 재생" }));
-    expect(screen.getByRole("checkbox")).not.toBeChecked();
+    expect(
+      screen.getByRole("checkbox", { name: "구간 반복" }),
+    ).not.toBeChecked();
     await waitFor(() => expect(current).toBe(0));
-    fireEvent.click(screen.getByRole("checkbox"));
+    fireEvent.click(screen.getByRole("checkbox", { name: "구간 반복" }));
     await waitFor(() => expect(current).toBe(1));
     fireEvent.click(screen.getByRole("button", { name: "정지" }));
-    expect(screen.getByRole("checkbox")).not.toBeChecked();
+    expect(
+      screen.getByRole("checkbox", { name: "구간 반복" }),
+    ).not.toBeChecked();
     fireEvent.click(screen.getByRole("button", { name: /시간 없는 발화/ }));
-    expect(screen.getByRole("checkbox")).toBeDisabled();
+    expect(screen.getByRole("checkbox", { name: "구간 반복" })).toBeDisabled();
   });
   it("파형 이동은 재생/일시정지 상태를 유지하고 반복 제한을 해제한다", async () => {
     open();
@@ -899,11 +903,13 @@ describe("원본과 구간 재생", () => {
     fireEvent.change(seek, { target: { value: "4" } });
     await waitFor(() => expect(current).toBe(4));
     expect(paused).toBe(true);
-    fireEvent.click(screen.getByRole("checkbox"));
+    fireEvent.click(screen.getByRole("checkbox", { name: "구간 반복" }));
     await waitFor(() => expect(paused).toBe(false));
     fireEvent.change(seek, { target: { value: "7" } });
     await waitFor(() => expect(current).toBe(7));
-    expect(screen.getByRole("checkbox")).not.toBeChecked();
+    expect(
+      screen.getByRole("checkbox", { name: "구간 반복" }),
+    ).not.toBeChecked();
     expect(paused).toBe(false);
     expect(screen.getByText("원본 재생 중")).toBeInTheDocument();
     expect(
@@ -928,13 +934,15 @@ describe("원본과 구간 재생", () => {
   });
   it("기본 플레이어로 선택 구간 밖을 탐색하면 반복을 해제한다", async () => {
     open();
-    fireEvent.click(screen.getByRole("checkbox"));
+    fireEvent.click(screen.getByRole("checkbox", { name: "구간 반복" }));
     await waitFor(() => expect(play).toHaveBeenCalled());
     act(() => {
       current = 5;
       fireEvent.seeking(element());
     });
-    expect(screen.getByRole("checkbox")).not.toBeChecked();
+    expect(
+      screen.getByRole("checkbox", { name: "구간 반복" }),
+    ).not.toBeChecked();
     act(() => {
       current = 6;
       fireEvent.timeUpdate(element());

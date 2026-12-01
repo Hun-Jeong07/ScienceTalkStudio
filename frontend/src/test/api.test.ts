@@ -6,6 +6,31 @@ afterEach(() => {
   setTokenProvider(async () => null);
 });
 describe("인증 API 요청", () => {
+  it("Kiwi 통계에는 설정과 인증·취소 신호만 보내고 전사문은 보내지 않는다", async () => {
+    setTokenProvider(async () => "verified");
+    const fetch = vi
+      .fn()
+      .mockResolvedValue(new Response("{}", { status: 200 }));
+    vi.stubGlobal("fetch", fetch);
+    const controller = new AbortController();
+    const options = {
+      profile: "nouns" as const,
+      include_numbers: true,
+      stopwords: ["질량"],
+    };
+    await api.termStatistics(
+      { project_id: "p", job_id: "j", run_id: "r" },
+      options,
+      controller.signal,
+    );
+    expect(fetch.mock.calls[0][0]).toContain("/transcript/term-statistics");
+    expect(fetch.mock.calls[0][1]).toMatchObject({
+      method: "POST",
+      body: JSON.stringify(options),
+      signal: controller.signal,
+      headers: { Authorization: "Bearer verified" },
+    });
+  });
   it("ID Token을 헤더에 보내고 만료 시 한 번만 갱신한다", async () => {
     const token = vi.fn(async (force = false) =>
       force ? "renewed" : "initial",

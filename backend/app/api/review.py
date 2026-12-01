@@ -14,6 +14,7 @@ from app.services.audio_coverage import coverage
 from app.services.review_insert import insert
 from app.services.review_delete import delete
 from app.services.review_restore import deleted, restore
+from app.services.term_statistics import TermOptions, statistics
 
 
 class TimingEdit(StrictModel):
@@ -113,6 +114,11 @@ class MergeInput(StructureInput):
 
 
 router = APIRouter(prefix="/api/v1/projects/{project_id}/jobs/{job_id}/runs/{run_id}/transcript", tags=["review"])
+
+
+@router.post("/term-statistics")
+def term_statistics(project_id: str, job_id: UUID, run_id: UUID, payload: TermOptions, request: Request, user: User = Depends(approved_user)):
+    return statistics(request.app.state.review, project_id, str(job_id), str(run_id), user, payload)
 
 
 @router.get("")

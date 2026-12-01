@@ -15,6 +15,7 @@ import SegmentStructureControls from "./SegmentStructureControls";
 import AudioCoveragePanel from "./AudioCoveragePanel";
 import ManualDeletionControl from "./ManualDeletionControl";
 import DeletedUtterancesPanel from "./DeletedUtterancesPanel";
+import TermStatisticsPanel from "./TermStatisticsPanel";
 import { manualAdditionKey } from "../services/manual-addition";
 import StructureUndoControl, {
   StructureRedoControl,
@@ -884,6 +885,14 @@ export default function TranscriptEditor({
           ? "Cloudflare 실제 전사 · 단일 제공자 · 연구자 검토 필요"
           : "합성 전사문 · 원본 음성 없음"}
       </p>
+      {context && transcript.source && (
+        <TermStatisticsPanel
+          key={`terms:${context.project_id}:${context.job_id}:${context.run_id}:${transcript.structure_revision || 0}:${JSON.stringify(transcript.segments.map((s) => [s.id, s.revision]))}`}
+          context={context}
+          transcript={transcript}
+          disabled={structureBusy || dirtyIds.size > 0}
+        />
+      )}
       {context && transcript.audio && transcript.source && (
         <OriginalAudio
           key={`${context.project_id}-${context.job_id}-${context.run_id}`}
