@@ -36,5 +36,6 @@ def current_user(request: Request, credentials: HTTPAuthorizationCredentials | N
     except Exception:
         # 토큰과 SDK 예외 본문은 응답이나 로그에 노출하지 않는다.
         raise HTTPException(401, "로그인이 만료되었거나 유효하지 않습니다.") from None
+    request.app.state.request_limits.before_profile(request, uid)
     profile = request.app.state.repo.ensure_user(claims, initial_role)
     return User(**profile, mode=settings.auth_mode)

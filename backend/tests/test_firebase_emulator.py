@@ -355,6 +355,37 @@ def test_auth_approval_firestore_projects_and_isolation(tmp_path):
     assert newest.get("/api/v1/science-terms",headers=researcher).json()["revision"]==2
     assert newest.get(review,headers=researcher).json()==before_terms
     assert newest.get(review+"/history",headers=researcher).json()==before_term_history
+    # Operations expose only bounded metadata, with SDK policy audit/replay and no transcript bypass.
+    from datetime import datetime, timezone
+    op='/api/v1/admin/operations'
+    month=datetime.now(timezone.utc).date().isoformat()[:7]
+    assert newest.get(op+'?month='+month,headers=researcher).status_code==403
+    current_policy=newest.get(op+'/policy',headers=admin).json()
+    assert current_policy['revision']==0 and current_policy['actual_monthly_charge_krw'] is None
+    assert not newest.app.state.repo.db.collection('operational_settings').document('usage').get().exists
+    for kind in ('jobs','runs'):
+        collected=[]; cursor=''
+        while True:
+            page=newest.get(op+'/pages',headers=admin,params={'kind':kind,'cursor':cursor,'limit':1})
+            assert page.status_code==200,page.text
+            assert 'file_name' not in page.text and 'source_sha256' not in page.text and 'result_sha256' not in page.text
+            collected.extend(page.json()['items']); cursor=page.json()['next_cursor']
+            if not cursor: break
+        assert any(row['job_id']==jid for row in collected)
+    change={'request_id':str(uuid4()),'expected_revision':0,'policy':{**current_policy['policy'],'daily_calls':200,'monthly_budget_krw':400,'cloudflare_paused':True},'reason':'SDK 합성 한도 검증'}
+    saved_policy=newest.put(op+'/policy',headers=admin,json=change)
+    assert saved_policy.status_code==200,saved_policy.text
+    policy_restarted=TestClient(create_app(settings))
+    assert policy_restarted.put(op+'/policy',headers=admin,json=change).json()==saved_policy.json()
+    assert policy_restarted.get(op+'/policy/history',headers=admin).json()['items'][0]['reason']==change['reason']
+    assert policy_restarted.get('/api/v1/system',headers=researcher).json()['monthly_budget_krw']==400
+    assert policy_restarted.put(op+'/policy',headers=admin,json={**change,'request_id':str(uuid4())}).status_code==409
+    forecast=policy_restarted.get(f'{jobs}/{jid}/cloudflare-estimate',headers=researcher)
+    assert forecast.status_code==200 and forecast.json()['reason']=='LOCAL_CALLS_PAUSED'
+    assert forecast.json()['estimated_net_charge_krw'] is None
+    assert policy_restarted.post(f'{runs}/cloudflare',headers=researcher,json={'request_id':str(uuid4()),'consent':'cloudflare_authorized_non_student'}).status_code==429
+    assert newest.get(review,headers=researcher).json()==before_terms
+    assert newest.get(review+'/history',headers=researcher).json()==before_term_history
     assert client.get("/api/v1/me",headers={"Authorization":"Bearer mock-admin"}).status_code == 401
     assert client.patch(f"/api/v1/admin/users/{uid}",json={"role":"pending"},headers=admin).status_code == 200
     assert client.get(f"/api/v1/projects/{pid}",headers=researcher).status_code == 403
@@ -378,3 +409,12 @@ def test_auth_approval_firestore_projects_and_isolation(tmp_path):
     assert newest.post(review+"/term-statistics",headers=researcher,json={}).status_code==403
     assert newest.get("/api/v1/science-terms",headers=researcher).status_code==403
     assert newest.post(review+"/science-terms",headers=researcher,json={}).status_code==403
+    assert newest.get(op+'/policy',headers=researcher).status_code==403
+    assert newest.get(op+'/pages?kind=jobs',headers=researcher).status_code==403
+    # Exercise throttling separately from approval assertions; admins have no rate bypass.
+    policy=policy_restarted.get(op+'/policy',headers=admin).json()
+    limited_policy={**change,'request_id':str(uuid4()),'expected_revision':policy['revision'],'policy':{**policy['policy'],'analysis_per_minute':1}}
+    assert policy_restarted.put(op+'/policy',headers=admin,json=limited_policy).status_code==200
+    throttled=TestClient(create_app(settings))
+    assert throttled.post('/api/v1/evaluation',headers=admin,json={'reference':'합성','hypothesis':'합성'}).status_code==200
+    assert throttled.post('/api/v1/evaluation',headers=admin,json={'reference':'합성','hypothesis':'합성'}).status_code==429

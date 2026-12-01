@@ -1,0 +1,25 @@
+{
+  "checked_at": "2026-12-01",
+  "cloudflare": {
+    "provider": "Cloudflare Workers AI",
+    "model": "@cf/openai/whisper-large-v3-turbo",
+    "neurons_per_audio_minute": "46.63",
+    "unit_usd_per_audio_minute": "0.000513",
+    "unit_price_source": "https://developers.cloudflare.com/workers-ai/models/whisper-large-v3-turbo/",
+    "free_neurons_per_day": 10000,
+    "reset_timezone": "UTC",
+    "condition": "Workers Free; account-wide shared allocation; this app does not verify the account plan or remaining allocation",
+    "source": "https://developers.cloudflare.com/workers-ai/platform/pricing/"
+  },
+  "firestore": {
+    "provider": "Cloud Firestore Standard",
+    "free_reads_per_day": 50000,
+    "free_writes_per_day": 20000,
+    "free_deletes_per_day": 20000,
+    "free_storage_gib": 1,
+    "free_egress_gib_per_month": 10,
+    "reset_timezone": "America/Los_Angeles",
+    "condition": "One eligible free database per project; actual usage is not measured by this dashboard",
+    "source": "https://firebase.google.com/docs/firestore/quotas"
+  }
+}

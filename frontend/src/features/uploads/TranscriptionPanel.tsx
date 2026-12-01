@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../../services/api";
 import ComparisonPanel from "../../components/ComparisonPanel";
+import CloudflareEstimate from "./CloudflareEstimate";
 import type {
   AudioJob,
   ProviderKey,
@@ -220,6 +221,11 @@ export default function TranscriptionPanel({
         <div className="transcription-body" id={`transcription-${job.id}`}>
           {cloudflareEnabled && writable && (
             <div className="live-run-controls">
+              <CloudflareEstimate
+                key={`${job.project_id}:${job.id}`}
+                job={job}
+                disabled={busy || inProgress}
+              />
               <label className="consent-field">
                 <input
                   type="checkbox"

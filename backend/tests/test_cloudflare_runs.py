@@ -150,15 +150,15 @@ def test_daily_limit_and_cancel_never_send_extra_requests(setup, monkeypatch):
         calls.append(1)
         return fake(audio)
     monkeypatch.setattr(app.state.transcription.live, "call", record)
-    submit(client, path)
-    process_runs(app)
-    limited = submit(client, path)[0].json()
-    process_runs(app)
-    assert client.get(f"{path}/{limited['id']}", headers=OWNER).json()["error_code"] == "LOCAL_DAILY_LIMIT"
     cancelled = submit(client, path)[0].json()
     client.post(f"{path}/{cancelled['id']}/cancel", headers=OWNER)
     process_runs(app)
     assert client.get(f"{path}/{cancelled['id']}", headers=OWNER).json()["status"] == "CANCELLED"
+    assert not calls
+    submit(client, path)
+    process_runs(app)
+    limited = submit(client, path)[0]
+    assert limited.status_code == 429 and "LOCAL_DAILY_LIMIT" in limited.json()["detail"]
     assert len(calls) == 1
 
 

@@ -6,6 +6,37 @@ afterEach(() => {
   setTokenProvider(async () => null);
 });
 describe("인증 API 요청", () => {
+  it("관리자 사용량 페이지는 인증·취소 신호와 인코딩한 커서를 보낸다", async () => {
+    setTokenProvider(async () => "verified");
+    const fetch = vi
+      .fn()
+      .mockResolvedValue(new Response("{}", { status: 200 }));
+    vi.stubGlobal("fetch", fetch);
+    const controller = new AbortController();
+    await api.operationsPage("jobs", "a+b/=", controller.signal);
+    expect(fetch.mock.calls[0][0]).toContain(
+      "/admin/operations/pages?kind=jobs&cursor=a%2Bb%2F%3D",
+    );
+    expect(fetch.mock.calls[0][1]).toMatchObject({
+      signal: controller.signal,
+      headers: { Authorization: "Bearer verified" },
+    });
+  });
+  it("예상량 조회는 음성이나 전사문을 보내지 않는 인증 GET이다", async () => {
+    setTokenProvider(async () => "verified");
+    const fetch = vi
+      .fn()
+      .mockResolvedValue(new Response("{}", { status: 200 }));
+    vi.stubGlobal("fetch", fetch);
+    await api.cloudflareEstimate({ project_id: "p", id: "j" });
+    expect(fetch.mock.calls[0][0]).toContain(
+      "/projects/p/jobs/j/cloudflare-estimate",
+    );
+    expect(fetch.mock.calls[0][1].body).toBeUndefined();
+    expect(fetch.mock.calls[0][1].headers.Authorization).toBe(
+      "Bearer verified",
+    );
+  });
   it("용어 확인에는 인증·필터·취소 신호만 보내고 전사문을 보내지 않는다", async () => {
     setTokenProvider(async () => "verified");
     const fetch = vi

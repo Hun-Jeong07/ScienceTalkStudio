@@ -13,6 +13,7 @@ from app.schemas.models import User, now
 from app.schemas.transcription import ProviderState, TranscriptionRun
 from app.services.audio_chunks import extract_chunk, offset_transcript, plan_chunks
 from app.services.audio_storage import file_lock
+from app.services.operations import read_ledger
 
 
 class CloudflareRuns:
@@ -43,6 +44,9 @@ class CloudflareRuns:
             pieces = plan_chunks(math.ceil(job["audio"]["duration_seconds"] * 1000), overlap_ms=0)
             if len(pieces) > self.settings.cloudflare_daily_call_limit or math.ceil(pieces[-1].end_ms / 1000) > self.settings.cloudflare_daily_audio_seconds:
                 raise HTTPException(413, "설정된 Cloudflare 일일 처리 한도보다 긴 음성입니다.")
+            estimate = self.operations.preflight(user.uid, pieces)
+            if not estimate['allowed_by_local_limits']:
+                raise HTTPException(429, '운영 한도로 새 전사를 접수할 수 없습니다: '+estimate['reason'], headers={'Retry-After': '60'})
             providers = {key: ProviderState(status="PENDING" if key == "cloudflare" else "SKIPPED").model_dump()
                          for key in ("cloudflare", "google", "openrouter")}
             providers["cloudflare"]["total_chunks"] = len(pieces)
@@ -75,10 +79,12 @@ class CloudflareRuns:
                 raise ProviderFailure("RESULT_UNCONFIRMED", uncertain=True)
             # 날짜 경계를 넘어 재시작해도 기존 예약을 찾는다.
             for previous in self.storage.root.glob(f".cf-{account}-*.json"):
-                if key in json.loads(previous.read_text(encoding="utf-8"))["requests"]:
+                if key in read_ledger(previous)["requests"]:
                     raise ProviderFailure("RESULT_UNCONFIRMED", uncertain=True)
-            ledger = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {"requests": {}, "seconds": 0}
+            ledger = read_ledger(path)
             seconds = math.ceil((piece.end_ms - piece.start_ms) / 1000)
+            code = self.operations.check_local_allowance(run['owner_uid'], 1, seconds)
+            if code: raise ProviderFailure(code)
             if len(ledger["requests"]) >= self.settings.cloudflare_daily_call_limit or ledger["seconds"] + seconds > self.settings.cloudflare_daily_audio_seconds:
                 raise ProviderFailure("LOCAL_DAILY_LIMIT")
             # 계정/날짜가 바뀌어도 같은 실행 조각을 다시 전송하지 않는다.
@@ -87,7 +93,7 @@ class CloudflareRuns:
                 output.flush()
                 import os
                 os.fsync(output.fileno())
-            ledger["requests"][key] = seconds
+            ledger["requests"][key] = {'seconds': seconds, 'owner_uid': run['owner_uid']}
             ledger["seconds"] += seconds
             self.storage.check_space(4096)
             temporary = path.with_suffix("." + uuid4().hex + ".tmp")

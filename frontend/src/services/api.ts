@@ -20,6 +20,15 @@ import type {
   StructureResult,
 } from "../types";
 import { getToken } from "./auth-token";
+import type {
+  CloudflareEstimate,
+  MetadataKind,
+  MetadataPage,
+  OperationsDashboard,
+  PolicySnapshot,
+  PolicyRequest,
+  PolicyEvent,
+} from "../types/operations";
 import type { ComparisonReport, EvaluationResult } from "../types/validation";
 import type { AudioCoverage } from "../types/audio-coverage";
 import type { ManualAddition } from "./manual-addition";
@@ -93,6 +102,34 @@ async function downloadFile(
   return { url, filename };
 }
 export const api = {
+  operations: (month: string, signal?: AbortSignal) =>
+    request<OperationsDashboard>(
+      `/api/v1/admin/operations?month=${encodeURIComponent(month)}`,
+      { signal },
+    ),
+  operationsPage: (kind: MetadataKind, cursor: string, signal?: AbortSignal) =>
+    request<MetadataPage>(
+      `/api/v1/admin/operations/pages?kind=${kind}&cursor=${encodeURIComponent(cursor)}`,
+      { signal },
+    ),
+  usagePolicy: () => request<PolicySnapshot>("/api/v1/admin/operations/policy"),
+  saveUsagePolicy: (data: PolicyRequest) =>
+    request<{ revision: number; request_id: string; created_at: string }>(
+      "/api/v1/admin/operations/policy",
+      { method: "PUT", body: body(data) },
+    ),
+  usagePolicyHistory: (offset = 0) =>
+    request<{ items: PolicyEvent[]; next_offset: number | null }>(
+      `/api/v1/admin/operations/policy/history?offset=${offset}`,
+    ),
+  cloudflareEstimate: (
+    job: Pick<AudioJob, "project_id" | "id">,
+    signal?: AbortSignal,
+  ) =>
+    request<CloudflareEstimate>(
+      `/api/v1/projects/${encodeURIComponent(job.project_id)}/jobs/${encodeURIComponent(job.id)}/cloudflare-estimate`,
+      { signal },
+    ),
   scienceCatalog: (signal?: AbortSignal) =>
     request<ScienceCatalog>("/api/v1/science-terms", { signal }),
   previewScienceCatalog: (data: CatalogFile) =>

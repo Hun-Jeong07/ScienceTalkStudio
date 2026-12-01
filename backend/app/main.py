@@ -21,6 +21,9 @@ from app.services.jobs import JobService
 from app.services.transcription import TranscriptionService
 from app.services.review import ReviewService
 from app.services.science_terms import ScienceCatalog
+from app.services.operations import OperationsService
+from app.security.request_limits import RequestLimits
+from app.api.operations import router as operations_router
 
 
 def create_app(settings: Settings | None = None, repository=None, identity=None) -> FastAPI:
@@ -51,7 +54,7 @@ def create_app(settings: Settings | None = None, repository=None, identity=None)
             transcription.stop()
             jobs.stop()
 
-    api = FastAPI(title="ScienceTalk Studio", version="0.27.0", description="인증·전사·편집·음성 재생 API", lifespan=lifespan)
+    api = FastAPI(title="ScienceTalk Studio", version="0.28.0", description="인증·전사·편집·음성 재생 API", lifespan=lifespan)
     api.state.settings = settings
     api.state.repo = repo
     api.state.identity = identity
@@ -59,6 +62,9 @@ def create_app(settings: Settings | None = None, repository=None, identity=None)
     api.state.transcription = transcription
     api.state.review = ReviewService(transcription)
     api.state.science_catalog = ScienceCatalog(repo)
+    api.state.operations = OperationsService(repo, jobs)
+    transcription.live.operations = api.state.operations
+    api.state.request_limits = RequestLimits(api.state.operations)
 
     @api.exception_handler(RequestValidationError)
     async def invalid_request(request, error):
@@ -73,25 +79,32 @@ def create_app(settings: Settings | None = None, repository=None, identity=None)
     api.include_router(review_router)
     api.include_router(validation_router)
     api.include_router(science_terms_router)
-    api.add_middleware(CORSMiddleware, allow_origins=settings.allowed_origins,
-                       allow_credentials=False, allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
-                       allow_headers=["Authorization", "Content-Type"])
+    api.include_router(operations_router)
 
     @api.middleware("http")
     async def no_sensitive_cache(request, call_next):
-        response = await call_next(request)
+        try:
+            api.state.request_limits.before_auth(request)
+            response = await call_next(request)
+        except HTTPException as error:
+            response = JSONResponse({'detail': error.detail}, status_code=error.status_code, headers=error.headers)
         response.headers["Cache-Control"] = "no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
         return response
 
+    # Keep pre-authentication 429 responses readable by the allowed frontend.
+    api.add_middleware(CORSMiddleware, allow_origins=settings.allowed_origins,
+                       allow_credentials=False, allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+                       allow_headers=["Authorization", "Content-Type"], expose_headers=["Retry-After"])
+
     @api.get("/health")
     def health():
-        return {"status": "ok", "service": "sciencetalk-api", "mode": settings.asr_mode, "auth_mode": settings.auth_mode, "version": "0.27.0"}
+        return {"status": "ok", "service": "sciencetalk-api", "mode": settings.asr_mode, "auth_mode": settings.auth_mode, "version": "0.28.0"}
 
     @api.get("/api/v1/system")
     def system(user: User = Depends(approved_user)):
         status = "mock" if settings.auth_mode == "mock" else "emulator" if settings.auth_mode == "emulator" else "connected"
-        return {"mode": settings.asr_mode, "auth_mode": settings.auth_mode, "external_calls_enabled": settings.asr_mode == "cloudflare", "monthly_budget_krw": settings.monthly_budget_krw,
+        return {"mode": settings.asr_mode, "auth_mode": settings.auth_mode, "external_calls_enabled": settings.asr_mode == "cloudflare", "monthly_budget_krw": api.state.operations.cached_limits()['monthly_budget_krw'],
                 "services": [{"name": "Firebase Authentication", "status": status}, {"name": "Cloud Firestore", "status": status}, {"name": "서버 음성 저장소", "status": "connected"},
                              {"name": "Cloudflare Whisper", "status": "configured" if settings.asr_mode == "cloudflare" else "not_connected"},
                              *[{"name": name, "status": "not_connected"} for name in ["Google Cloud Storage", "Cloud Tasks", "Google STT V2", "OpenRouter Qwen"]]]}

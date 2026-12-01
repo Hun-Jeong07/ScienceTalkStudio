@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sciencetalk-backend"
-version = "0.27.0"
+version = "0.28.0"
 description = "ScienceTalk Studio local-first development foundation"
 requires-python = ">=3.12"
 dependencies = [
@@ -23,6 +23,9 @@ dev = ["pytest==8.3.5", "httpx==0.28.1"]
 
 [tool.setuptools.packages.find]
 include = ["app*"]
+
+[tool.setuptools.package-data]
+app = ["data/*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
