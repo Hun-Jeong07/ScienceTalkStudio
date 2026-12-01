@@ -70,6 +70,23 @@ class RestoreInput(DeleteInput):
     segment_revisions: dict[Annotated[str, Field(min_length=1, max_length=150, pattern=r"^[A-Za-z0-9:_-]+$")], Annotated[int, Field(ge=1, strict=True)]] = Field(max_length=5000)
 
 
+class RestoreTarget(StrictModel):
+    segment_id: str = Field(min_length=1, max_length=150, pattern=r"^[A-Za-z0-9:_-]+$")
+    revision: int = Field(ge=1, strict=True)
+    deletion_event_id: UUID
+
+
+class BatchRestoreInput(StructureInput):
+    segment_revisions: dict[Annotated[str, Field(min_length=1, max_length=150, pattern=r"^[A-Za-z0-9:_-]+$")], Annotated[int, Field(ge=1, strict=True)]] = Field(max_length=5000)
+    items: list[RestoreTarget] = Field(min_length=1, max_length=25)
+
+    @model_validator(mode="after")
+    def unique_targets(self):
+        if len({item.segment_id for item in self.items}) != len(self.items):
+            raise ValueError("같은 발화를 중복 선택할 수 없습니다.")
+        return self
+
+
 class SplitInput(DeleteInput):
     text_offset: int = Field(gt=0, strict=True)
     split_ms: int | None = Field(default=None, ge=0, strict=True)
@@ -156,6 +173,11 @@ def deleted_segments(project_id: str, job_id: UUID, run_id: UUID, request: Reque
 
 @router.post("/restore")
 def restore_segment(project_id: str, job_id: UUID, run_id: UUID, payload: RestoreInput, request: Request, user: User = Depends(approved_user)):
+    return restore(request.app.state.review, project_id, str(job_id), str(run_id), payload, user)
+
+
+@router.post("/restore-batch")
+def restore_segments(project_id: str, job_id: UUID, run_id: UUID, payload: BatchRestoreInput, request: Request, user: User = Depends(approved_user)):
     return restore(request.app.state.review, project_id, str(job_id), str(run_id), payload, user)
 
 

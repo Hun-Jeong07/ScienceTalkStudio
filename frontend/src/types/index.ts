@@ -115,7 +115,8 @@ export type StructureAction =
   | { kind: "undo" | "redo"; event_id: string }
   | { kind: "insert"; data: ManualAddition }
   | { kind: "delete" }
-  | { kind: "restore"; data: SelectedRestore };
+  | { kind: "restore"; data: SelectedRestore }
+  | { kind: "restore_batch"; data: BatchRestore };
 export interface StructureUndo {
   event_id: string | null;
   operation: "SPLIT" | "MERGE" | "INSERT" | "DELETE" | "RESTORE" | null;
@@ -262,4 +263,13 @@ export interface DeletedUtterances {
     can_restore: boolean;
     blocked_reason: string;
   }[];
+}
+
+export interface BatchRestore {
+  structure_revision: number;
+  segment_revisions: Record<string, number>;
+  items: Pick<
+    SelectedRestore,
+    "segment_id" | "revision" | "deletion_event_id"
+  >[];
 }

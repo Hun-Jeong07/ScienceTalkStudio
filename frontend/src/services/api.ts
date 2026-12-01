@@ -1,3 +1,4 @@
+import type { BatchRestore } from "../types";
 import type { DeletedUtterances, SelectedRestore } from "../types";
 import type {
   AppUser,
@@ -178,6 +179,14 @@ export const api = {
     data: SelectedRestore & { request_id: string },
   ) =>
     request<StructureResult>(`${reviewPath(run)}/restore`, {
+      method: "POST",
+      body: body(data),
+    }),
+  restoreSegments: (
+    run: ReviewContext,
+    data: BatchRestore & { request_id: string },
+  ) =>
+    request<StructureResult>(`${reviewPath(run)}/restore-batch`, {
       method: "POST",
       body: body(data),
     }),

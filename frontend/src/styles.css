@@ -1799,3 +1799,6 @@ select {
 .deleted-row { display: grid; gap: 6px; text-align: left; white-space: normal; overflow-wrap: anywhere; }
 .deleted-row[aria-pressed='true'] { border-color: var(--green); background: #edf4ef; }
 .deleted-utterances pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.deleted-choice { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: 10px; }
+.deleted-choice input[type='checkbox'] { width: 18px; height: 18px; margin: 14px 0; }

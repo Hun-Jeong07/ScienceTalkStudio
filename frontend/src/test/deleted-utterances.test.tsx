@@ -19,6 +19,7 @@ vi.mock("../services/api", async (original) => ({
   api: {
     deletedSegments: vi.fn(),
     restoreSegment: vi.fn(),
+    restoreSegments: vi.fn(),
     undoStructure: vi.fn(),
     redoStructure: vi.fn(),
     waveform: vi.fn(),
@@ -388,4 +389,209 @@ it("다른 활성 발화의 로컬 초안을 지우거나 덮어쓰지 않고 �
   expect(
     localStorage.getItem("sciencetalk-v2-selected-restore-active"),
   ).toContain("보호할 초안");
+});
+
+const onRestoreBatch = vi.fn(async (_data: unknown) => {});
+function checkBoth() {
+  fireEvent.click(screen.getByRole("checkbox", { name: /화자 A .*복원 선택/ }));
+  fireEvent.click(screen.getByRole("checkbox", { name: /화자 B .*복원 선택/ }));
+}
+
+it("체크한 여러 항목을 미리 보고 하나의 요청으로 복원한다", async () => {
+  open({ onRestoreBatch });
+  await load();
+  checkBoth();
+  expect(screen.getByText("2개 선택")).toBeInTheDocument();
+  expect(screen.getByText("복원할 2개 미리보기")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "선택 2개 복원" }));
+  await waitFor(() =>
+    expect(onRestoreBatch).toHaveBeenCalledWith({
+      structure_revision: 4,
+      segment_revisions: {},
+      items: [
+        { segment_id: "second", revision: 2, deletion_event_id: "delete2" },
+        { segment_id: "first", revision: 2, deletion_event_id: "delete1" },
+      ],
+    }),
+  );
+  expect(onRestore).not.toHaveBeenCalled();
+});
+
+it("검색 밖 선택 수를 알리고 선택 해제로 숨은 항목도 해제한다", async () => {
+  open({ onRestoreBatch });
+  await load();
+  checkBoth();
+  fireEvent.change(screen.getByLabelText("삭제 발화 검색"), {
+    target: { value: "나중" },
+  });
+  expect(screen.getByText("2개 선택 · 검색 밖 1개")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "선택 해제" }));
+  expect(screen.getByText("0개 선택")).toBeInTheDocument();
+  expect(
+    screen.queryByRole("button", { name: /선택.*복원/ }),
+  ).not.toBeInTheDocument();
+  expect(onRestoreBatch).not.toHaveBeenCalled();
+});
+
+it("표시된 복원 가능 항목만 선택하고 25개를 넘는 선택을 거절한다", async () => {
+  vi.mocked(api.deletedSegments).mockResolvedValueOnce({
+    ...response,
+    items: Array.from({ length: 30 }, (_, i) => ({
+      ...response.items[1],
+      segment: { ...manual, id: `id${i}`, text: `항목 ${i}` },
+    })),
+  });
+  open({ onRestoreBatch });
+  fireEvent.click(screen.getByRole("button", { name: "삭제 목록 불러오기" }));
+  await screen.findByText("삭제한 직접 추가 발화 30개");
+  fireEvent.click(screen.getByRole("button", { name: "표시된 항목 선택" }));
+  expect(screen.getByText("10개 선택")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "삭제 발화 더 보기" }));
+  fireEvent.click(screen.getByRole("button", { name: "표시된 항목 선택" }));
+  expect(screen.getByText("20개 선택")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "삭제 발화 더 보기" }));
+  fireEvent.click(screen.getByRole("button", { name: "표시된 항목 선택" }));
+  expect(
+    screen.getByText("한 번에 최대 25개를 복원할 수 있습니다."),
+  ).toBeInTheDocument();
+  expect(screen.getByText("20개 선택")).toBeInTheDocument();
+});
+
+it("충돌한 일괄 복원은 선택을 유지하며 처리 중 중복과 변경을 막는다", async () => {
+  let reject!: (e: Error) => void;
+  onRestoreBatch.mockImplementationOnce(
+    () =>
+      new Promise((_yes, no) => {
+        reject = no;
+      }),
+  );
+  open({ onRestoreBatch });
+  await load();
+  checkBoth();
+  fireEvent.click(screen.getByRole("button", { name: "선택 2개 복원" }));
+  expect(screen.getByRole("button", { name: "복원 중…" })).toBeDisabled();
+  expect(
+    screen
+      .getAllByRole("checkbox")
+      .every((input) => (input as HTMLInputElement).disabled),
+  ).toBe(true);
+  await act(async () => reject(new Error("겹침으로 전체 저장 취소")));
+  await screen.findByText("겹침으로 전체 저장 취소");
+  expect(
+    screen
+      .getAllByRole("checkbox")
+      .every((input) => (input as HTMLInputElement).checked),
+  ).toBe(true);
+});
+
+it("차단된 항목은 체크하거나 표시 항목 선택으로 포함할 수 없다", async () => {
+  vi.mocked(api.deletedSegments).mockResolvedValueOnce({
+    ...response,
+    items: [
+      response.items[0],
+      { ...response.items[1], can_restore: false, blocked_reason: "시각 겹침" },
+    ],
+  });
+  open({ onRestoreBatch });
+  await load();
+  expect(
+    screen.getByRole("checkbox", { name: /화자 A .*복원 선택/ }),
+  ).toBeDisabled();
+  fireEvent.click(screen.getByRole("button", { name: "표시된 항목 선택" }));
+  expect(screen.getByText("1개 선택")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "선택 발화 복원" }));
+  await waitFor(() =>
+    expect(onRestore).toHaveBeenCalledWith(
+      expect.objectContaining({ segment_id: "second" }),
+    ),
+  );
+  expect(onRestoreBatch).not.toHaveBeenCalled();
+});
+
+it("편집기의 일괄 복원은 같은 UUID 재시도와 묶음 되돌리기를 연결한다", async () => {
+  const second = response.items[0].segment;
+  vi.mocked(api.restoreSegments)
+    .mockRejectedValueOnce(new Error("일시 저장 실패"))
+    .mockResolvedValueOnce({
+      operation_id: "batch",
+      selected_segment_id: "first",
+      transcript: {
+        ...source,
+        structure_revision: 5,
+        segments: [
+          { ...manual, revision: 3 },
+          { ...second, revision: 3 },
+        ],
+        structure_undo: {
+          event_id: "batch",
+          operation: "RESTORE",
+          can_undo: true,
+          blocked_reason: "",
+          current_segments: [
+            { ...manual, revision: 3 },
+            { ...second, revision: 3 },
+          ],
+          restored_segments: [],
+        },
+      },
+    });
+  editor();
+  await load();
+  checkBoth();
+  fireEvent.click(screen.getByRole("button", { name: "선택 2개 복원" }));
+  await screen.findByText("일시 저장 실패");
+  fireEvent.click(screen.getByRole("button", { name: "선택 2개 복원" }));
+  await waitFor(() =>
+    expect(screen.getByLabelText("전사문")).toHaveValue(manual.text),
+  );
+  expect(vi.mocked(api.restoreSegments).mock.calls[0][1].request_id).toBe(
+    vi.mocked(api.restoreSegments).mock.calls[1][1].request_id,
+  );
+  expect(api.restoreSegments).toHaveBeenCalledTimes(2);
+  vi.mocked(api.undoStructure).mockResolvedValueOnce({
+    operation_id: "undo-batch",
+    selected_segment_id: "",
+    transcript: {
+      ...source,
+      structure_revision: 6,
+      structure_redo: {
+        event_id: "undo-batch",
+        operation: "RESTORE",
+        can_redo: true,
+        blocked_reason: "",
+        current_segments: [],
+        restored_segments: [
+          { ...manual, revision: 3 },
+          { ...second, revision: 3 },
+        ],
+      },
+    },
+  });
+  vi.mocked(api.redoStructure).mockResolvedValueOnce({
+    operation_id: "redo-batch",
+    selected_segment_id: "first",
+    transcript: {
+      ...source,
+      structure_revision: 7,
+      segments: [
+        { ...manual, revision: 5 },
+        { ...second, revision: 5 },
+      ],
+    },
+  });
+  fireEvent.click(screen.getByText("발화 복원 되돌리기"));
+  fireEvent.click(
+    screen.getByRole("button", { name: "복원한 발화 다시 삭제" }),
+  );
+  await waitFor(() =>
+    expect(screen.queryByLabelText("전사문")).not.toBeInTheDocument(),
+  );
+  fireEvent.click(screen.getByText("발화 복원 다시 실행"));
+  fireEvent.click(screen.getByRole("button", { name: "발화 다시 복원" }));
+  await waitFor(() =>
+    expect(screen.getByText("저장본 · v5")).toBeInTheDocument(),
+  );
+  expect(
+    screen.getByRole("button", { name: /화자 B.*나중 삭제한 발화/ }),
+  ).toBeInTheDocument();
 });

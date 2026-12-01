@@ -36,9 +36,8 @@ def deletion_candidates(review, run, metadata, saved, bases):
                 or not (event.get("operation") == "DELETE" or
                         event.get("operation") == "REDO" and operation_kind(event) == "DELETE" or
                         event.get("operation") == "UNDO" and operation_kind(event) == "RESTORE")
-                or event.get("after_segments") != [] or len(event.get("before_segments", [])) != 1
-                or event["before_segments"][0]["id"] != key
-                or event["before_segments"][0]["revision"] + 1 != record["revision"]):
+                or event.get("after_segments") != []
+                or not any(s["id"] == key and s["revision"] + 1 == record["revision"] for s in event.get("before_segments", []))):
             continue
         result.append((review.repo.current(bases[key], record, source_hash), event))
     return sorted(result, key=lambda item: (item[1]["created_at"], item[0]["id"]), reverse=True)
@@ -77,36 +76,50 @@ def restore(review, project_id, job_id, run_id, payload, user):
     fingerprint = hashlib.sha256(json.dumps({"operation": "RESTORE", **payload.model_dump(mode="json", exclude={"request_id"})}, sort_keys=True).encode()).hexdigest()
     previous = review.repo.event(run, request_id)
     guards = []
+    requested = payload.items if hasattr(payload, "items") else [payload]
     if previous:
         if previous.get("operation") != "RESTORE":
             raise HTTPException(409, "다른 저장에 사용된 요청 ID입니다.")
         after = previous["after_segments"]
-        target = {**after[0], "revision": after[0]["revision"] - 1}
+        targets = [{**segment, "revision": segment["revision"] - 1} for segment in after]
     else:
         if (metadata.get("revision", 0) != payload.structure_revision
                 or payload.segment_revisions != {s["id"]: s["revision"] for s in active}):
             raise HTTPException(409, "저장본이 바뀌었습니다. 삭제 목록을 다시 불러오세요.")
-        candidate = next(((s, e) for s, e in deletion_candidates(review, run, metadata, saved, bases)
-                          if s["id"] == payload.segment_id and e["id"] == str(payload.deletion_event_id)), None)
-        if not candidate or candidate[0]["revision"] != payload.revision:
-            raise HTTPException(409, "이미 복원됐거나 삭제 상태가 바뀌었습니다. 목록을 다시 불러오세요.")
-        target, _ = candidate
-        reason = blocked_reason(target, active, metadata)
-        if reason:
-            raise HTTPException(409, reason)
-        key = target["order_key"]
-        if any(s["order_key"] == key for s in active):
-            position = next((i for i, s in enumerate(active) if s["order_key"] >= key), len(active))
-            key = between(active[position - 1]["order_key"] if position else None,
-                          active[position]["order_key"] if position < len(active) else None)
-        after = [{**target, "active": True, "replaced_by": [], "order_key": key, "revision": target["revision"] + 1,
-                  "updated_at": now(), "modified_by": user.uid}]
+        candidates = {s["id"]: (s, e) for s, e in deletion_candidates(review, run, metadata, saved, bases)}
+        targets = []
+        for item in requested:
+            candidate = candidates.get(item.segment_id)
+            if not candidate or candidate[0]["revision"] != item.revision or candidate[1]["id"] != str(item.deletion_event_id):
+                raise HTTPException(409, "이미 복원됐거나 삭제 상태가 바뀌었습니다. 목록을 다시 불러오세요.")
+            targets.append(candidate[0])
+        if len(active) + len(targets) > 5000:
+            raise HTTPException(422, "활성 발화 5,000개 한도를 초과합니다.")
+        targets.sort(key=lambda segment: (segment["order_key"], segment["id"]))
+        planned = list(active)
+        after = []
+        timestamp = now()
+        for target in targets:
+            reason = blocked_reason(target, planned, metadata)
+            if reason:
+                raise HTTPException(409, f"{target['speaker']}: {reason} 선택 항목 전체를 저장하지 않았습니다.")
+            key = target["order_key"]
+            if any(segment["order_key"] == key for segment in planned):
+                position = next((i for i, segment in enumerate(planned) if segment["order_key"] >= key), len(planned))
+                key = between(planned[position - 1]["order_key"] if position else None,
+                              planned[position]["order_key"] if position < len(planned) else None)
+            restored = {**target, "active": True, "replaced_by": [], "order_key": key, "revision": target["revision"] + 1,
+                        "updated_at": timestamp, "modified_by": user.uid}
+            after.append(restored)
+            planned = sorted([*planned, restored], key=lambda segment: segment["order_key"])
         guards = active
     stack = load_stack(review.repo, run, metadata)
-    # Rebase only the inactive version consumed by this explicit restore.
-    for entry in stack:
-        if entry["before_revisions"].get(target["id"]) == target["revision"]:
-            entry["before_revisions"][target["id"]] = after[0]["revision"]
+    # Rebase only the inactive versions consumed by this atomic restore.
+    for target, restored in zip(targets, after):
+        for entry in stack:
+            if entry["before_revisions"].get(target["id"]) == target["revision"]:
+                entry["before_revisions"][target["id"]] = restored["revision"]
+    events = {item.segment_id: str(item.deletion_event_id) for item in requested}
     review.repo.restructure(run, bases, [], after, payload.structure_revision, request_id, fingerprint, "RESTORE", user,
-                            undo_stack=stack, guards=guards, restore_from={"segment": target, "event_id": str(payload.deletion_event_id)})
+                            undo_stack=stack, guards=guards, restore_from={"segments": targets, "event_ids": events})
     return {"transcript": review.get(project_id, job_id, run_id, user), "selected_segment_id": after[0]["id"], "operation_id": request_id}

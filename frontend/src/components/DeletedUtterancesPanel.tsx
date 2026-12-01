@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "../services/api";
 import type {
   DeletedUtterances,
+  BatchRestore,
   ReviewContext,
   SelectedRestore,
   Transcript,
@@ -17,16 +18,19 @@ export default function DeletedUtterancesPanel({
   transcript,
   disabled,
   onRestore,
+  onRestoreBatch,
   onPlay,
 }: {
   context: ReviewContext;
   transcript: Transcript;
   disabled: boolean;
   onRestore?: (data: SelectedRestore) => Promise<void>;
+  onRestoreBatch?: (data: BatchRestore) => Promise<void>;
   onPlay: (range: { start_ms: number; end_ms: number }) => void;
 }) {
   const [result, setResult] = useState<DeletedUtterances | null>(null);
   const [selected, setSelected] = useState("");
+  const [checked, setChecked] = useState<Set<string>>(() => new Set());
   const [search, setSearch] = useState("");
   const [limit, setLimit] = useState(10);
   const [loading, setLoading] = useState(false);
@@ -43,6 +47,7 @@ export default function DeletedUtterancesPanel({
     setError("");
     setResult(null);
     setSelected("");
+    setChecked(new Set());
     try {
       const data = await api.deletedSegments(context, request.signal);
       if (request.signal.aborted) return;
@@ -83,6 +88,58 @@ export default function DeletedUtterancesPanel({
         .includes(query),
     ) || [];
   const locked = disabled || loading || saving;
+  const selectedItems =
+    result?.items.filter((item) => checked.has(item.segment.id)) || [];
+  const hiddenCount = selectedItems.filter(
+    (item) => !visible.some((v) => v.segment.id === item.segment.id),
+  ).length;
+  function toggle(id: string, value: boolean) {
+    if (locked) return;
+    if (value && checked.size >= 25) {
+      setError("한 번에 최대 25개를 복원할 수 있습니다.");
+      return;
+    }
+    setChecked((previous) => {
+      const next = new Set(previous);
+      if (value) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+    setSelected(id);
+    setError("");
+  }
+  async function restoreChecked() {
+    if (
+      !result ||
+      locked ||
+      !onRestoreBatch ||
+      !selectedItems.length ||
+      selectedItems.some((item) => !item.can_restore)
+    )
+      return;
+    setSaving(true);
+    setError("");
+    try {
+      const items = selectedItems.map((item) => ({
+        segment_id: item.segment.id,
+        revision: item.segment.revision,
+        deletion_event_id: item.deletion_event_id,
+      }));
+      const common = {
+        structure_revision: result.structure_revision,
+        segment_revisions: result.segment_revisions,
+      };
+      if (items.length === 1 && onRestore)
+        await onRestore({ ...common, ...items[0] });
+      else await onRestoreBatch({ ...common, items });
+    } catch (e) {
+      setError(
+        e instanceof Error ? e.message : "선택 발화를 복원하지 못했습니다.",
+      );
+    } finally {
+      setSaving(false);
+    }
+  }
   return (
     <details className="settings-card deleted-utterances">
       <summary>삭제한 발화</summary>
@@ -117,25 +174,113 @@ export default function DeletedUtterancesPanel({
           {result.items.length > 0 && visible.length === 0 && (
             <p>검색 결과가 없습니다.</p>
           )}
+          {onRestoreBatch && result.items.length > 0 && (
+            <>
+              <div className="coverage-actions">
+                <button
+                  type="button"
+                  className="button secondary"
+                  disabled={locked}
+                  onClick={() => {
+                    const ids = new Set([
+                      ...checked,
+                      ...visible
+                        .slice(0, limit)
+                        .filter((item) => item.can_restore)
+                        .map((item) => item.segment.id),
+                    ]);
+                    if (ids.size > 25) {
+                      setError("한 번에 최대 25개를 복원할 수 있습니다.");
+                      return;
+                    }
+                    setChecked(ids);
+                    setError("");
+                  }}
+                >
+                  표시된 항목 선택
+                </button>
+                <button
+                  type="button"
+                  className="button secondary"
+                  disabled={locked || !checked.size}
+                  onClick={() => {
+                    setChecked(new Set());
+                    setError("");
+                  }}
+                >
+                  선택 해제
+                </button>
+                <span role="status">
+                  {checked.size}개 선택
+                  {hiddenCount ? ` · 검색 밖 ${hiddenCount}개` : ""}
+                </span>
+              </div>
+              {selectedItems.length > 0 && (
+                <>
+                  <details>
+                    <summary>복원할 {selectedItems.length}개 미리보기</summary>
+                    <ul>
+                      {selectedItems.map((item) => (
+                        <li key={item.segment.id}>
+                          {item.segment.speaker} ·{" "}
+                          {stamp(item.segment.start_ms)}–
+                          {stamp(item.segment.end_ms)} · {item.segment.text}
+                        </li>
+                      ))}
+                    </ul>
+                  </details>
+                  <button
+                    type="button"
+                    className="button primary"
+                    disabled={
+                      locked || selectedItems.some((item) => !item.can_restore)
+                    }
+                    onClick={() => void restoreChecked()}
+                  >
+                    {saving
+                      ? "복원 중…"
+                      : selectedItems.length === 1
+                        ? "선택 발화 복원"
+                        : `선택 ${selectedItems.length}개 복원`}
+                  </button>
+                </>
+              )}
+            </>
+          )}
           <div className="deleted-list" aria-label="삭제한 발화 목록">
             {visible.slice(0, limit).map((item) => (
-              <button
+              <div
                 key={item.segment.id}
-                type="button"
-                className="button secondary deleted-row"
-                aria-pressed={selected === item.segment.id}
-                disabled={locked}
-                onClick={() => {
-                  setSelected(item.segment.id);
-                  setError("");
-                }}
+                className={onRestoreBatch ? "deleted-choice" : undefined}
               >
-                <span>
-                  {item.segment.speaker} · {stamp(item.segment.start_ms)}–
-                  {stamp(item.segment.end_ms)}
-                </span>
-                <span>{item.segment.text}</span>
-              </button>
+                {onRestoreBatch && (
+                  <input
+                    type="checkbox"
+                    aria-label={`${item.segment.speaker} · ${item.segment.text} 복원 선택`}
+                    checked={checked.has(item.segment.id)}
+                    disabled={locked || !item.can_restore}
+                    onChange={(e) => toggle(item.segment.id, e.target.checked)}
+                  />
+                )}
+                <button
+                  type="button"
+                  className="button secondary deleted-row"
+                  aria-pressed={selected === item.segment.id}
+                  disabled={locked}
+                  onClick={() => {
+                    setSelected(item.segment.id);
+                    setError("");
+                    if (onRestoreBatch && !checked.size && item.can_restore)
+                      setChecked(new Set([item.segment.id]));
+                  }}
+                >
+                  <span>
+                    {item.segment.speaker} · {stamp(item.segment.start_ms)}–
+                    {stamp(item.segment.end_ms)}
+                  </span>
+                  <span>{item.segment.text}</span>
+                </button>
+              </div>
             ))}
           </div>
           {visible.length > limit && (
@@ -184,7 +329,7 @@ export default function DeletedUtterancesPanel({
                 >
                   삭제 발화 구간 듣기
                 </button>
-                {onRestore && (
+                {onRestore && !onRestoreBatch && (
                   <button
                     type="button"
                     className="button primary"

@@ -254,6 +254,36 @@ def test_auth_approval_firestore_projects_and_isolation(tmp_path):
         assert replayed.status_code==200,replayed.text
         current=replayed.json()["transcript"]
         assert len(newest.get(review+"/deleted",headers=researcher).json()["items"])==(1 if direction=="undo" else 0)
+    # Batch restore two distinct deleted intervals in one SDK transaction and one audit event.
+    extra={"request_id":str(uuid4()),"structure_revision":current["structure_revision"],"segment_revisions":{s["id"]:s["revision"] for s in current["segments"]},
+           "text":"두 번째 묶음 검증","speaker":"수동 화자","start_ms":50,"end_ms":150}
+    inserted_extra=newest.post(review+"/insert",headers=researcher,json=extra)
+    assert inserted_extra.status_code==200,inserted_extra.text
+    current=inserted_extra.json()["transcript"]
+    ids=[s["id"] for s in current["segments"] if s.get("manually_added")]
+    for segment_id in ids:
+        segment=next(s for s in current["segments"] if s["id"]==segment_id)
+        delete_request={"request_id":str(uuid4()),"structure_revision":current["structure_revision"],"segment_id":segment_id,"revision":segment["revision"]}
+        deleted_response=newest.post(review+"/delete",headers=researcher,json=delete_request)
+        assert deleted_response.status_code==200,deleted_response.text
+        current=deleted_response.json()["transcript"]
+    data=newest.get(review+"/deleted",headers=researcher).json()
+    assert len(data["items"])==2
+    batch_payload={"request_id":str(uuid4()),"structure_revision":data["structure_revision"],"segment_revisions":data["segment_revisions"],"items":[
+        {"segment_id":i["segment"]["id"],"revision":i["segment"]["revision"],"deletion_event_id":i["deletion_event_id"]} for i in data["items"]]}
+    assert newest.post(review+"/restore-batch",headers=outsider,json=batch_payload).status_code==404
+    batch_response=newest.post(review+"/restore-batch",headers=researcher,json=batch_payload)
+    assert batch_response.status_code==200,batch_response.text
+    assert newest.post(review+"/restore-batch",headers=researcher,json=batch_payload).json()==batch_response.json()
+    current=batch_response.json()["transcript"]
+    assert len(current["segments"])==3 and newest.get(review+"/deleted",headers=researcher).json()["items"]==[]
+    assert TestClient(create_app(settings)).get(review,headers=researcher).json()==current
+    for direction in ["undo","redo"]:
+        request={"request_id":str(uuid4()),"structure_revision":current["structure_revision"],"target_event_id":current["structure_"+direction]["event_id"]}
+        replayed=newest.post(review+"/"+direction,headers=researcher,json=request)
+        assert replayed.status_code==200,replayed.text
+        current=replayed.json()["transcript"]
+        assert len(newest.get(review+"/deleted",headers=researcher).json()["items"])==(2 if direction=="undo" else 0)
     assert client.get("/api/v1/me",headers={"Authorization":"Bearer mock-admin"}).status_code == 401
     assert client.patch(f"/api/v1/admin/users/{uid}",json={"role":"pending"},headers=admin).status_code == 200
     assert client.get(f"/api/v1/projects/{pid}",headers=researcher).status_code == 403
@@ -272,3 +302,5 @@ def test_auth_approval_firestore_projects_and_isolation(tmp_path):
 
     assert newest.get(review+"/deleted",headers=researcher).status_code==403
     assert newest.post(review+"/restore",headers=researcher,json=restore_payload).status_code==403
+
+    assert newest.post(review+"/restore-batch",headers=researcher,json=batch_payload).status_code==403

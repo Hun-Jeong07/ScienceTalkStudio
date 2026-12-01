@@ -160,10 +160,10 @@ class ReviewRepository:
                 if not current.get("active", True) or current["revision"] != segment["revision"]:
                     raise HTTPException(409, "발화가 수정되었습니다. 저장본을 다시 불러오세요.")
             if restore_from:
-                target = restore_from["segment"]
-                record = saved.get(target["id"]) or {}
-                if record.get("active", True) or record.get("revision") != target["revision"] or record.get("source_result_sha256") != source_hash:
-                    raise HTTPException(409, "삭제 상태가 바뀌었습니다. 목록을 다시 불러오세요.")
+                for target in restore_from["segments"]:
+                    record = saved.get(target["id"]) or {}
+                    if record.get("active", True) or record.get("revision") != target["revision"] or record.get("source_result_sha256") != source_hash:
+                        raise HTTPException(409, "삭제 상태가 바뀌었습니다. 선택 항목 전체를 저장하지 않았습니다.")
             elif any(saved.get(s["id"]) is not None for s in after):
                 raise HTTPException(409, "새 발화 ID가 이미 사용되었습니다.")
             timestamp = now()
@@ -179,7 +179,9 @@ class ReviewRepository:
                      "before": before[0] if before else None, "after": after[0] if after else None, "before_segments": before, "after_segments": after,
                      "before_structure_revision": revision, "after_structure_revision": revision + 1}
             if restore_from:
-                event["restore_of_event_id"] = restore_from["event_id"]
+                event["restore_of_event_ids"] = [restore_from["event_ids"][segment["id"]] for segment in after]
+                if len(after) == 1:
+                    event["restore_of_event_id"] = event["restore_of_event_ids"][0]
             import json
             if len(json.dumps(event, ensure_ascii=False).encode()) > 700_000:
                 raise HTTPException(422, "이력이 너무 큽니다. 더 작은 발화로 나누세요.")

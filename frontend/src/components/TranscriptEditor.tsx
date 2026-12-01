@@ -669,7 +669,7 @@ export default function TranscriptEditor({
               : "저장하지 않은 초안이 있습니다. 저장 후 되돌리세요."
             : action.kind === "insert"
               ? "저장하지 않은 초안이 있습니다. 저장 후 발화를 추가하세요."
-              : action.kind === "restore"
+              : action.kind === "restore" || action.kind === "restore_batch"
                 ? "저장하지 않은 초안이 있습니다. 저장 후 복원하세요."
                 : action.kind === "delete"
                   ? "저장하지 않은 초안이 있습니다. 저장 후 삭제하세요."
@@ -702,7 +702,9 @@ export default function TranscriptEditor({
               separator: action.separator,
               speaker: action.speaker,
             }
-          : action.kind === "insert" || action.kind === "restore"
+          : action.kind === "insert" ||
+              action.kind === "restore" ||
+              action.kind === "restore_batch"
             ? { ...action.data }
             : action.kind === "delete"
               ? {
@@ -741,24 +743,29 @@ export default function TranscriptEditor({
                   ...data,
                   request_id: pendingStructure.current.id,
                 } as Parameters<typeof api.insertSegment>[1])
-              : action.kind === "restore"
-                ? await api.restoreSegment(context, {
+              : action.kind === "restore_batch"
+                ? await api.restoreSegments(context, {
                     ...data,
                     request_id: pendingStructure.current.id,
-                  } as Parameters<typeof api.restoreSegment>[1])
-                : action.kind === "delete"
-                  ? await api.deleteSegment(context, {
+                  } as Parameters<typeof api.restoreSegments>[1])
+                : action.kind === "restore"
+                  ? await api.restoreSegment(context, {
                       ...data,
                       request_id: pendingStructure.current.id,
-                    } as Parameters<typeof api.deleteSegment>[1])
-                  : await (
-                      action.kind === "redo"
-                        ? api.redoStructure
-                        : api.undoStructure
-                    )(context, {
-                      ...data,
-                      request_id: pendingStructure.current.id,
-                    } as Parameters<typeof api.undoStructure>[1]);
+                    } as Parameters<typeof api.restoreSegment>[1])
+                  : action.kind === "delete"
+                    ? await api.deleteSegment(context, {
+                        ...data,
+                        request_id: pendingStructure.current.id,
+                      } as Parameters<typeof api.deleteSegment>[1])
+                    : await (
+                        action.kind === "redo"
+                          ? api.redoStructure
+                          : api.undoStructure
+                      )(context, {
+                        ...data,
+                        request_id: pendingStructure.current.id,
+                      } as Parameters<typeof api.undoStructure>[1]);
       if (action.kind === "insert") {
         try {
           localStorage.removeItem(manualAdditionKey(draftScope));
@@ -933,6 +940,11 @@ export default function TranscriptEditor({
           onRestore={
             writable
               ? (data) => changeStructure({ kind: "restore", data })
+              : undefined
+          }
+          onRestoreBatch={
+            writable
+              ? (data) => changeStructure({ kind: "restore_batch", data })
               : undefined
           }
           onPlay={(range) => audioPlayback.current?.playRange(range)}
