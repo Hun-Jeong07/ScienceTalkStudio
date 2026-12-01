@@ -95,7 +95,7 @@ def test_sensitivity_and_invalid_cache_rebuild(setup, monkeypatch):
     assert not list(cache.parent.glob("*.coverage.pcm"))
 
 
-@pytest.mark.parametrize("failure,code", [("timeout", 422), ("missing", 422), ("busy", 429), ("hash", 409), ("space", 507)])
+@pytest.mark.parametrize("failure,code", [("timeout", 504), ("missing", 422), ("busy", 429), ("hash", 409), ("space", 507)])
 def test_failures_are_bounded_and_leave_original_available(setup, monkeypatch, failure, code):
     client, app, path, _, job, _ = ready(setup, monkeypatch)
     if failure == "hash":

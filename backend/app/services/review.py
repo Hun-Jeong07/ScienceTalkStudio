@@ -6,6 +6,7 @@ from fastapi import HTTPException
 from app.providers.contracts import ProviderTranscript
 from app.repositories.review import ReviewRepository
 from app.services.review_undo import undo_state, redo_state
+from app.services.review_metrics import review_metrics
 
 
 class ReviewService:
@@ -45,7 +46,7 @@ class ReviewService:
                 "structure_revision": metadata.get("revision", 0), "all_segment_revisions": revisions,
                 "structure_undo": undo_state(self.repo, run, metadata, saved),
                 "structure_redo": redo_state(self.repo, run, metadata, saved),
-                "segments": active, "edits": []}
+                "segments": active, "edits": [], "review_metrics": review_metrics(active, job["audio"]["duration_seconds"])}
 
     def save(self, project_id, job_id, run_id, segment_id, payload, user):
         _, job, run, _, segments = self.source(project_id, job_id, run_id, user, write=True)

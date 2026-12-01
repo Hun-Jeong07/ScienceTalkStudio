@@ -85,6 +85,8 @@ def waveform(service, job):
             finally:
                 temporary.unlink(missing_ok=True)
             return data
+        except subprocess.TimeoutExpired:
+            raise HTTPException(504, "파형 준비 시간이 초과됐습니다. 잠시 후 파형 다시 불러오기를 실행하세요. 원본 재생은 사용할 수 있습니다.", headers={"Retry-After": "2"}) from None
         except (OSError, subprocess.SubprocessError, ValueError):
             raise HTTPException(422, "파형을 만들지 못했습니다. 원본 음성 재생은 사용할 수 있습니다.") from None
         finally:

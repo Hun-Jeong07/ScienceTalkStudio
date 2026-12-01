@@ -110,6 +110,8 @@ def analyze_sound(service, job, threshold):
                 return data
             finally:
                 _generation.release()
+        except subprocess.TimeoutExpired:
+            raise HTTPException(504, "음성 분석 시간이 초과됐습니다. 잠시 후 다시 분석하세요. 원본 재생은 사용할 수 있습니다.", headers={"Retry-After": "2"}) from None
         except (OSError, subprocess.SubprocessError, ValueError):
             raise HTTPException(422, "음성을 분석하지 못했습니다. 원본 재생은 사용할 수 있습니다.") from None
 

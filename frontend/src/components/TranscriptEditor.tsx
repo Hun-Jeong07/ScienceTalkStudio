@@ -16,6 +16,7 @@ import AudioCoveragePanel from "./AudioCoveragePanel";
 import ManualDeletionControl from "./ManualDeletionControl";
 import DeletedUtterancesPanel from "./DeletedUtterancesPanel";
 import TermStatisticsPanel from "./TermStatisticsPanel";
+import ReviewSummary from "./ReviewSummary";
 import { manualAdditionKey } from "../services/manual-addition";
 import StructureUndoControl, {
   StructureRedoControl,
@@ -840,9 +841,6 @@ export default function TranscriptEditor({
       setError(e instanceof Error ? e.message : "내보내기 실패");
     }
   }
-  const reviewed = transcript.segments.filter(
-    (s) => s.status === "REVIEWED",
-  ).length;
   const visible = transcript.segments.filter(
     (s) =>
       filter === "all" ||
@@ -1045,25 +1043,10 @@ export default function TranscriptEditor({
           {error}
         </p>
       )}
-      <div className="review-progress">
-        <span>
-          연구자 확인{" "}
-          <strong>
-            {reviewed}/{transcript.segments.length}
-          </strong>
-        </span>
-        <progress
-          aria-label="연구자 확인율"
-          value={reviewed}
-          max={transcript.segments.length}
-        />
-        <span>
-          {Math.round(
-            (reviewed / Math.max(transcript.segments.length, 1)) * 100,
-          )}
-          %
-        </span>
-      </div>
+      <ReviewSummary
+        segments={transcript.segments}
+        durationSeconds={transcript.audio?.duration_seconds}
+      />
       <div className="editor-layout">
         <section className="segments-panel">
           {context && transcript.audio && (

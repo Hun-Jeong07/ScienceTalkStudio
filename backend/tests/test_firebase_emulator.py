@@ -293,6 +293,9 @@ def test_auth_approval_firestore_projects_and_isolation(tmp_path):
         saved_term=newest.patch(review+"/segments/"+segment["id"],headers=researcher,json=payload)
         assert saved_term.status_code==200,saved_term.text
     before_terms=newest.get(review,headers=researcher).json()
+    assert before_terms["review_metrics"]["segment_count"]==3
+    assert before_terms["review_metrics"]["statuses"]["REVIEWED"]==2
+    assert newest.get(review+"/export?format=json",headers=researcher).json()["review_metrics"]==before_terms["review_metrics"]
     before_term_history=newest.get(review+"/history",headers=researcher).json()
     term_response=newest.post(review+"/term-statistics",headers=researcher,json={})
     assert term_response.status_code==200,term_response.text

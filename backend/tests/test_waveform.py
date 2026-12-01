@@ -89,7 +89,9 @@ def test_waveform_failure_is_bounded_and_original_still_available(setup, monkeyp
             raise FileNotFoundError('ffmpeg')
         monkeypatch.setattr(module.subprocess,'run',fail)
     try:
-        assert client.get(url,headers=OWNER).status_code == {'hash':409,'busy':429}.get(failure,422)
+        response=client.get(url,headers=OWNER)
+        assert response.status_code == {'hash':409,'busy':429,'timeout':504}.get(failure,422)
+        if failure == 'timeout': assert response.headers['retry-after']=='2' and '시간' in response.json()['detail']
     finally:
         if failure == 'busy': module._generation.release()
     assert not list(app.state.jobs.storage.root.rglob('*.waveform.pcm'))
