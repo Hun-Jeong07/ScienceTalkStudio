@@ -13,6 +13,7 @@ from app.services.review_undo import undo, redo
 from app.services.audio_coverage import coverage
 from app.services.review_insert import insert
 from app.services.review_delete import delete
+from app.services.review_restore import deleted, restore
 
 
 class TimingEdit(StrictModel):
@@ -62,6 +63,11 @@ class InsertInput(StructureInput):
 class DeleteInput(StructureInput):
     segment_id: str = Field(min_length=1, max_length=150, pattern=r"^[A-Za-z0-9:_-]+$")
     revision: int = Field(ge=1, strict=True)
+
+
+class RestoreInput(DeleteInput):
+    deletion_event_id: UUID
+    segment_revisions: dict[Annotated[str, Field(min_length=1, max_length=150, pattern=r"^[A-Za-z0-9:_-]+$")], Annotated[int, Field(ge=1, strict=True)]] = Field(max_length=5000)
 
 
 class SplitInput(DeleteInput):
@@ -141,6 +147,16 @@ def audio_coverage(project_id: str, job_id: UUID, run_id: UUID, payload: Coverag
 @router.post("/delete")
 def delete_segment(project_id: str, job_id: UUID, run_id: UUID, payload: DeleteInput, request: Request, user: User = Depends(approved_user)):
     return delete(request.app.state.review, project_id, str(job_id), str(run_id), payload, user)
+
+
+@router.get("/deleted")
+def deleted_segments(project_id: str, job_id: UUID, run_id: UUID, request: Request, user: User = Depends(approved_user)):
+    return deleted(request.app.state.review, project_id, str(job_id), str(run_id), user)
+
+
+@router.post("/restore")
+def restore_segment(project_id: str, job_id: UUID, run_id: UUID, payload: RestoreInput, request: Request, user: User = Depends(approved_user)):
+    return restore(request.app.state.review, project_id, str(job_id), str(run_id), payload, user)
 
 
 @router.get("/export")

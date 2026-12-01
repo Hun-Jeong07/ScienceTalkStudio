@@ -14,6 +14,7 @@ import OriginalAudio, { type AudioPlayback } from "./OriginalAudio";
 import SegmentStructureControls from "./SegmentStructureControls";
 import AudioCoveragePanel from "./AudioCoveragePanel";
 import ManualDeletionControl from "./ManualDeletionControl";
+import DeletedUtterancesPanel from "./DeletedUtterancesPanel";
 import { manualAdditionKey } from "../services/manual-addition";
 import StructureUndoControl, {
   StructureRedoControl,
@@ -474,33 +475,41 @@ function RunHistory({
           {event.operation ? (
             <>
               <p>
-                {event.operation === "DELETE"
-                  ? "직접 추가 발화 삭제"
+                {event.operation === "RESTORE"
+                  ? "삭제 발화 선택 복원"
                   : event.operation === "UNDO" &&
-                      event.undo_of_operation === "DELETE"
-                    ? "발화 삭제 되돌리기"
+                      event.undo_of_operation === "RESTORE"
+                    ? "발화 복원 되돌리기"
                     : event.operation === "REDO" &&
-                        event.redo_of_operation === "DELETE"
-                      ? "발화 삭제 다시 실행"
-                      : event.operation === "INSERT"
-                        ? "발화 직접 추가"
-                        : event.operation === "REDO" &&
-                            event.redo_of_operation === "INSERT"
-                          ? "발화 추가 다시 실행"
-                          : event.operation === "UNDO" &&
-                              event.undo_of_operation === "INSERT"
-                            ? "발화 추가 되돌리기"
-                            : event.operation === "REDO"
-                              ? event.redo_of_operation === "SPLIT"
-                                ? "분할 다시 실행"
-                                : "병합 다시 실행"
-                              : event.operation === "UNDO"
-                                ? event.undo_of_operation === "SPLIT"
-                                  ? "분할 되돌리기"
-                                  : "병합 되돌리기"
-                                : event.operation === "SPLIT"
-                                  ? "발화 분할"
-                                  : "발화 병합"}{" "}
+                        event.redo_of_operation === "RESTORE"
+                      ? "발화 복원 다시 실행"
+                      : event.operation === "DELETE"
+                        ? "직접 추가 발화 삭제"
+                        : event.operation === "UNDO" &&
+                            event.undo_of_operation === "DELETE"
+                          ? "발화 삭제 되돌리기"
+                          : event.operation === "REDO" &&
+                              event.redo_of_operation === "DELETE"
+                            ? "발화 삭제 다시 실행"
+                            : event.operation === "INSERT"
+                              ? "발화 직접 추가"
+                              : event.operation === "REDO" &&
+                                  event.redo_of_operation === "INSERT"
+                                ? "발화 추가 다시 실행"
+                                : event.operation === "UNDO" &&
+                                    event.undo_of_operation === "INSERT"
+                                  ? "발화 추가 되돌리기"
+                                  : event.operation === "REDO"
+                                    ? event.redo_of_operation === "SPLIT"
+                                      ? "분할 다시 실행"
+                                      : "병합 다시 실행"
+                                    : event.operation === "UNDO"
+                                      ? event.undo_of_operation === "SPLIT"
+                                        ? "분할 되돌리기"
+                                        : "병합 되돌리기"
+                                      : event.operation === "SPLIT"
+                                        ? "발화 분할"
+                                        : "발화 병합"}{" "}
                 · 구성 v{event.after_structure_revision}
               </p>
               <p>
@@ -660,9 +669,11 @@ export default function TranscriptEditor({
               : "저장하지 않은 초안이 있습니다. 저장 후 되돌리세요."
             : action.kind === "insert"
               ? "저장하지 않은 초안이 있습니다. 저장 후 발화를 추가하세요."
-              : action.kind === "delete"
-                ? "저장하지 않은 초안이 있습니다. 저장 후 삭제하세요."
-                : "저장하지 않은 초안이 있습니다. 저장 후 분할·병합하세요.",
+              : action.kind === "restore"
+                ? "저장하지 않은 초안이 있습니다. 저장 후 복원하세요."
+                : action.kind === "delete"
+                  ? "저장하지 않은 초안이 있습니다. 저장 후 삭제하세요."
+                  : "저장하지 않은 초안이 있습니다. 저장 후 분할·병합하세요.",
         );
     }
     const next =
@@ -691,7 +702,7 @@ export default function TranscriptEditor({
               separator: action.separator,
               speaker: action.speaker,
             }
-          : action.kind === "insert"
+          : action.kind === "insert" || action.kind === "restore"
             ? { ...action.data }
             : action.kind === "delete"
               ? {
@@ -730,19 +741,24 @@ export default function TranscriptEditor({
                   ...data,
                   request_id: pendingStructure.current.id,
                 } as Parameters<typeof api.insertSegment>[1])
-              : action.kind === "delete"
-                ? await api.deleteSegment(context, {
+              : action.kind === "restore"
+                ? await api.restoreSegment(context, {
                     ...data,
                     request_id: pendingStructure.current.id,
-                  } as Parameters<typeof api.deleteSegment>[1])
-                : await (
-                    action.kind === "redo"
-                      ? api.redoStructure
-                      : api.undoStructure
-                  )(context, {
-                    ...data,
-                    request_id: pendingStructure.current.id,
-                  } as Parameters<typeof api.undoStructure>[1]);
+                  } as Parameters<typeof api.restoreSegment>[1])
+                : action.kind === "delete"
+                  ? await api.deleteSegment(context, {
+                      ...data,
+                      request_id: pendingStructure.current.id,
+                    } as Parameters<typeof api.deleteSegment>[1])
+                  : await (
+                      action.kind === "redo"
+                        ? api.redoStructure
+                        : api.undoStructure
+                    )(context, {
+                      ...data,
+                      request_id: pendingStructure.current.id,
+                    } as Parameters<typeof api.undoStructure>[1]);
       if (action.kind === "insert") {
         try {
           localStorage.removeItem(manualAdditionKey(draftScope));
@@ -906,6 +922,20 @@ export default function TranscriptEditor({
               ? (data) => changeStructure({ kind: "insert", data })
               : undefined
           }
+        />
+      )}
+      {context && (
+        <DeletedUtterancesPanel
+          key={`deleted:${context.run_id}:${transcript.structure_revision || 0}:${transcript.segments.reduce((sum, s) => sum + s.revision, 0)}`}
+          context={context}
+          transcript={transcript}
+          disabled={structureBusy || dirtyIds.size > 0}
+          onRestore={
+            writable
+              ? (data) => changeStructure({ kind: "restore", data })
+              : undefined
+          }
+          onPlay={(range) => audioPlayback.current?.playRange(range)}
         />
       )}
       {context && (

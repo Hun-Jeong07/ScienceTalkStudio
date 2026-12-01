@@ -1794,3 +1794,8 @@ select {
 .segment-structure .muted {
   font-size: 0.8rem;
 }
+
+.deleted-list { display: grid; gap: 8px; margin: 12px 0; }
+.deleted-row { display: grid; gap: 6px; text-align: left; white-space: normal; overflow-wrap: anywhere; }
+.deleted-row[aria-pressed='true'] { border-color: var(--green); background: #edf4ef; }
+.deleted-utterances pre { white-space: pre-wrap; overflow-wrap: anywhere; }

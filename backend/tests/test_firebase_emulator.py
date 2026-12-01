@@ -230,6 +230,30 @@ def test_auth_approval_firestore_projects_and_isolation(tmp_path):
     restored_manual=next(s for s in current["segments"] if s["id"]==manual["id"])
     assert restored_manual["text"]==manual["text"] and restored_manual["manually_added"]
     assert TestClient(create_app(settings)).get(review,headers=researcher).json()==current
+    # Explicit deleted-list restore, shared read-only access, SDK restart, and replay.
+    delete_payload={"request_id":str(uuid4()),"structure_revision":current["structure_revision"],"segment_id":manual["id"],"revision":7}
+    deletion=newest.post(review+"/delete",headers=researcher,json=delete_payload)
+    assert deletion.status_code==200,deletion.text
+    deleted_list=newest.get(review+"/deleted",headers=researcher).json()
+    assert len(deleted_list["items"])==1 and deleted_list["items"][0]["segment"]["revision"]==8
+    assert newest.get(review+"/deleted",headers=outsider).json()==deleted_list
+    chosen=deleted_list["items"][0]
+    restore_payload={"request_id":str(uuid4()),"structure_revision":deleted_list["structure_revision"],"segment_revisions":deleted_list["segment_revisions"],
+                     "segment_id":manual["id"],"revision":8,"deletion_event_id":chosen["deletion_event_id"]}
+    assert newest.post(review+"/restore",headers=outsider,json=restore_payload).status_code==404
+    selected=newest.post(review+"/restore",headers=researcher,json=restore_payload)
+    assert selected.status_code==200,selected.text
+    assert newest.post(review+"/restore",headers=researcher,json=restore_payload).json()==selected.json()
+    current=selected.json()["transcript"]
+    assert next(s for s in current["segments"] if s["id"]==manual["id"])["revision"]==9
+    assert newest.get(review+"/deleted",headers=researcher).json()["items"]==[]
+    assert TestClient(create_app(settings)).get(review,headers=researcher).json()==current
+    for direction in ["undo","redo"]:
+        request={"request_id":str(uuid4()),"structure_revision":current["structure_revision"],"target_event_id":current["structure_"+direction]["event_id"]}
+        replayed=newest.post(review+"/"+direction,headers=researcher,json=request)
+        assert replayed.status_code==200,replayed.text
+        current=replayed.json()["transcript"]
+        assert len(newest.get(review+"/deleted",headers=researcher).json()["items"])==(1 if direction=="undo" else 0)
     assert client.get("/api/v1/me",headers={"Authorization":"Bearer mock-admin"}).status_code == 401
     assert client.patch(f"/api/v1/admin/users/{uid}",json={"role":"pending"},headers=admin).status_code == 200
     assert client.get(f"/api/v1/projects/{pid}",headers=researcher).status_code == 403
@@ -245,3 +269,6 @@ def test_auth_approval_firestore_projects_and_isolation(tmp_path):
     assert newest.post(review+"/insert",headers=researcher,json=addition).status_code==403
 
     assert newest.post(review+"/delete",headers=researcher,json=delete_payload).status_code==403
+
+    assert newest.get(review+"/deleted",headers=researcher).status_code==403
+    assert newest.post(review+"/restore",headers=researcher,json=restore_payload).status_code==403

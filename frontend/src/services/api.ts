@@ -1,3 +1,4 @@
+import type { DeletedUtterances, SelectedRestore } from "../types";
 import type {
   AppUser,
   AudioJob,
@@ -167,6 +168,16 @@ export const api = {
     },
   ) =>
     request<StructureResult>(`${reviewPath(run)}/delete`, {
+      method: "POST",
+      body: body(data),
+    }),
+  deletedSegments: (run: ReviewContext, signal?: AbortSignal) =>
+    request<DeletedUtterances>(`${reviewPath(run)}/deleted`, { signal }),
+  restoreSegment: (
+    run: ReviewContext,
+    data: SelectedRestore & { request_id: string },
+  ) =>
+    request<StructureResult>(`${reviewPath(run)}/restore`, {
       method: "POST",
       body: body(data),
     }),

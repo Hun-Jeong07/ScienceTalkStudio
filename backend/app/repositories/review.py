@@ -78,7 +78,7 @@ class ReviewRepository:
             return deepcopy(base)
         if saved.get("source_result_sha256") != source_hash:
             raise HTTPException(409, "수정본의 원본 참조가 다릅니다.")
-        return {**base, **{key: saved[key] for key in ("text", "speaker", "status", "revision", "reviewed_by", "modified_by", "updated_at", "start_ms", "end_ms", "timestamp_source", "original_start_ms", "original_end_ms", "original_timestamp_source", "active", "replaced_by") if key in saved}}
+        return {**base, **{key: saved[key] for key in ("text", "speaker", "status", "revision", "reviewed_by", "modified_by", "updated_at", "start_ms", "end_ms", "timestamp_source", "original_start_ms", "original_end_ms", "original_timestamp_source", "active", "replaced_by", "order_key") if key in saved}}
 
     def save(self, run, base, payload, user, fingerprint):
         source_hash = run["providers"]["cloudflare"]["result_sha256"]
@@ -136,7 +136,7 @@ class ReviewRepository:
                 self.repo.write(data)
             return deepcopy(result)
 
-    def restructure(self, run, bases, before, after, expected_revision, request_id, fingerprint, operation, user, undo_stack=None, guards=None):
+    def restructure(self, run, bases, before, after, expected_revision, request_id, fingerprint, operation, user, undo_stack=None, guards=None, restore_from=None):
         source_hash = run["providers"]["cloudflare"]["result_sha256"]
         affected = list(dict.fromkeys([s["id"] for s in before + after + (guards or [])]))
 
@@ -159,18 +159,27 @@ class ReviewRepository:
                 current = self.current(bases[segment["id"]], saved.get(segment["id"]), source_hash)
                 if not current.get("active", True) or current["revision"] != segment["revision"]:
                     raise HTTPException(409, "발화가 수정되었습니다. 저장본을 다시 불러오세요.")
-            if any(saved.get(s["id"]) is not None for s in after):
+            if restore_from:
+                target = restore_from["segment"]
+                record = saved.get(target["id"]) or {}
+                if record.get("active", True) or record.get("revision") != target["revision"] or record.get("source_result_sha256") != source_hash:
+                    raise HTTPException(409, "삭제 상태가 바뀌었습니다. 목록을 다시 불러오세요.")
+            elif any(saved.get(s["id"]) is not None for s in after):
                 raise HTTPException(409, "새 발화 ID가 이미 사용되었습니다.")
             timestamp = now()
             retired = {s["id"]: {**(saved.get(s["id"]) or {}), **s, "active": False,
                                   "revision": s["revision"] + 1, "replaced_by": [a["id"] for a in after],
-                                  "updated_at": timestamp, "modified_by": user.uid, "source_result_sha256": source_hash} for s in before}
-            created = {s["id"]: {**s, "created_base": deepcopy(s), "active": True, "source_result_sha256": source_hash} for s in after}
+                                  "updated_at": timestamp, "modified_by": user.uid, "source_result_sha256": source_hash,
+                                  "deleted_by_event_id": request_id if operation == "DELETE" else None} for s in before}
+            created = {s["id"]: ({**saved[s["id"]], **s, "deleted_by_event_id": None} if restore_from else
+                                 {**s, "created_base": deepcopy(s), "active": True, "source_result_sha256": source_hash}) for s in after}
             event = {"id": request_id, "operation": operation, "segment_id": (before or after)[0]["id"],
                      "editor_uid": user.uid, "editor_name": user.display_name, "created_at": timestamp,
                      "fingerprint": fingerprint, "source_result_sha256": source_hash,
                      "before": before[0] if before else None, "after": after[0] if after else None, "before_segments": before, "after_segments": after,
                      "before_structure_revision": revision, "after_structure_revision": revision + 1}
+            if restore_from:
+                event["restore_of_event_id"] = restore_from["event_id"]
             import json
             if len(json.dumps(event, ensure_ascii=False).encode()) > 700_000:
                 raise HTTPException(422, "이력이 너무 큽니다. 더 작은 발화로 나누세요.")
@@ -242,11 +251,12 @@ class ReviewRepository:
             timestamp = now()
             before = [{k: v for k, v in saved[s["id"]].items() if k not in {"created_base", "source_result_sha256"}} for s in target["after_segments"]]
             restored = [{**s, "active": True, "replaced_by": [], "revision": saved[s["id"]]["revision"] + 1,
-                         "modified_by": user.uid, "updated_at": timestamp} for s in target["before_segments"]]
+                         "modified_by": user.uid, "updated_at": timestamp, "deleted_by_event_id": None} for s in target["before_segments"]]
             records = {s["id"]: {**saved[s["id"]], **s, "source_result_sha256": source_hash} for s in restored}
             for s in before:
                 records[s["id"]] = {**saved[s["id"]], "active": False, "replaced_by": [p["id"] for p in restored],
-                                    "revision": s["revision"] + 1, "modified_by": user.uid, "updated_at": timestamp}
+                                    "revision": s["revision"] + 1, "modified_by": user.uid, "updated_at": timestamp,
+                                    "deleted_by_event_id": request_id if (direction == "REDO" and operation_kind(target) == "DELETE" or direction == "UNDO" and operation_kind(target) == "RESTORE") else None}
             remaining_undo = deepcopy(undo_stack[:-1] if direction == "UNDO" else undo_stack)
             remaining_redo = deepcopy(redo_stack[:-1] if direction == "REDO" else redo_stack)
             for entry in remaining_undo + remaining_redo:
@@ -254,6 +264,12 @@ class ReviewRepository:
                 for old, new in zip(target["before_segments"], restored):
                     if entry["after_revisions"].get(old["id"]) == old["revision"]:
                         entry["after_revisions"][old["id"]] = new["revision"]
+                    if operation_kind(target) == "RESTORE" and entry["before_revisions"].get(old["id"]) == saved[old["id"]]["revision"]:
+                        entry["before_revisions"][old["id"]] = new["revision"]
+            for entry in remaining_undo + remaining_redo:
+                for old in before:
+                    if entry["before_revisions"].get(old["id"]) == old["revision"]:
+                        entry["before_revisions"][old["id"]] = records[old["id"]]["revision"]
             event = {"id": request_id, "operation": direction, reference: target["id"],
                      direction.lower() + "_of_operation": operation_kind(target),
                      "segment_id": (before or restored)[0]["id"], "editor_uid": user.uid, "editor_name": user.display_name,

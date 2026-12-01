@@ -26,6 +26,8 @@ vi.mock("../services/api", () => ({
     audioCoverage: vi.fn(),
     insertSegment: vi.fn(),
     deleteSegment: vi.fn(),
+    deletedSegments: vi.fn(),
+    restoreSegment: vi.fn(),
     downloadRun: vi.fn(),
   },
 }));
@@ -1558,6 +1560,91 @@ it("재생 중인 직접 추가 발화를 삭제하면 반복을 멈추고 복�
   await waitFor(() => expect(current).toBe(3));
   act(() => {
     current = 4.7;
+    fireEvent.timeUpdate(element());
+  });
+  expect(current).toBe(4.5);
+  expect(paused).toBe(true);
+  expect(api.originalAudio).toHaveBeenCalledTimes(1);
+  expect(api.waveform).toHaveBeenCalledTimes(1);
+});
+
+it("삭제 목록에서 듣고 선택 복원한 발화도 원본 재다운로드 없이 저장 시각으로 재생한다", async () => {
+  const manual = {
+    ...transcript.segments[0],
+    id: "deleted",
+    text: "선택 복원 검증",
+    original_text: "",
+    candidates: [],
+    source_segment_ids: [],
+    manually_added: true,
+    agreement: "HUMAN_ADDED" as const,
+    revision: 2,
+    start_ms: 3000,
+    end_ms: 4500,
+  };
+  vi.mocked(api.deletedSegments).mockResolvedValue({
+    structure_revision: 0,
+    segment_revisions: { s1: 1, s2: 1, s3: 1 },
+    source_sha256: transcript.source!.source_sha256,
+    result_sha256: transcript.source!.result_sha256,
+    items: [
+      {
+        segment: manual,
+        deletion_event_id: "delete",
+        deleted_at: "2026-11-30T00:00:00Z",
+        deleted_by: "검증자",
+        can_restore: true,
+        blocked_reason: "",
+      },
+    ],
+  });
+  vi.mocked(api.restoreSegment).mockResolvedValue({
+    operation_id: "restore",
+    selected_segment_id: manual.id,
+    transcript: {
+      ...transcript,
+      structure_revision: 1,
+      segments: [
+        transcript.segments[0],
+        { ...manual, revision: 3 },
+        ...transcript.segments.slice(1),
+      ],
+    },
+  });
+  function WorkingEditor() {
+    const [data, setData] = useState(transcript);
+    return (
+      <TranscriptEditor
+        transcript={data}
+        setTranscript={setData}
+        context={context}
+        draftScope="selected-restore-media"
+        onClose={() => {}}
+      />
+    );
+  }
+  render(<WorkingEditor />);
+  await clickRow("첫째 발화");
+  fireEvent.click(screen.getByRole("checkbox", { name: "구간 반복" }));
+  fireEvent.click(screen.getByText("삭제한 발화"));
+  fireEvent.click(screen.getByRole("button", { name: "삭제 목록 불러오기" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: /0:03.0–0:04.5 선택 복원 검증/ }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "삭제 발화 구간 듣기" }));
+  await waitFor(() => expect(current).toBe(3));
+  expect(screen.getByRole("checkbox", { name: "구간 반복" })).not.toBeChecked();
+  expect(screen.getByLabelText("전사문")).toHaveValue("첫째 발화");
+  fireEvent.click(screen.getByRole("button", { name: "선택 발화 복원" }));
+  await waitFor(() =>
+    expect(screen.getByLabelText("전사문")).toHaveValue(manual.text),
+  );
+  expect(paused).toBe(true);
+  expect(current).toBe(0);
+  await clickRow("선택 복원 검증");
+  await waitFor(() => expect(current).toBe(3));
+  act(() => {
+    current = 4.6;
     fireEvent.timeUpdate(element());
   });
   expect(current).toBe(4.5);

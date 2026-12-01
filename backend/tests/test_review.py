@@ -15,7 +15,9 @@ from test_uploads import ADMIN, OTHER, OWNER, setup
 def completed(setup, monkeypatch, caller=fake):
     client, app, path, settings, job = prepare(setup)
     monkeypatch.setattr(app.state.transcription.live, "call", caller)
-    run = submit(client, path)[0].json()
+    response = submit(client, path)[0]
+    assert response.status_code == 202, response.text
+    run = response.json()
     process_runs(app)
     return client, app, f"{path}/{run['id']}/transcript", settings, job, run
 

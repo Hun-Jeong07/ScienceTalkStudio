@@ -93,11 +93,18 @@ export interface ReviewEvent {
   created_at: string;
   before: Segment | null;
   after: Segment | null;
-  operation?: "SPLIT" | "MERGE" | "INSERT" | "DELETE" | "UNDO" | "REDO";
+  operation?:
+    | "SPLIT"
+    | "MERGE"
+    | "INSERT"
+    | "DELETE"
+    | "RESTORE"
+    | "UNDO"
+    | "REDO";
   undo_of_event_id?: string;
-  undo_of_operation?: "SPLIT" | "MERGE" | "INSERT" | "DELETE";
+  undo_of_operation?: "SPLIT" | "MERGE" | "INSERT" | "DELETE" | "RESTORE";
   redo_of_event_id?: string;
-  redo_of_operation?: "SPLIT" | "MERGE" | "INSERT" | "DELETE";
+  redo_of_operation?: "SPLIT" | "MERGE" | "INSERT" | "DELETE" | "RESTORE";
   before_segments?: Segment[];
   after_segments?: Segment[];
   after_structure_revision?: number;
@@ -107,10 +114,11 @@ export type StructureAction =
   | { kind: "merge"; separator: "" | " " | "\n"; speaker: string }
   | { kind: "undo" | "redo"; event_id: string }
   | { kind: "insert"; data: ManualAddition }
-  | { kind: "delete" };
+  | { kind: "delete" }
+  | { kind: "restore"; data: SelectedRestore };
 export interface StructureUndo {
   event_id: string | null;
-  operation: "SPLIT" | "MERGE" | "INSERT" | "DELETE" | null;
+  operation: "SPLIT" | "MERGE" | "INSERT" | "DELETE" | "RESTORE" | null;
   can_undo: boolean;
   blocked_reason: string;
   current_segments: Pick<
@@ -232,4 +240,26 @@ export interface ProviderResult {
       timestamp_source: string;
     }[];
   };
+}
+
+export interface SelectedRestore {
+  structure_revision: number;
+  segment_revisions: Record<string, number>;
+  segment_id: string;
+  revision: number;
+  deletion_event_id: string;
+}
+export interface DeletedUtterances {
+  structure_revision: number;
+  segment_revisions: Record<string, number>;
+  source_sha256: string;
+  result_sha256: string;
+  items: {
+    segment: Segment;
+    deletion_event_id: string;
+    deleted_at: string;
+    deleted_by: string;
+    can_restore: boolean;
+    blocked_reason: string;
+  }[];
 }
