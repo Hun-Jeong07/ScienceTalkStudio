@@ -101,9 +101,18 @@ def test_auth_approval_firestore_projects_and_isolation(tmp_path):
     settings.cloudflare_api_token=SecretStr("emulator-test-only")
     raw={"success":True,"result":{"text":"어, 3 kg이 아니야.","segments":[{"text":"어, 3 kg이 아니야.","start":0,"end":1}]}}
     recovered_app.state.transcription.live.call=lambda _: (raw, normalize("cloudflare","test",raw))
-    live=recovered.post(runs+"/cloudflare",headers=researcher,json={"request_id":str(uuid4()),"consent":"cloudflare_authorized_non_student"})
+    vad_estimate=recovered.get(f'{jobs}/{jid}/cloudflare-estimate?segmentation_strategy=webrtc_boundary&vad_mode=1',headers=researcher)
+    assert vad_estimate.status_code==200,vad_estimate.text
+    frozen_plan=vad_estimate.json()['segmentation_plan']
+    live_payload={"request_id":str(uuid4()),"consent":"cloudflare_authorized_non_student","segmentation_strategy":"webrtc_boundary","vad_mode":1,"plan_sha256":frozen_plan['sha256']}
+    assert recovered.post(runs+'/cloudflare',headers=outsider,json=live_payload).status_code==404
+    live=recovered.post(runs+"/cloudflare",headers=researcher,json=live_payload)
     assert live.status_code == 202
     live_id=live.json()["id"]
+    assert live.json()['segmentation_plan']==frozen_plan
+    assert TestClient(create_app(settings)).get(f'{runs}/{live_id}',headers=researcher).json()['segmentation_plan']==frozen_plan
+    assert recovered.post(runs+'/cloudflare',headers=researcher,json=live_payload).json()['id']==live_id
+    assert recovered.post(runs+'/cloudflare',headers=researcher,json={**live_payload,'vad_mode':2}).status_code==409
     for marker in recovered_app.state.jobs.storage.root.glob("*/runs/*/queue.json"):
         recovered_app.state.transcription.process_one(marker)
     review=f"{runs}/{live_id}/transcript"

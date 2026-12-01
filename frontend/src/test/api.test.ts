@@ -174,3 +174,33 @@ describe("인증 API 요청", () => {
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 });
+
+it("선택 분할의 예상량과 접수는 같은 모드·해시를 보내고 기본 요청은 유지한다", async () => {
+  const fetch = vi
+    .fn()
+    .mockImplementation(() =>
+      Promise.resolve(new Response("{}", { status: 200 })),
+    );
+  vi.stubGlobal("fetch", fetch);
+  const job = { project_id: "p", id: "j" } as import("../types").AudioJob;
+  const selection = {
+    segmentation_strategy: "webrtc_boundary" as const,
+    vad_mode: 2,
+    plan_sha256: "a".repeat(64),
+  };
+  await api.cloudflareEstimate(job, undefined, selection);
+  expect(fetch.mock.calls[0][0]).toContain(
+    "cloudflare-estimate?segmentation_strategy=webrtc_boundary&vad_mode=2",
+  );
+  await api.createCloudflareRun(job, "request-id", selection);
+  expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual({
+    request_id: "request-id",
+    consent: "cloudflare_authorized_non_student",
+    ...selection,
+  });
+  await api.createCloudflareRun(job, "fixed-id");
+  expect(JSON.parse(fetch.mock.calls[2][1].body)).toEqual({
+    request_id: "fixed-id",
+    consent: "cloudflare_authorized_non_student",
+  });
+});

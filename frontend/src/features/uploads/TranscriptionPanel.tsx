@@ -4,6 +4,7 @@ import ComparisonPanel from "../../components/ComparisonPanel";
 import CloudflareEstimate from "./CloudflareEstimate";
 import type {
   AudioJob,
+  ASRPlan,
   ProviderKey,
   ProviderResult,
   RunScenario,
@@ -67,6 +68,21 @@ export default function TranscriptionPanel({
   const pending = useRef({ key: "", id: "" });
   const liveRequest = useRef("");
   const [externalConsent, setExternalConsent] = useState(false);
+  const [strategy, setStrategy] = useState<"fixed30" | "webrtc_boundary">(
+    "fixed30",
+  );
+  const [vadMode, setVadMode] = useState(1);
+  const [selectedPlan, setSelectedPlan] = useState<ASRPlan | null>(null);
+  const selection =
+    strategy === "webrtc_boundary"
+      ? { segmentation_strategy: strategy, vad_mode: vadMode }
+      : undefined;
+  const planReady = !selection || !!selectedPlan;
+  function clearLiveSelection() {
+    setSelectedPlan(null);
+    setExternalConsent(false);
+    liveRequest.current = "";
+  }
   const run = runs.find((item) => item.id === selected);
   const status = run?.providers[provider].status;
   const inProgress = runs.some(active);
@@ -180,12 +196,20 @@ export default function TranscriptionPanel({
     }
   }
   async function startLive() {
-    if (!externalConsent || !writable || busy || inProgress) return;
+    if (!externalConsent || !writable || busy || inProgress || !planReady)
+      return;
     setBusy(true);
     setError("");
     if (!liveRequest.current) liveRequest.current = crypto.randomUUID();
     try {
-      replace(await api.createCloudflareRun(job, liveRequest.current));
+      replace(
+        selection && selectedPlan
+          ? await api.createCloudflareRun(job, liveRequest.current, {
+              ...selection,
+              plan_sha256: selectedPlan.sha256,
+            })
+          : await api.createCloudflareRun(job, liveRequest.current),
+      );
       liveRequest.current = "";
       setExternalConsent(false);
     } catch (e) {
@@ -221,8 +245,48 @@ export default function TranscriptionPanel({
         <div className="transcription-body" id={`transcription-${job.id}`}>
           {cloudflareEnabled && writable && (
             <div className="live-run-controls">
+              <label className="field">
+                전사 분할
+                <select
+                  value={strategy}
+                  disabled={busy || inProgress}
+                  onChange={(e) => {
+                    clearLiveSelection();
+                    setStrategy(e.target.value as typeof strategy);
+                  }}
+                >
+                  <option value="fixed30">고정 30초</option>
+                  <option value="webrtc_boundary">로컬 VAD 경계</option>
+                </select>
+              </label>
+              {selection && (
+                <label className="field">
+                  VAD 모드
+                  <select
+                    value={vadMode}
+                    disabled={busy || inProgress}
+                    onChange={(e) => {
+                      clearLiveSelection();
+                      setVadMode(Number(e.target.value));
+                    }}
+                  >
+                    {[0, 1, 2, 3].map((mode) => (
+                      <option key={mode} value={mode}>
+                        {mode}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
               <CloudflareEstimate
-                key={`${job.project_id}:${job.id}`}
+                key={`${job.project_id}:${job.id}:${strategy}:${vadMode}`}
+                selection={selection}
+                onPrepare={clearLiveSelection}
+                onPlan={(plan) => {
+                  liveRequest.current = "";
+                  setExternalConsent(false);
+                  setSelectedPlan(plan);
+                }}
                 job={job}
                 disabled={busy || inProgress}
               />
@@ -237,7 +301,7 @@ export default function TranscriptionPanel({
               </label>
               <button
                 className="button primary"
-                disabled={!externalConsent || busy || inProgress}
+                disabled={!externalConsent || busy || inProgress || !planReady}
                 onClick={() => void startLive()}
               >
                 Cloudflare 실제 전사
@@ -341,6 +405,13 @@ export default function TranscriptionPanel({
                         {run.providers.cloudflare.total_chunks || 0} 조각 저장
                       </span>
                     )}
+                    {run.segmentation_plan && (
+                      <span>
+                        {run.segmentation_plan.strategy === "webrtc_boundary"
+                          ? `VAD 모드 ${run.segmentation_plan.vad_mode} · 중첩 0.2초`
+                          : "고정 30초 · 중첩 없음"}
+                      </span>
+                    )}
                     <small>실행 ID: {run.id}</small>
                   </div>
                   <div className="provider-tabs" aria-label="제공자 결과">
@@ -405,6 +476,14 @@ export default function TranscriptionPanel({
                           ? "합성 전사문 · 실제 음성 인식 결과 아님"
                           : "Cloudflare 실제 전사 · 검토 필요"}
                       </strong>
+                      {!!result.overlap_review?.candidates.length && (
+                        <p role="status">
+                          경계 중복 후보{" "}
+                          {result.overlap_review.candidates.length}개 · 자동
+                          삭제 없이 원문을 보존했습니다. 편집기에서 해당 경계를
+                          듣고 검토하세요.
+                        </p>
+                      )}
                       <pre>{result.transcript.text || "반환된 발화 없음"}</pre>
                       <details>
                         <summary>

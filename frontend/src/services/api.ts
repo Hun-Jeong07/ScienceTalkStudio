@@ -1,3 +1,4 @@
+import type { ASRSelection } from "../types";
 import type { BatchRestore } from "../types";
 import type { AudioContext } from "../types";
 import type { SpeechActivityReport } from "../types/audio-coverage";
@@ -127,9 +128,10 @@ export const api = {
   cloudflareEstimate: (
     job: Pick<AudioJob, "project_id" | "id">,
     signal?: AbortSignal,
+    selection?: Pick<ASRSelection, "segmentation_strategy" | "vad_mode">,
   ) =>
     request<CloudflareEstimate>(
-      `/api/v1/projects/${encodeURIComponent(job.project_id)}/jobs/${encodeURIComponent(job.id)}/cloudflare-estimate`,
+      `/api/v1/projects/${encodeURIComponent(job.project_id)}/jobs/${encodeURIComponent(job.id)}/cloudflare-estimate${selection ? `?segmentation_strategy=${selection.segmentation_strategy}&vad_mode=${selection.vad_mode}` : ""}`,
       { signal },
     ),
   scienceCatalog: (signal?: AbortSignal) =>
@@ -324,7 +326,11 @@ export const api = {
       method: "POST",
       body: body(data),
     }),
-  createCloudflareRun: (job: AudioJob, requestId: string) =>
+  createCloudflareRun: (
+    job: AudioJob,
+    requestId: string,
+    selection?: ASRSelection,
+  ) =>
     request<TranscriptionRun>(
       `/api/v1/projects/${encodeURIComponent(job.project_id)}/jobs/${job.id}/runs/cloudflare`,
       {
@@ -332,6 +338,7 @@ export const api = {
         body: body({
           request_id: requestId,
           consent: "cloudflare_authorized_non_student",
+          ...selection,
         }),
       },
     ),

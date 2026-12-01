@@ -1,14 +1,20 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../../services/api";
-import type { AudioJob } from "../../types";
+import type { AudioJob, ASRPlan, ASRSelection } from "../../types";
 import type { CloudflareEstimate as Estimate } from "../../types/operations";
 
 export default function CloudflareEstimate({
   job,
   disabled,
+  selection,
+  onPlan,
+  onPrepare,
 }: {
   job: AudioJob;
   disabled: boolean;
+  selection?: Pick<ASRSelection, "segmentation_strategy" | "vad_mode">;
+  onPlan?: (plan: ASRPlan) => void;
+  onPrepare?: () => void;
 }) {
   const [result, setResult] = useState<Estimate | null>(null),
     [error, setError] = useState("");
@@ -36,9 +42,30 @@ export default function CloudflareEstimate({
           setBusy(true);
           setError("");
           setResult(null);
+          onPrepare?.();
           try {
-            const data = await api.cloudflareEstimate(job, controller.signal);
-            if (!controller.signal.aborted) setResult(data);
+            if (selection)
+              await api.speechActivity(
+                { project_id: job.project_id, job_id: job.id },
+                selection.vad_mode,
+                controller.signal,
+              );
+            if (controller.signal.aborted) return;
+            const data = selection
+              ? await api.cloudflareEstimate(job, controller.signal, selection)
+              : await api.cloudflareEstimate(job, controller.signal);
+            if (controller.signal.aborted) return;
+            if (
+              selection &&
+              (!data.segmentation_plan ||
+                data.segmentation_plan.strategy !==
+                  selection.segmentation_strategy ||
+                data.segmentation_plan.vad_mode !== selection.vad_mode ||
+                data.segmentation_plan.source_sha256 !== job.sha256)
+            )
+              throw new Error("분할 계획의 출처가 다릅니다.");
+            setResult(data);
+            if (data.segmentation_plan) onPlan?.(data.segmentation_plan);
           } catch (e) {
             if (!controller.signal.aborted)
               setError(e instanceof Error ? e.message : "예상량 조회 실패");
@@ -47,7 +74,7 @@ export default function CloudflareEstimate({
           }
         }}
       >
-        예상량 확인
+        {selection ? "분할안·예상량 확인" : "예상량 확인"}
       </button>
       {error && (
         <p className="error" role="alert">
@@ -56,6 +83,13 @@ export default function CloudflareEstimate({
       )}
       {result && (
         <>
+          {result.segmentation_plan?.strategy === "webrtc_boundary" && (
+            <p>
+              VAD 모드 {result.segmentation_plan.vad_mode} · 중첩 0.2초 · 강제
+              경계 {result.segmentation_plan.forced_boundary_count}개. 전체
+              음성을 보존하며 경계 중복은 검토가 필요합니다.
+            </p>
+          )}
           <p>
             {result.planned_calls}조각 · 올림 합계{" "}
             {result.rounded_audio_seconds}초 · 약 {result.estimated_neurons}{" "}

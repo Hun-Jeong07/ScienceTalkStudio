@@ -217,6 +217,7 @@ export interface RunProviderState {
   total_chunks?: number;
 }
 export interface TranscriptionRun {
+  segmentation_plan?: ASRPlan | null;
   id: string;
   project_id: string;
   job_id: string;
@@ -237,6 +238,16 @@ export interface TranscriptionRun {
   providers: Record<ProviderKey, RunProviderState>;
 }
 export interface ProviderResult {
+  overlap_review?: {
+    automatically_removed: false;
+    candidates: {
+      left_segment_id: string;
+      right_segment_id: string;
+      start_ms: number;
+      end_ms: number;
+      reason: string;
+    }[];
+  };
   mode: "mock" | "live";
   audio_processed: boolean;
   raw: unknown;
@@ -284,4 +295,22 @@ export interface BatchRestore {
     SelectedRestore,
     "segment_id" | "revision" | "deletion_event_id"
   >[];
+}
+
+export interface ASRPlan {
+  version: 1;
+  strategy: "fixed30" | "webrtc_boundary";
+  source_sha256: string;
+  sha256: string;
+  duration_ms: number;
+  max_chunk_ms: number;
+  overlap_ms: number;
+  vad_mode?: number;
+  forced_boundary_count?: number;
+  chunks: { index: number; start_ms: number; end_ms: number }[];
+}
+export interface ASRSelection {
+  segmentation_strategy: "webrtc_boundary";
+  vad_mode: number;
+  plan_sha256: string;
 }

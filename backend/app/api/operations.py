@@ -6,7 +6,7 @@ from app.api.projects import approved_user
 from app.api.science_terms import administrator
 from app.schemas.models import User
 from app.schemas.operations import PolicyUpdate
-from app.services.audio_chunks import plan_chunks
+from app.services.asr_plan import create_plan, slices
 import math
 
 router = APIRouter(prefix='/api/v1', tags=['operations'])
@@ -41,9 +41,14 @@ def history(request: Request, offset: int = Query(0, ge=0, le=10000), limit: int
 
 
 @router.get('/projects/{project_id}/jobs/{job_id}/cloudflare-estimate')
-def estimate(project_id: str, job_id: UUID, request: Request, user: User = Depends(approved_user)):
+def estimate(project_id: str, job_id: UUID, request: Request,
+             segmentation_strategy: Literal['fixed30', 'webrtc_boundary'] = 'fixed30',
+             vad_mode: int = Query(1, ge=0, le=3), user: User = Depends(approved_user)):
     jobs = request.app.state.jobs
     job = jobs.get(project_id, str(job_id), user)
     if job['status'] != 'READY' or not job.get('audio'): raise HTTPException(409, '검증이 완료된 음성이 필요합니다.')
-    pieces = plan_chunks(math.ceil(job['audio']['duration_seconds']*1000), overlap_ms=0)
-    return request.app.state.operations.preflight(job['owner_uid'], pieces)
+    if segmentation_strategy == 'fixed30' and vad_mode != 1: raise HTTPException(422, '고정 분할에는 VAD 모드가 없습니다.')
+    with jobs.storage.lock(str(job_id)):
+        plan = create_plan(jobs, job, segmentation_strategy, vad_mode)
+    pieces = slices(plan, job['sha256'], math.ceil(job['audio']['duration_seconds']*1000))
+    return {**request.app.state.operations.preflight(user.uid, pieces), 'segmentation_plan': plan}

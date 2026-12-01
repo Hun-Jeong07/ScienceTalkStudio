@@ -1,4 +1,4 @@
-"""비공개 원본 → 고정 30초 WAV → Cloudflare REST. 미확정 요청은 재전송하지 않는다."""
+"""비공개 원본 → 불변 고정/VAD 계획의 WAV → Cloudflare REST. 미확정 요청은 재전송하지 않는다."""
 import hashlib
 import json
 import math
@@ -14,6 +14,7 @@ from app.schemas.transcription import ProviderState, TranscriptionRun
 from app.services.audio_chunks import extract_chunk, offset_transcript, plan_chunks
 from app.services.audio_storage import file_lock
 from app.services.operations import read_ledger
+from app.services.asr_plan import create_plan, slices, request_settings, overlap_candidates
 
 
 class CloudflareRuns:
@@ -35,14 +36,21 @@ class CloudflareRuns:
                 raise HTTPException(409, "이 서버에 업로드를 완료한 음성이 필요합니다.")
             run_id = str(uuid5(NAMESPACE_URL, f"cloudflare:{project_id}:{job_id}:{user.uid}:{payload.request_id}"))
             try:
-                return self.service.snapshot(self.repo.get(project_id, job_id, run_id))
+                existing = self.repo.get(project_id, job_id, run_id)
+                previous = existing.get('segmentation_request') or {'strategy': 'fixed30', 'vad_mode': 1, 'plan_sha256': None}
+                if previous != request_settings(payload):
+                    raise HTTPException(409, "같은 요청 ID로 분할 설정을 변경할 수 없습니다.")
+                return self.service.snapshot(existing)
             except HTTPException as error:
                 if error.status_code != 404:
                     raise
             if any(r["status"] in {"QUEUED", "RUNNING"} for r in self.repo.list(project_id, job_id)):
                 raise HTTPException(409, "진행 중인 전사를 완료하거나 취소하세요.")
-            pieces = plan_chunks(math.ceil(job["audio"]["duration_seconds"] * 1000), overlap_ms=0)
-            if len(pieces) > self.settings.cloudflare_daily_call_limit or math.ceil(pieces[-1].end_ms / 1000) > self.settings.cloudflare_daily_audio_seconds:
+            plan = create_plan(self.jobs, job, payload.segmentation_strategy, payload.vad_mode)
+            if payload.plan_sha256 and payload.plan_sha256 != plan['sha256']:
+                raise HTTPException(409, "분할 계획이 바뀌었습니다. 예상량을 다시 확인하세요.")
+            pieces = slices(plan, job['sha256'], math.ceil(job['audio']['duration_seconds']*1000))
+            if len(pieces) > self.settings.cloudflare_daily_call_limit or sum(math.ceil((p.end_ms-p.start_ms)/1000) for p in pieces) > self.settings.cloudflare_daily_audio_seconds:
                 raise HTTPException(413, "설정된 Cloudflare 일일 처리 한도보다 긴 음성입니다.")
             estimate = self.operations.preflight(user.uid, pieces)
             if not estimate['allowed_by_local_limits']:
@@ -53,6 +61,7 @@ class CloudflareRuns:
             timestamp = now()
             run = TranscriptionRun(id=run_id, project_id=project_id, job_id=job_id, owner_uid=user.uid,
                                    source_sha256=job["sha256"], scenario=None, mode="live", provider_charge_krw=None,
+                                   segmentation_plan=plan, segmentation_request=request_settings(payload),
                                    consent=payload.consent, providers=providers, created_at=timestamp, updated_at=timestamp).model_dump()
             return self.service.snapshot(self.repo.create(run))
 
@@ -137,10 +146,22 @@ class CloudflareRuns:
         # 최종 파일이 완성된 뒤 DB 갱신 전에 중단된 경우에도 다시 호출하지 않는다.
         final = folder / "cloudflare.json"
         try:
+            job = self.jobs.repo.get(run['project_id'], run['job_id'])
+            duration_ms = math.ceil(job['audio']['duration_seconds']*1000)
+            plan = run.get('segmentation_plan')
+            if not plan and (run.get('segmentation_request') or {}).get('strategy') == 'webrtc_boundary':
+                raise ProviderFailure('ASR_PLAN_INVALID')
+            requested = run.get('segmentation_request')
+            if plan and requested and (requested['strategy'] != plan['strategy'] or
+                    (requested['strategy'] == 'webrtc_boundary' and
+                     (requested['plan_sha256'] != plan['sha256'] or requested['vad_mode'] != plan.get('vad_mode')))):
+                raise ProviderFailure('ASR_PLAN_INVALID')
+            pieces = slices(plan, run['source_sha256'], duration_ms) if plan else plan_chunks(duration_ms, overlap_ms=0)
+            plan_digest = plan['sha256'] if plan else None
             if final.exists():
                 data = final.read_bytes()
                 envelope = json.loads(data)
-                if envelope.get("mode") != "live" or envelope.get("source_sha256") != run["source_sha256"]:
+                if envelope.get("mode") != "live" or envelope.get("source_sha256") != run["source_sha256"] or envelope.get("plan_sha256") != plan_digest or envelope.get("chunk_count") != len(pieces):
                     raise ProviderFailure("RESULT_PROVENANCE_INVALID", uncertain=True)
                 return self.commit_success(marker, run, hashlib.sha256(data).hexdigest(), envelope["chunk_count"])
             if run["cancel_requested"] or (folder / "cancel.request").exists():
@@ -157,9 +178,8 @@ class CloudflareRuns:
             with original.open("rb") as source:
                 if hashlib.file_digest(source, "sha256").hexdigest() != run["source_sha256"]:
                     raise ProviderFailure("ORIGINAL_HASH_MISMATCH")
-            pieces = plan_chunks(math.ceil(job["audio"]["duration_seconds"] * 1000), overlap_ms=0)
             run = self.progress(run, status="RUNNING", error_code=None)
-            chunks, segments, texts = [], [], []
+            chunks, segments, texts, evidence = [], [], [], []
             for piece in pieces:
                 if self.service.stopped.is_set():
                     return
@@ -173,7 +193,7 @@ class CloudflareRuns:
                 state = run["providers"]["cloudflare"]
                 if target.exists():
                     envelope = json.loads(target.read_text(encoding="utf-8"))
-                    if envelope.get("mode") != "live" or envelope.get("source_sha256") != run["source_sha256"] or envelope.get("piece") != piece.model_dump():
+                    if envelope.get("mode") != "live" or envelope.get("source_sha256") != run["source_sha256"] or envelope.get("piece") != piece.model_dump() or envelope.get("plan_sha256") != plan_digest:
                         raise ProviderFailure("RESULT_PROVENANCE_INVALID", uncertain=True)
                 else:
                     audio_path = extract_chunk(self.storage, job, piece, self.settings.ffmpeg_path)
@@ -185,7 +205,7 @@ class CloudflareRuns:
                         run = self.progress(run, external_asr_calls=piece.index + 1, audio_processed=True)
                         raw, transcript = self.call(audio_path.read_bytes())
                         envelope = {"mode": "live", "audio_processed": True, "source_sha256": run["source_sha256"],
-                                    "piece": piece.model_dump(), "raw": raw,
+                                    "piece": piece.model_dump(), "plan_sha256": plan_digest, "raw": raw,
                                     "transcript": offset_transcript(transcript, piece).model_dump()}
                         self.service.write_result(run, f"chunk-{piece.index:04d}", envelope)
                     finally:
@@ -194,11 +214,14 @@ class CloudflareRuns:
                 chunks.append({"piece": piece.model_dump(), "response": envelope["raw"]})
                 texts.append(transcript.text)
                 segments.extend(transcript.segments)
+                evidence.append({"piece": piece.model_dump(), "segments": [s.model_dump() for s in transcript.segments]})
                 state = {**run["providers"]["cloudflare"], "completed_chunks": piece.index + 1}
                 run = self.progress(run, providers={**run["providers"], "cloudflare": state}, external_asr_calls=piece.index + 1, audio_processed=True)
             combined = ProviderTranscript(provider="cloudflare", model=CloudflareAdapter.model, mode="live", language="ko",
                                           text="\n".join(texts), segments=segments)
             envelope = {"mode": "live", "audio_processed": True, "source_sha256": run["source_sha256"], "chunk_count": len(pieces),
+                        "plan_sha256": plan_digest, "segmentation_plan": plan,
+                        "overlap_review": {"candidates": overlap_candidates(evidence), "automatically_removed": False},
                         "raw": {"chunks": chunks}, "transcript": combined.model_dump()}
             digest = self.service.write_result(run, "cloudflare", envelope)
             self.commit_success(marker, run, digest, len(pieces))

@@ -1,7 +1,7 @@
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from app.schemas.models import StrictModel
 
@@ -18,6 +18,17 @@ class RunInput(StrictModel):
 class LiveRunInput(StrictModel):
     request_id: UUID
     consent: Literal["cloudflare_authorized_non_student"]
+    segmentation_strategy: Literal["fixed30", "webrtc_boundary"] = "fixed30"
+    vad_mode: int = Field(default=1, ge=0, le=3, strict=True)
+    plan_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+
+    @model_validator(mode="after")
+    def plan_selection(self):
+        if self.segmentation_strategy == "webrtc_boundary" and not self.plan_sha256:
+            raise ValueError("선택한 VAD 분할 계획의 예상량을 먼저 확인하세요.")
+        if self.segmentation_strategy == "fixed30" and (self.vad_mode != 1 or self.plan_sha256 is not None):
+            raise ValueError("고정 분할에는 VAD 설정을 지정할 수 없습니다.")
+        return self
 
 
 class ProviderState(BaseModel):
@@ -45,6 +56,8 @@ class TranscriptionRun(BaseModel):
     external_asr_calls: int = Field(default=0, ge=0)
     provider_charge_krw: int | None = 0
     consent: str | None = None
+    segmentation_plan: dict | None = None
+    segmentation_request: dict | None = None
     providers: dict[ProviderKey, ProviderState]
     cancel_requested: bool = False
     revision: int = 1

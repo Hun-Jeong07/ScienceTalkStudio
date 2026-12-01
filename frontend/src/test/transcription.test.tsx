@@ -1,3 +1,5 @@
+import { usageEstimate } from "./operations-fixture";
+import type { ASRPlan } from "../types";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import TranscriptionPanel from "../features/uploads/TranscriptionPanel";
@@ -11,6 +13,8 @@ vi.mock("../services/api", () => ({
     runResult: vi.fn(),
     cancelRun: vi.fn(),
     createCloudflareRun: vi.fn(),
+    cloudflareEstimate: vi.fn(),
+    speechActivity: vi.fn(),
   },
 }));
 const state: RunProviderState = {
@@ -248,4 +252,188 @@ describe("모의 전사 실행과 결과", () => {
       screen.queryByRole("button", { name: "실패 제공자만 모의 재시도" }),
     ).not.toBeInTheDocument();
   });
+});
+
+const plan: ASRPlan = {
+  version: 1,
+  strategy: "webrtc_boundary",
+  source_sha256: "audio-hash",
+  sha256: "a".repeat(64),
+  duration_ms: 61000,
+  max_chunk_ms: 30000,
+  overlap_ms: 200,
+  vad_mode: 1,
+  forced_boundary_count: 0,
+  chunks: [
+    { index: 0, start_ms: 0, end_ms: 27500 },
+    { index: 1, start_ms: 27300, end_ms: 54800 },
+    { index: 2, start_ms: 54600, end_ms: 61000 },
+  ],
+};
+async function chooseVAD() {
+  fireEvent.click(screen.getByRole("button", { name: "전사·결과" }));
+  await waitFor(() => expect(api.runs).toHaveBeenCalled());
+  fireEvent.change(screen.getByRole("combobox", { name: "전사 분할" }), {
+    target: { value: "webrtc_boundary" },
+  });
+}
+it("VAD는 로컬 분석과 예상량 확인 뒤 고정한 계획을 전송한다", async () => {
+  vi.mocked(api.runs).mockResolvedValue({ items: [] });
+  vi.mocked(api.cloudflareEstimate).mockResolvedValue({
+    ...usageEstimate,
+    segmentation_plan: plan,
+  });
+  vi.mocked(api.createCloudflareRun).mockResolvedValue({
+    ...run,
+    status: "QUEUED",
+    mode: "live",
+    segmentation_plan: plan,
+  });
+  render(
+    <TranscriptionPanel
+      job={{ ...job, sha256: "audio-hash" }}
+      writable
+      cloudflareEnabled
+    />,
+  );
+  await chooseVAD();
+  const start = screen.getByRole("button", { name: "Cloudflare 실제 전사" });
+  const consent = screen.getByRole("checkbox", { name: /학생 녹음이 아닌/ });
+  fireEvent.click(consent);
+  expect(start).toBeDisabled();
+  expect(api.speechActivity).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "분할안·예상량 확인" }));
+  await screen.findByText(/강제 경계 0개/);
+  expect(api.speechActivity).toHaveBeenCalledWith(
+    { project_id: "p1", job_id: "j1" },
+    1,
+    expect.any(AbortSignal),
+  );
+  expect(consent).not.toBeChecked();
+  fireEvent.click(consent);
+  fireEvent.click(start);
+  await waitFor(() =>
+    expect(api.createCloudflareRun).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "j1" }),
+      expect.any(String),
+      {
+        segmentation_strategy: "webrtc_boundary",
+        vad_mode: 1,
+        plan_sha256: plan.sha256,
+      },
+    ),
+  );
+});
+it("모드를 바꾸면 이전 계획과 전송 확인을 비운다", async () => {
+  vi.mocked(api.runs).mockResolvedValue({ items: [] });
+  vi.mocked(api.cloudflareEstimate).mockResolvedValue({
+    ...usageEstimate,
+    segmentation_plan: plan,
+  });
+  render(
+    <TranscriptionPanel
+      job={{ ...job, sha256: "audio-hash" }}
+      writable
+      cloudflareEnabled
+    />,
+  );
+  await chooseVAD();
+  fireEvent.click(screen.getByRole("button", { name: "분할안·예상량 확인" }));
+  await screen.findByText(/강제 경계 0개/);
+  fireEvent.click(screen.getByRole("checkbox", { name: /학생 녹음이 아닌/ }));
+  fireEvent.change(screen.getByRole("combobox", { name: "VAD 모드" }), {
+    target: { value: "2" },
+  });
+  expect(
+    screen.getByRole("button", { name: "Cloudflare 실제 전사" }),
+  ).toBeDisabled();
+  expect(
+    screen.getByRole("checkbox", { name: /학생 녹음이 아닌/ }),
+  ).not.toBeChecked();
+  expect(screen.queryByText(/강제 경계 0개/)).not.toBeInTheDocument();
+});
+it("다른 원본의 계획과 분석 실패는 실제 전사를 열지 않는다", async () => {
+  vi.mocked(api.runs).mockResolvedValue({ items: [] });
+  vi.mocked(api.cloudflareEstimate).mockResolvedValue({
+    ...usageEstimate,
+    segmentation_plan: { ...plan, source_sha256: "other" },
+  });
+  render(
+    <TranscriptionPanel
+      job={{ ...job, sha256: "audio-hash" }}
+      writable
+      cloudflareEnabled
+    />,
+  );
+  await chooseVAD();
+  fireEvent.click(screen.getByRole("button", { name: "분할안·예상량 확인" }));
+  await screen.findByText("분할 계획의 출처가 다릅니다.");
+  fireEvent.click(screen.getByRole("checkbox", { name: /학생 녹음이 아닌/ }));
+  expect(
+    screen.getByRole("button", { name: "Cloudflare 실제 전사" }),
+  ).toBeDisabled();
+  vi.mocked(api.speechActivity).mockRejectedValue(new Error("로컬 분석 실패"));
+  fireEvent.click(screen.getByRole("button", { name: "분할안·예상량 확인" }));
+  await screen.findByText("로컬 분석 실패");
+  expect(api.createCloudflareRun).not.toHaveBeenCalled();
+});
+it("모드 변경 중 도착한 이전 분석은 계획으로 채택하지 않는다", async () => {
+  vi.mocked(api.runs).mockResolvedValue({ items: [] });
+  let finish!: () => void;
+  vi.mocked(api.speechActivity).mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = () => resolve({} as never);
+      }),
+  );
+  render(
+    <TranscriptionPanel
+      job={{ ...job, sha256: "audio-hash" }}
+      writable
+      cloudflareEnabled
+    />,
+  );
+  await chooseVAD();
+  fireEvent.click(screen.getByRole("button", { name: "분할안·예상량 확인" }));
+  fireEvent.change(screen.getByRole("combobox", { name: "VAD 모드" }), {
+    target: { value: "2" },
+  });
+  finish();
+  await waitFor(() =>
+    expect(
+      screen.getByRole("button", { name: "분할안·예상량 확인" }),
+    ).not.toBeDisabled(),
+  );
+  expect(api.cloudflareEstimate).not.toHaveBeenCalled();
+  expect(api.createCloudflareRun).not.toHaveBeenCalled();
+});
+
+it("확인한 계획을 새로 계산하다 실패하면 이전 계획으로 접수하지 않는다", async () => {
+  vi.mocked(api.runs).mockResolvedValue({ items: [] });
+  vi.mocked(api.cloudflareEstimate).mockResolvedValue({
+    ...usageEstimate,
+    segmentation_plan: plan,
+  });
+  render(
+    <TranscriptionPanel
+      job={{ ...job, sha256: "audio-hash" }}
+      writable
+      cloudflareEnabled
+    />,
+  );
+  await chooseVAD();
+  fireEvent.click(screen.getByRole("button", { name: "분할안·예상량 확인" }));
+  await screen.findByText(/강제 경계 0개/);
+  fireEvent.click(screen.getByRole("checkbox", { name: /학생 녹음이 아닌/ }));
+  vi.mocked(api.speechActivity).mockRejectedValueOnce(
+    new Error("로컬 준비 실패"),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "분할안·예상량 확인" }));
+  await screen.findByText("로컬 준비 실패");
+  expect(
+    screen.getByRole("button", { name: "Cloudflare 실제 전사" }),
+  ).toBeDisabled();
+  expect(
+    screen.getByRole("checkbox", { name: /학생 녹음이 아닌/ }),
+  ).not.toBeChecked();
 });

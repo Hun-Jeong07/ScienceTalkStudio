@@ -119,6 +119,7 @@ export interface OperationsDashboard {
   };
 }
 export interface CloudflareEstimate {
+  segmentation_plan?: import("./index").ASRPlan;
   observed_at: string;
   allowed_by_local_limits: boolean;
   reason: string | null;
