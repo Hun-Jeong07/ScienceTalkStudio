@@ -63,6 +63,8 @@ class JobService:
         else:
             if any(existing[k] != getattr(payload, k) for k in ("file_name", "size_bytes", "sha256", "consent")):
                 raise HTTPException(409, "같은 요청 ID에 다른 파일을 사용할 수 없습니다.")
+            if existing.get('participant_count') != payload.participant_count:
+                raise HTTPException(409, '같은 요청 ID의 참여 인원 기록이 다릅니다.')
             if existing["status"] == "UPLOADING":
                 self.storage.session(existing)
             return self.snapshot(existing)

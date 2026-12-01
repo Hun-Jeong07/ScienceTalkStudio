@@ -54,7 +54,7 @@ def test_auth_approval_firestore_projects_and_isolation(tmp_path):
         sound.setnchannels(1); sound.setsampwidth(2); sound.setframerate(16000); sound.writeframes(b"\0\0"*16000)
     audio=output.getvalue()
     jobs=f"/api/v1/projects/{pid}/jobs"
-    job=client.post(jobs,headers=researcher,json={"request_id":str(uuid4()),"file_name":"emulator-synthetic.wav","size_bytes":len(audio),"sha256":hashlib.sha256(audio).hexdigest(),"consent":"authorized_non_student"})
+    job=client.post(jobs,headers=researcher,json={"request_id":str(uuid4()),"file_name":"emulator-synthetic.wav","size_bytes":len(audio),"sha256":hashlib.sha256(audio).hexdigest(),"consent":"authorized_non_student","participant_count":4})
     assert job.status_code == 201
     jid=job.json()["id"]
     assert client.put(f"{jobs}/{jid}/audio?offset=0",headers={**researcher,"Content-Type":"application/octet-stream"},content=audio).status_code == 200
@@ -64,6 +64,18 @@ def test_auth_approval_firestore_projects_and_isolation(tmp_path):
         recovered_app.state.jobs.process_one(marker)
     recovered=TestClient(recovered_app)
     assert recovered.get(f"{jobs}/{jid}",headers=researcher).json()["status"] == "READY"
+    audio_metadata=recovered.get(f'{jobs}/{jid}',headers=researcher).json()
+    assert audio_metadata['participant_count']==4 and audio_metadata['audio']['stream_bitrate_bps']==256000
+    assert audio_metadata['audio']['container_bitrate_bps']>256000
+    assert TestClient(create_app(settings)).get(f'{jobs}/{jid}',headers=researcher).json()==audio_metadata
+    pre_asr_vad=recovered.post(f'{jobs}/{jid}/speech-analysis',headers=researcher,json={})
+    assert pre_asr_vad.status_code==200,pre_asr_vad.text
+    assert pre_asr_vad.json()['speech_interval_count']==0 and not pre_asr_vad.json()['segmentation']['applied_to_asr']
+    assert recovered.post(f'{jobs}/{jid}/speech-analysis',headers=outsider,json={}).json()==pre_asr_vad.json()
+    assert recovered.post(f'{jobs}/{jid}/speech-analysis',headers=admin,json={}).status_code==404
+    assert TestClient(create_app(settings)).post(f'{jobs}/{jid}/speech-analysis',headers=researcher,json={}).json()==pre_asr_vad.json()
+    assert recovered.get(f'{jobs}/{jid}',headers=researcher).json()==audio_metadata
+    assert recovered.get(f'{jobs}/{jid}/runs',headers=researcher).json()['items']==[]
     assert recovered.get(f"{jobs}/{jid}/audio",headers=researcher).content == audio
     runs=f"{jobs}/{jid}/runs"
     run=recovered.post(runs,headers=researcher,json={"request_id":str(uuid4()),"scenario":"partial_failure"})
@@ -182,6 +194,11 @@ def test_auth_approval_firestore_projects_and_isolation(tmp_path):
     before_coverage=newest.get(review,headers=researcher).json()
     history_before=newest.get(review+"/history",headers=researcher).json()
     coverage=newest.post(review+"/coverage",headers=researcher,json={})
+    vad_coverage=newest.post(review+'/coverage',headers=researcher,json={'method':'webrtc_vad','vad_mode':1})
+    assert vad_coverage.status_code==200,vad_coverage.text
+    assert vad_coverage.json()['method']=='webrtc_vad' and vad_coverage.json()['engine']['version']=='2.0.14.post1'
+    assert vad_coverage.json()['source_sha256']==source['source']['source_sha256']
+    assert before_coverage['audio']['participant_count']==4
     assert coverage.status_code==200,coverage.text
     assert coverage.json()["method"]=="rms_sound_intervals" and coverage.json()["candidate_count"]==0
     assert coverage.json()["source_sha256"]==source["source"]["source_sha256"]
@@ -407,6 +424,7 @@ def test_auth_approval_firestore_projects_and_isolation(tmp_path):
 
     assert newest.post(review+"/restore-batch",headers=researcher,json=batch_payload).status_code==403
     assert newest.post(review+"/term-statistics",headers=researcher,json={}).status_code==403
+    assert newest.post(f'{jobs}/{jid}/speech-analysis',headers=researcher,json={}).status_code==403
     assert newest.get("/api/v1/science-terms",headers=researcher).status_code==403
     assert newest.post(review+"/science-terms",headers=researcher,json={}).status_code==403
     assert newest.get(op+'/policy',headers=researcher).status_code==403

@@ -1,4 +1,6 @@
 import type { BatchRestore } from "../types";
+import type { AudioContext } from "../types";
+import type { SpeechActivityReport } from "../types/audio-coverage";
 import type { DeletedUtterances, SelectedRestore } from "../types";
 import type {
   AppUser,
@@ -184,12 +186,17 @@ export const api = {
       body: body(options),
       signal,
     }),
-  waveform: (run: ReviewContext, signal: AbortSignal) =>
+  speechActivity: (job: AudioContext, vad_mode: number, signal: AbortSignal) =>
+    request<SpeechActivityReport>(
+      `/api/v1/projects/${encodeURIComponent(job.project_id)}/jobs/${encodeURIComponent(job.job_id)}/speech-analysis`,
+      { method: "POST", body: body({ vad_mode }), signal },
+    ),
+  waveform: (run: AudioContext, signal: AbortSignal) =>
     request<AudioWaveform>(
       `/api/v1/projects/${encodeURIComponent(run.project_id)}/jobs/${encodeURIComponent(run.job_id)}/waveform`,
       { signal },
     ),
-  originalAudio: (run: ReviewContext, signal: AbortSignal) =>
+  originalAudio: (run: AudioContext, signal: AbortSignal) =>
     response(
       `/api/v1/projects/${encodeURIComponent(run.project_id)}/jobs/${encodeURIComponent(run.job_id)}/audio`,
       { signal },
@@ -248,12 +255,13 @@ export const api = {
     ),
   audioCoverage: (
     run: ReviewContext,
-    threshold: AudioCoverage["threshold_db"],
+    threshold: Exclude<AudioCoverage["threshold_db"], null>,
     signal: AbortSignal,
+    options?: { method: "webrtc_vad"; vad_mode: 0 | 1 | 2 | 3 },
   ) =>
     request<AudioCoverage>(`${reviewPath(run)}/coverage`, {
       method: "POST",
-      body: body({ threshold_db: threshold }),
+      body: body({ threshold_db: threshold, ...options }),
       signal,
     }),
   insertSegment: (run: ReviewContext, data: ManualAddition) =>
@@ -377,6 +385,7 @@ export const api = {
       size_bytes: number;
       sha256: string;
       consent: "authorized_non_student";
+      participant_count?: number | null;
     },
   ) =>
     request<AudioJob>(`/api/v1/projects/${encodeURIComponent(project)}/jobs`, {

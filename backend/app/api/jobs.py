@@ -4,13 +4,28 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse
 from starlette.concurrency import run_in_threadpool
+from pydantic import Field
 
 from app.api.projects import approved_user
 from app.schemas.jobs import UploadInput, UploadJob
 from app.schemas.models import User
+from app.schemas.models import StrictModel
 from app.services.waveform import waveform
 
 router = APIRouter(prefix="/api/v1/projects/{project_id}/jobs", tags=["audio jobs"])
+
+
+class SpeechInput(StrictModel):
+    vad_mode: int = Field(default=1, ge=0, le=3, strict=True)
+
+
+@router.post('/{job_id}/speech-analysis')
+def speech_analysis(project_id: str, job_id: UUID, payload: SpeechInput, request: Request, user: User = Depends(approved_user)):
+    from app.services.speech_activity import analyze_speech, public_report
+    service=request.app.state.jobs
+    job=service.get(project_id,str(job_id),user)
+    data=analyze_speech(service,job,payload.vad_mode)
+    return {'project_id':project_id, 'job_id':str(job_id), **public_report(data,int(job['audio']['duration_seconds']*1000))}
 
 
 @router.get("/limits")

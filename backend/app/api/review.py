@@ -40,6 +40,14 @@ class StructureInput(StrictModel):
 
 class CoverageInput(StrictModel):
     threshold_db: Literal[-45, -35, -25] = -35
+    method: Literal['rms', 'webrtc_vad'] = 'rms'
+    vad_mode: Literal[0, 1, 2, 3] = 1
+
+    @field_validator('vad_mode', mode='before')
+    @classmethod
+    def integer_mode(cls, value):
+        if type(value) is not int: raise ValueError('VAD 모드는 정수로 입력하세요.')
+        return value
 
 
 class InsertInput(StructureInput):
@@ -164,7 +172,7 @@ def insert_segment(project_id: str, job_id: UUID, run_id: UUID, payload: InsertI
 
 @router.post("/coverage")
 def audio_coverage(project_id: str, job_id: UUID, run_id: UUID, payload: CoverageInput, request: Request, user: User = Depends(approved_user)):
-    return coverage(request.app.state.review, project_id, str(job_id), str(run_id), user, payload.threshold_db)
+    return coverage(request.app.state.review, project_id, str(job_id), str(run_id), user, payload.threshold_db, method=payload.method, vad_mode=payload.vad_mode)
 
 
 @router.post("/delete")

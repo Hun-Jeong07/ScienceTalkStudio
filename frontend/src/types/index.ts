@@ -73,6 +73,12 @@ export interface OriginalAudioInfo {
   format: string;
   duration_seconds: number;
   size_bytes: number;
+  codec?: string;
+  sample_rate?: number;
+  channels?: number;
+  stream_bitrate_bps?: number | null;
+  container_bitrate_bps?: number | null;
+  participant_count?: number | null;
 }
 export interface AudioWaveform {
   version: number;
@@ -85,6 +91,9 @@ export interface ReviewContext {
   job_id: string;
   run_id: string;
 }
+export type AudioContext = Pick<ReviewContext, "project_id" | "job_id"> & {
+  run_id?: string;
+};
 export interface ReviewEvent {
   id: string;
   segment_id: string;
@@ -158,6 +167,7 @@ export interface AudioJob {
   file_name: string;
   size_bytes: number;
   sha256: string;
+  participant_count?: number | null;
   status:
     | "UPLOADING"
     | "VALIDATING"
@@ -177,6 +187,8 @@ export interface AudioJob {
     duration_seconds: number;
     sample_rate: number;
     channels: number;
+    stream_bitrate_bps?: number | null;
+    container_bitrate_bps?: number | null;
   } | null;
 }
 

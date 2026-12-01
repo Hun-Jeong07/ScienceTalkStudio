@@ -12,6 +12,7 @@ class UploadInput(StrictModel):
     size_bytes: int = Field(ge=1, strict=True)
     sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
     consent: Literal["authorized_non_student"]
+    participant_count: int | None = Field(default=None, ge=1, le=100, strict=True)
 
     @field_validator("file_name")
     @classmethod
@@ -29,6 +30,8 @@ class AudioInfo(BaseModel):
     duration_seconds: float
     sample_rate: int
     channels: int
+    stream_bitrate_bps: int | None = Field(default=None, ge=1, le=1000000000, strict=True)
+    container_bitrate_bps: int | None = Field(default=None, ge=1, le=1000000000, strict=True)
 
 
 class UploadJob(BaseModel):
@@ -39,6 +42,7 @@ class UploadJob(BaseModel):
     size_bytes: int
     sha256: str
     consent: Literal["authorized_non_student"]
+    participant_count: int | None = Field(default=None, ge=1, le=100, strict=True)
     status: Literal["UPLOADING", "VALIDATING", "READY", "FAILED", "CANCELLED", "EXPIRED"]
     uploaded_bytes: int = 0
     revision: int = 1

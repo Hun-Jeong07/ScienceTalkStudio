@@ -6,6 +6,7 @@ import ManualAdditionForm, {
   type ManualAdditionHandle,
 } from "./ManualAdditionForm";
 import type { ManualAddition } from "../services/manual-addition";
+import SpeechActivityResults from "./SpeechActivityResults";
 
 const stamp = (ms: number) =>
   `${Math.floor(ms / 60000)}:${((ms / 1000) % 60).toFixed(1).padStart(4, "0")}`;
@@ -26,7 +27,9 @@ export default function AudioCoveragePanel({
   onAdd?: (data: ManualAddition) => Promise<void>;
 }) {
   const [threshold, setThreshold] =
-    useState<AudioCoverage["threshold_db"]>(-35);
+    useState<Exclude<AudioCoverage["threshold_db"], null>>(-35);
+  const [method, setMethod] = useState<"rms" | "webrtc_vad">("rms");
+  const [vadMode, setVadMode] = useState<0 | 1 | 2 | 3>(1);
   const [result, setResult] = useState<AudioCoverage | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -34,6 +37,13 @@ export default function AudioCoveragePanel({
   const controller = useRef<AbortController | null>(null);
   const addition = useRef<ManualAdditionHandle>(null);
   useEffect(() => () => controller.current?.abort(), []);
+  useEffect(() => {
+    if (disabled) {
+      controller.current?.abort();
+      setBusy(false);
+      setResult(null);
+    }
+  }, [disabled]);
 
   async function analyze() {
     if (busy || disabled) return;
@@ -44,13 +54,21 @@ export default function AudioCoveragePanel({
     setResult(null);
     setLimit(10);
     try {
-      const report = await api.audioCoverage(
-        context,
-        threshold,
-        transfer.signal,
-      );
+      const report =
+        method === "rms"
+          ? await api.audioCoverage(context, threshold, transfer.signal)
+          : await api.audioCoverage(context, threshold, transfer.signal, {
+              method,
+              vad_mode: vadMode,
+            });
       if (transfer.signal.aborted) return;
       if (
+        report.method !==
+          (method === "rms" ? "rms_sound_intervals" : "webrtc_vad") ||
+        (method === "rms"
+          ? report.threshold_db !== threshold
+          : report.vad_mode !== vadMode ||
+            report.engine?.name !== "WebRTC VAD") ||
         report.source_sha256 !== transcript.source?.source_sha256 ||
         report.result_sha256 !== transcript.source?.result_sha256 ||
         report.structure_revision !== (transcript.structure_revision || 0) ||
@@ -77,29 +95,67 @@ export default function AudioCoveragePanel({
     <details className="coverage-panel settings-card">
       <summary>음성 공백 확인</summary>
       <p className="muted">
-        소리는 있지만 전사 시각으로 덮이지 않은 구간입니다. 잡음도 포함될 수
-        있으니 직접 들어보세요.
+        저장된 전사 시각으로 덮이지 않은 소리·발화 후보를 찾습니다. 잡음이나
+        빠진 발화 여부는 직접 들어 확인하세요.
       </p>
       <div className="coverage-actions">
         <label className="field">
-          소리 감도
+          분석 방식
           <select
-            aria-label="소리 감도"
-            value={threshold}
+            value={method}
             disabled={busy || disabled}
             onChange={(e) => {
-              setThreshold(
-                Number(e.target.value) as AudioCoverage["threshold_db"],
-              );
+              setMethod(e.target.value as "rms" | "webrtc_vad");
               setResult(null);
               setError("");
             }}
           >
-            <option value={-45}>작은 소리 포함</option>
-            <option value={-35}>기본</option>
-            <option value={-25}>큰 소리 중심</option>
+            <option value="rms">소리 크기</option>
+            <option value="webrtc_vad">발화 후보 (WebRTC VAD)</option>
           </select>
         </label>
+        {method === "rms" ? (
+          <label className="field">
+            소리 감도
+            <select
+              aria-label="소리 감도"
+              value={threshold}
+              disabled={busy || disabled}
+              onChange={(e) => {
+                setThreshold(
+                  Number(e.target.value) as Exclude<
+                    AudioCoverage["threshold_db"],
+                    null
+                  >,
+                );
+                setResult(null);
+                setError("");
+              }}
+            >
+              <option value={-45}>작은 소리 포함</option>
+              <option value={-35}>기본</option>
+              <option value={-25}>큰 소리 중심</option>
+            </select>
+          </label>
+        ) : (
+          <label className="field">
+            발화 검출 기준
+            <select
+              value={vadMode}
+              disabled={busy || disabled}
+              onChange={(e) => {
+                setVadMode(Number(e.target.value) as 0 | 1 | 2 | 3);
+                setResult(null);
+                setError("");
+              }}
+            >
+              <option value={0}>0 · 덜 엄격</option>
+              <option value={1}>1 · 기본</option>
+              <option value={2}>2 · 엄격</option>
+              <option value={3}>3 · 더 엄격</option>
+            </select>
+          </label>
+        )}
         <button
           className="button secondary"
           disabled={busy || disabled}
@@ -135,8 +191,18 @@ export default function AudioCoveragePanel({
               : "현재 기준에서 공백 후보가 없습니다."}
           </p>
           <p className="muted">
-            소리 기준 분석 · 발화 판정 아님 · 저장된 전사 시각과 비교
+            {result.method === "webrtc_vad"
+              ? "로컬 WebRTC VAD · 발화/누락 확정 아님 · 저장 시각과 비교"
+              : "소리 기준 분석 · 발화 판정 아님 · 저장된 전사 시각과 비교"}
           </p>
+          {result.method === "webrtc_vad" && (
+            <SpeechActivityResults
+              key={`${result.source_sha256}:${result.vad_mode}`}
+              data={result}
+              disabled={disabled}
+              onPlay={onPlay}
+            />
+          )}
           {(result.unknown_time_count > 0 || result.empty_text_count > 0) && (
             <p className="muted">
               시각 없는 발화 {result.unknown_time_count}개 · 빈 전사문{" "}

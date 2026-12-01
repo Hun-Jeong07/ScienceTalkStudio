@@ -10,8 +10,84 @@ import AudioCoveragePanel from "../components/AudioCoveragePanel";
 import { api } from "../services/api";
 import type { AudioCoverage } from "../types/audio-coverage";
 import type { Transcript } from "../types";
+import { speechReport } from "./speech-fixture";
 
 vi.mock("../services/api", () => ({ api: { audioCoverage: vi.fn() } }));
+
+it("WebRTC 방식은 명시적 선택 뒤에만 요청하고 저장본 대조·경계 듣기를 연결한다", async () => {
+  const play = vi.fn();
+  vi.mocked(api.audioCoverage).mockResolvedValue({
+    ...report,
+    ...speechReport,
+  });
+  render(
+    <AudioCoveragePanel
+      context={context}
+      transcript={transcript}
+      disabled={false}
+      onPlay={play}
+    />,
+  );
+  fireEvent.change(screen.getByLabelText("분석 방식"), {
+    target: { value: "webrtc_vad" },
+  });
+  expect(screen.queryByLabelText("소리 감도")).toBeNull();
+  expect(api.audioCoverage).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "공백 후보 분석" }));
+  await screen.findByText(/로컬 WebRTC VAD/);
+  expect(api.audioCoverage).toHaveBeenCalledWith(
+    context,
+    -35,
+    expect.any(AbortSignal),
+    { method: "webrtc_vad", vad_mode: 1 },
+  );
+  fireEvent.click(
+    screen.getByRole("button", { name: "1번 경계 듣기", hidden: true }),
+  );
+  expect(play).toHaveBeenCalledWith({ start_ms: 27000, end_ms: 28000 });
+});
+
+it("검출 기준이 다른 결과와 편집 중 늦은 응답은 버린다", async () => {
+  vi.mocked(api.audioCoverage).mockResolvedValue({
+    ...report,
+    ...speechReport,
+    vad_mode: 3,
+  });
+  const play = vi.fn();
+  const view = render(
+    <AudioCoveragePanel
+      context={context}
+      transcript={transcript}
+      disabled={false}
+      onPlay={play}
+    />,
+  );
+  fireEvent.change(screen.getByLabelText("분석 방식"), {
+    target: { value: "webrtc_vad" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "공백 후보 분석" }));
+  await screen.findByRole("alert");
+  let resolve!: (value: AudioCoverage) => void;
+  vi.mocked(api.audioCoverage).mockImplementationOnce(
+    () =>
+      new Promise((r) => {
+        resolve = r;
+      }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "공백 후보 분석" }));
+  const signal = vi.mocked(api.audioCoverage).mock.calls[1][2];
+  view.rerender(
+    <AudioCoveragePanel
+      context={context}
+      transcript={transcript}
+      disabled
+      onPlay={play}
+    />,
+  );
+  expect(signal.aborted).toBe(true);
+  await act(async () => resolve({ ...report, ...speechReport }));
+  expect(screen.queryByText(/로컬 WebRTC VAD/)).toBeNull();
+});
 const context = { project_id: "p", job_id: "j", run_id: "r" };
 const transcript: Transcript = {
   id: "r",
@@ -108,6 +184,10 @@ it("감도 변경은 결과를 비우고 재분석 때 적용한다", async () =
   });
   expect(screen.queryByText(/확인할 후보/)).not.toBeInTheDocument();
   expect(api.audioCoverage).toHaveBeenCalledTimes(1);
+  vi.mocked(api.audioCoverage).mockResolvedValue({
+    ...report,
+    threshold_db: -45,
+  });
   await analyze();
   expect(vi.mocked(api.audioCoverage).mock.calls[1][1]).toBe(-45);
 });

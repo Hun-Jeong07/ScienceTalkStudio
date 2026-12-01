@@ -6,7 +6,7 @@ import {
   useRef,
   useState,
 } from "react";
-import type { OriginalAudioInfo, ReviewContext, Segment } from "../types";
+import type { OriginalAudioInfo, AudioContext, Segment } from "../types";
 import { api } from "../services/api";
 import AudioWaveform from "./AudioWaveform";
 import ABRepeatControls from "./ABRepeatControls";
@@ -43,7 +43,7 @@ function clock(seconds: number) {
 export default forwardRef<
   AudioPlayback,
   {
-    context: ReviewContext;
+    context: AudioContext;
     info: OriginalAudioInfo;
     sourceHash: string;
     selectedSegment?: Segment;

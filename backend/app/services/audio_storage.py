@@ -175,7 +175,7 @@ class AudioStorage:
                 self.settings.ffprobe_path, "-v", "error", "-max_alloc", "33554432",
                 "-protocol_whitelist", "file", "-format_whitelist", "mp3,wav",
                 "-max_streams", "4", "-probesize", "8388608", "-analyzeduration", "10000000",
-                "-show_entries", "format=format_name,duration:stream=codec_type,codec_name,sample_rate,channels",
+                "-show_entries", "format=format_name,duration,bit_rate:stream=codec_type,codec_name,sample_rate,channels,bit_rate",
                 "-of", "json", str(path),
             ], capture_output=True, timeout=25, check=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         except FileNotFoundError:
@@ -196,7 +196,14 @@ class AudioStorage:
                 raise ValueError()
             if not 8000 <= rate <= 192000 or not 1 <= channels <= 8:
                 raise ValueError()
-            return {"format": fmt, "codec": stream["codec_name"], "duration_seconds": duration, "sample_rate": rate, "channels": channels}
+            def bitrate(value):
+                if type(value) is int: return value if 1 <= value <= 1000000000 else None
+                if isinstance(value, str) and value.isascii() and value.isdigit() and len(value) <= 10:
+                    parsed = int(value)
+                    return parsed if 1 <= parsed <= 1000000000 else None
+                return None
+            return {"format": fmt, "codec": stream["codec_name"], "duration_seconds": duration, "sample_rate": rate, "channels": channels,
+                    "stream_bitrate_bps": bitrate(stream.get('bit_rate')), "container_bitrate_bps": bitrate(data['format'].get('bit_rate'))}
         except (ValueError, KeyError, TypeError):
             raise HTTPException(422, "MP3/WAV 형식·길이·채널·샘플레이트 제한을 확인하세요.") from None
 

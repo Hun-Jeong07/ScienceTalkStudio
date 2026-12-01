@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sciencetalk-backend"
-version = "0.28.0"
+version = "0.29.0"
 description = "ScienceTalk Studio local-first development foundation"
 requires-python = ">=3.12"
 dependencies = [
@@ -16,6 +16,7 @@ dependencies = [
   "kiwipiepy==0.25.1",
   "kiwipiepy_model==0.25.0",
   "scikit-learn==1.9.1",
+  "webrtcvad-wheels==2.0.14.post1",
 ]
 
 [project.optional-dependencies]

@@ -4,6 +4,8 @@ import { bytesToHex } from "@noble/hashes/utils.js";
 import { api } from "../../services/api";
 import type { AudioJob, Project, ReviewContext } from "../../types";
 import TranscriptionPanel from "./TranscriptionPanel";
+import AudioMetadata from "../../components/AudioMetadata";
+import SpeechAnalysisPanel from "./SpeechAnalysisPanel";
 
 const labels: Record<AudioJob["status"], string> = {
   UPLOADING: "업로드 대기",
@@ -63,13 +65,19 @@ export default function UploadJobs({
   });
   const [file, setFile] = useState<File | null>(null);
   const [consent, setConsent] = useState(false);
+  const [participants, setParticipants] = useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const controller = useRef<AbortController | null>(null);
   const fileInput = useRef<HTMLInputElement | null>(null);
-  const pendingRequest = useRef({ project: "", sha: "", id: "" });
+  const pendingRequest = useRef({
+    project: "",
+    sha: "",
+    id: "",
+    participants: "",
+  });
   const project = projects.find((p) => p.id === projectId);
   const writable = project?.owner_uid === uid && !project.archived;
   const active = jobs.some((j) => j.status === "VALIDATING");
@@ -152,6 +160,15 @@ export default function UploadJobs({
   }
   async function upload(selected: File, resume?: AudioJob) {
     if (!consent || !writable || busy) return;
+    const count = participants === "" ? null : Number(participants);
+    if (
+      !resume &&
+      count !== null &&
+      (!Number.isInteger(count) || count < 1 || count > 100)
+    ) {
+      setError("참여 인원은 1~100명의 정수로 입력하세요.");
+      return;
+    }
     if (
       !/\.(mp3|wav)$/i.test(selected.name) ||
       !selected.size ||
@@ -177,12 +194,14 @@ export default function UploadJobs({
         throw new Error("원래 올리던 파일을 선택하세요.");
       if (
         pendingRequest.current.sha !== digest ||
-        pendingRequest.current.project !== projectId
+        pendingRequest.current.project !== projectId ||
+        pendingRequest.current.participants !== participants
       )
         pendingRequest.current = {
           project: projectId,
           sha: digest,
           id: crypto.randomUUID(),
+          participants,
         };
       let job =
         resume ||
@@ -192,6 +211,7 @@ export default function UploadJobs({
           size_bytes: selected.size,
           sha256: digest,
           consent: "authorized_non_student",
+          participant_count: count,
         }));
       replace(job);
       for (
@@ -211,7 +231,13 @@ export default function UploadJobs({
       }
       transfer.signal.throwIfAborted();
       replace(await api.completeUpload(job));
-      pendingRequest.current = { project: "", sha: "", id: "" };
+      pendingRequest.current = {
+        project: "",
+        sha: "",
+        id: "",
+        participants: "",
+      };
+      setParticipants("");
       setFile(null);
       if (fileInput.current) fileInput.current.value = "";
       setMessage("전송 완료");
@@ -255,6 +281,7 @@ export default function UploadJobs({
             setProjectId(e.target.value);
             setFile(null);
             setMessage("");
+            setParticipants("");
           }}
         >
           {!projects.length && (
@@ -286,13 +313,28 @@ export default function UploadJobs({
               type="file"
               accept=".mp3,.wav,audio/mpeg,audio/wav"
               disabled={busy}
-              onChange={(e) => setFile(e.target.files?.[0] || null)}
+              onChange={(e) => {
+                setFile(e.target.files?.[0] || null);
+                setParticipants("");
+              }}
             />
           </label>
           <small className="muted">
             MP3/WAV · 최대 {megabytes(limits.max_bytes)} ·{" "}
             {Math.floor(limits.max_seconds / 60)}분
           </small>
+          <label className="field">
+            참여 인원 (선택)
+            <input
+              type="number"
+              min={1}
+              max={100}
+              step={1}
+              value={participants}
+              disabled={busy}
+              onChange={(e) => setParticipants(e.target.value)}
+            />
+          </label>
           <label className="consent-field">
             <input
               type="checkbox"
@@ -346,6 +388,15 @@ export default function UploadJobs({
                 ` · ${job.audio.duration_seconds.toFixed(1)}초 · ${job.audio.sample_rate.toLocaleString()} Hz · ${job.audio.channels}채널`}
             </p>
             <small>작업 ID: {job.id}</small>
+            {job.audio && (
+              <AudioMetadata
+                audio={{
+                  ...job.audio,
+                  size_bytes: job.size_bytes,
+                  participant_count: job.participant_count,
+                }}
+              />
+            )}
             {job.status === "UPLOADING" && (
               <>
                 <progress
@@ -359,6 +410,9 @@ export default function UploadJobs({
               </>
             )}
             {job.error && <p className="error">{job.error}</p>}
+            {job.status === "READY" && (
+              <SpeechAnalysisPanel key={`${job.id}:${job.sha256}`} job={job} />
+            )}
             {job.status === "READY" && (
               <TranscriptionPanel
                 job={job}

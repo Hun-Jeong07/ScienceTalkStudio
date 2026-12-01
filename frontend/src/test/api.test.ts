@@ -6,6 +6,48 @@ afterEach(() => {
   setTokenProvider(async () => null);
 });
 describe("인증 API 요청", () => {
+  it("발화 분석은 모드와 취소 신호만 보내고 음성·전사문을 보내지 않는다", async () => {
+    setTokenProvider(async () => "verified");
+    const fetch = vi
+      .fn()
+      .mockResolvedValue(new Response("{}", { status: 200 }));
+    vi.stubGlobal("fetch", fetch);
+    const controller = new AbortController();
+    await api.speechActivity(
+      { project_id: "p", job_id: "j" },
+      2,
+      controller.signal,
+    );
+    expect(fetch.mock.calls[0][0]).toContain("/jobs/j/speech-analysis");
+    expect(fetch.mock.calls[0][1]).toMatchObject({
+      method: "POST",
+      body: JSON.stringify({ vad_mode: 2 }),
+      signal: controller.signal,
+      headers: { Authorization: "Bearer verified" },
+    });
+  });
+  it("전사 시각 대조는 기본 RMS 요청을 보존하고 VAD 선택만 추가한다", async () => {
+    setTokenProvider(async () => "verified");
+    const fetch = vi
+      .fn()
+      .mockImplementation(() =>
+        Promise.resolve(new Response("{}", { status: 200 })),
+      );
+    vi.stubGlobal("fetch", fetch);
+    const controller = new AbortController();
+    const context = { project_id: "p", job_id: "j", run_id: "r" };
+    await api.audioCoverage(context, -35, controller.signal);
+    await api.audioCoverage(context, -35, controller.signal, {
+      method: "webrtc_vad",
+      vad_mode: 1,
+    });
+    expect(fetch.mock.calls[0][1].body).toBe(
+      JSON.stringify({ threshold_db: -35 }),
+    );
+    expect(fetch.mock.calls[1][1].body).toBe(
+      JSON.stringify({ threshold_db: -35, method: "webrtc_vad", vad_mode: 1 }),
+    );
+  });
   it("관리자 사용량 페이지는 인증·취소 신호와 인코딩한 커서를 보낸다", async () => {
     setTokenProvider(async () => "verified");
     const fetch = vi

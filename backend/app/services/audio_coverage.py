@@ -146,14 +146,17 @@ def uncovered(intervals, segments, duration):
     return gaps, unknown, empty
 
 
-def coverage(review, project_id, job_id, run_id, user, threshold):
+def coverage(review, project_id, job_id, run_id, user, threshold, method='rms', vad_mode=1):
     # Access, canonical ASR hash and all saved references are checked before the audio/cache is read.
     transcript = review.get(project_id, job_id, run_id, user)
     job = review.jobs.repo.get(project_id, job_id)
-    data = analyze_sound(review.jobs, job, threshold)
+    if method == 'webrtc_vad':
+        from app.services.speech_activity import analyze_speech
+        data = analyze_speech(review.jobs, job, vad_mode)
+    else: data = analyze_sound(review.jobs, job, threshold)
     duration = min(data["duration_ms"], int(transcript["audio"]["duration_seconds"] * 1000))
     gaps, unknown, empty = uncovered(data["intervals"], transcript["segments"], duration)
-    return {"version": 1, "method": "rms_sound_intervals", "source_sha256": data["source_sha256"],
+    result = {"version": 1, "method": "rms_sound_intervals" if method == 'rms' else 'webrtc_vad', "source_sha256": data["source_sha256"],
             "result_sha256": transcript["source"]["result_sha256"], "threshold_db": threshold,
             "window_ms": WINDOW_MS, "minimum_silence_ms": SILENCE_MS, "minimum_gap_ms": MIN_GAP_MS,
             "duration_ms": duration, "structure_revision": transcript["structure_revision"],
@@ -161,3 +164,8 @@ def coverage(review, project_id, job_id, run_id, user, threshold):
             "sound_interval_count": len(data["intervals"]), "unknown_time_count": unknown, "empty_text_count": empty,
             "candidate_count": len(gaps), "candidate_duration_ms": sum(g["end_ms"] - g["start_ms"] for g in gaps),
             "candidates": gaps[:200], "truncated": len(gaps) > 200}
+    if method == 'webrtc_vad':
+        from app.services.speech_activity import public_report
+        result.update(threshold_db=None, window_ms=data['engine']['frame_ms'], minimum_silence_ms=data['engine']['minimum_silence_ms'],
+                      sound_interval_count=0, **public_report(data,duration))
+    return result

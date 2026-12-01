@@ -71,13 +71,54 @@ beforeEach(() => {
 });
 afterEach(() => window.history.replaceState(null, "", "/"));
 
+it("참여 인원은 입력한 값만 새 업로드 요청에 기록한다", async () => {
+  render(<UploadJobs projects={[project]} uid="owner" />);
+  await waitFor(() => expect(api.jobs).toHaveBeenCalled());
+  fireEvent.change(screen.getByLabelText("음성 파일"), {
+    target: { files: [fileOf(new Uint8Array([97, 98, 99]))] },
+  });
+  fireEvent.change(screen.getByLabelText("참여 인원 (선택)"), {
+    target: { value: "4" },
+  });
+  fireEvent.click(screen.getByRole("checkbox"));
+  fireEvent.click(screen.getByRole("button", { name: /^업로드$/ }));
+  await screen.findByText("전송 완료");
+  expect(api.createUpload).toHaveBeenCalledWith(
+    "p1",
+    expect.objectContaining({
+      participant_count: 4,
+      consent: "authorized_non_student",
+    }),
+  );
+  expect(screen.getByLabelText("참여 인원 (선택)")).toHaveValue(null);
+});
+
+it("다른 파일을 고르면 앞 파일의 참여 인원을 자동으로 넘기지 않는다", async () => {
+  render(<UploadJobs projects={[project]} uid="owner" />);
+  fireEvent.change(screen.getByLabelText("참여 인원 (선택)"), {
+    target: { value: "4" },
+  });
+  fireEvent.change(screen.getByLabelText("음성 파일"), {
+    target: { files: [fileOf(new Uint8Array([97, 98, 99]))] },
+  });
+  expect(screen.getByLabelText("참여 인원 (선택)")).toHaveValue(null);
+  expect(api.createUpload).not.toHaveBeenCalled();
+});
+
 describe("실제 파일 업로드 UI", () => {
   it("프로젝트 목록이 늦게 와도 URL의 선택 프로젝트를 유지한다", async () => {
     window.history.replaceState(null, "", "#uploads?project=p2");
     const view = render(<UploadJobs projects={[]} uid="owner" />);
     await waitFor(() => expect(api.jobs).toHaveBeenCalledWith("p2"));
-    view.rerender(<UploadJobs projects={[project, { ...project, id: "p2", title: "두 번째" }]} uid="owner" />);
-    await waitFor(() => expect(screen.getByLabelText("프로젝트")).toHaveValue("p2"));
+    view.rerender(
+      <UploadJobs
+        projects={[project, { ...project, id: "p2", title: "두 번째" }]}
+        uid="owner"
+      />,
+    );
+    await waitFor(() =>
+      expect(screen.getByLabelText("프로젝트")).toHaveValue("p2"),
+    );
     expect(api.jobs).not.toHaveBeenCalledWith("p1");
   });
   it("동의 후 파일을 전송하고 서버 완료 상태를 표시한다", async () => {

@@ -44,7 +44,7 @@ class RequestLimits:
         checks = [('user', uid, limits['api_per_minute'])]
         path = request.url.path
         if request.method == 'POST':
-            if path.endswith(('/term-statistics', '/science-terms', '/coverage', '/comparison', '/evaluation', '/science-terms/preview')):
+            if path.endswith(('/term-statistics', '/science-terms', '/coverage', '/comparison', '/evaluation', '/science-terms/preview', '/speech-analysis')):
                 checks.append(('analysis', uid, limits['analysis_per_minute']))
             if path.endswith(('/jobs', '/runs', '/runs/cloudflare', '/projects')):
                 checks.append(('create', uid, limits['create_per_minute']))

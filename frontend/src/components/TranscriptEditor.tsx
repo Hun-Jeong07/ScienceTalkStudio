@@ -11,6 +11,7 @@ import type {
 import { api, ApiError } from "../services/api";
 import { draftChanged, validDraftTiming } from "../services/review-draft";
 import OriginalAudio, { type AudioPlayback } from "./OriginalAudio";
+import AudioMetadata from "./AudioMetadata";
 import SegmentStructureControls from "./SegmentStructureControls";
 import AudioCoveragePanel from "./AudioCoveragePanel";
 import ManualDeletionControl from "./ManualDeletionControl";
@@ -948,6 +949,9 @@ export default function TranscriptEditor({
           segments={transcript.segments}
           onPlaybackChange={setPlayback}
         />
+      )}
+      {context && transcript.audio && (
+        <AudioMetadata audio={transcript.audio} />
       )}
       <div className="editor-toolbar">
         <div>

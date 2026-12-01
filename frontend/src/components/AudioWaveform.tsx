@@ -1,5 +1,5 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useState } from "react";
-import type { AudioWaveform as WaveformData, ReviewContext } from "../types";
+import type { AudioWaveform as WaveformData, AudioContext } from "../types";
 import { api } from "../services/api";
 import WaveformTrack from "./WaveformTrack";
 import {
@@ -39,7 +39,7 @@ export default memo(function AudioWaveform({
   onABChange,
   onABEditStart,
 }: {
-  context: ReviewContext;
+  context: AudioContext;
   sourceHash: string;
   duration: number;
   position: number;
