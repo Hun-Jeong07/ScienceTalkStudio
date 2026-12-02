@@ -163,6 +163,29 @@ class RetentionService:
         for row in runs:
             stats['reviewed_transcript']['metadata_records']+=len(row['segments'])
             stats['edit_history']['metadata_records']+=len(row['edits'])+bool(row['structure'])
+        snapshots={sid:value for row in runs for sid,value in row.get('snapshots',[])}
+        try:
+            snapshot_folder=folder/'snapshots'
+            if snapshot_folder.exists():
+                if snapshot_folder.is_symlink() or getattr(snapshot_folder,'is_junction',lambda:False)(): raise HTTPException(409,'보존 자료 경로를 확인할 수 없습니다.')
+                seen=set()
+                for i,directory in enumerate(snapshot_folder.iterdir()):
+                    if i>=2000: complete=False; break
+                    if directory.is_symlink() or getattr(directory,'is_junction',lambda:False)(): raise HTTPException(409,'보존 자료 경로를 확인할 수 없습니다.')
+                    if not directory.is_dir(): complete=False; continue
+                    descriptor=snapshots.get(directory.name); seen.add(directory.name)
+                    if not descriptor: complete=False
+                    ready=descriptor and descriptor.get('state')=='READY'
+                    for j,path in enumerate(directory.iterdir()):
+                        if j>=20: complete=False; break
+                        if path.name=='.lock': continue
+                        kind={'transcript.json':'reviewed_transcript','history.json':'edit_history'}.get(path.name) if ready else None
+                        collect(path,kind or 'temporary_audio')
+                    if ready and any(not (directory/name).is_file() for name in ('transcript.json','history.json')): complete=False
+                if any(v.get('state')=='READY' and k not in seen for k,v in snapshots.items()): complete=False
+            elif any(v.get('state')=='READY' for v in snapshots.values()): complete=False
+        except OSError: raise HTTPException(503,'보존 자료 목록을 확인할 수 없습니다.') from None
+        if any(v.get('state') not in {'READY','PREPARING','CANCELLED'} for v in snapshots.values()): complete=False
         # A duration is an institutional choice; missing periods/dates stay explicitly unknown.
         anchors={'original_audio':job.get('created_at'),'temporary_audio':job.get('created_at'),
                  'asr_original':max((r['run'].get('completed_at') or '' for r in runs),default='') or None,
@@ -170,6 +193,7 @@ class RetentionService:
         for kind in ('reviewed_transcript','edit_history'):
             source='segments' if kind=='reviewed_transcript' else 'edits'
             anchors[kind]=max((v.get('updated_at') or v.get('created_at') or '' for r in runs for _,v in r[source]),default='') or None
+            anchors[kind]=max([anchors[kind] or '', *(v.get('captured_at') or '' for v in snapshots.values() if v.get('state')=='READY')]) or None
         temporary_times=[stamp for _,_,stamp,kind in files if kind=='temporary_audio']
         if temporary_times: anchors['temporary_audio']=datetime.fromtimestamp(max(temporary_times)/1_000_000_000,timezone.utc).isoformat()
         for kind,item in stats.items():
@@ -184,7 +208,7 @@ class RetentionService:
                 or type(job.get('revision')) is not int or job['revision']<1
                 or any(r['run'].get('status') not in {'QUEUED','RUNNING','SUCCEEDED','PARTIAL','FAILED','CANCELLED'}
                        or type(r['run'].get('revision')) is not int or r['run']['revision']<1 for r in runs)): complete=False
-        active=job['status'] in {'UPLOADING','VALIDATING'} or any(r['run']['status'] in {'QUEUED','RUNNING'} for r in runs)
+        active=job['status'] in {'UPLOADING','VALIDATING'} or any(r['run']['status'] in {'QUEUED','RUNNING'} for r in runs) or any(v.get('state')=='PREPARING' for v in snapshots.values())
         revision={'policy':policy['revision'],'hold':hold['revision'],'job':job['revision']}
         fingerprint=digest({'job_revision':job['revision'],'runs':runs,'files':sorted(files),'revision':revision})
         return {'project_id':pid,'job_id':jid,'categories':list(categories),'artifacts':stats,'complete':complete,'active_work':active,'hold':public(hold),

@@ -216,3 +216,13 @@ test("보존 정책·보호·삭제 요청과 이력은 브라우저에서 직�
     for(const parts of paths){await assertFails(getDoc(doc(db,...parts)));await assertFails(setDoc(doc(db,...parts),{status:"APPROVED"}))}
   }
 });
+
+test('보존본 메타데이터는 소유자와 관리자도 브라우저 SDK로 직접 읽거나 위조하지 못한다',async()=>{
+  for(const uid of ['owner','member','admin','pending']) {
+    const db=env.authenticatedContext(uid).firestore();
+    const path=['projects','p1','jobs','job1','runs','run1','snapshots','snapshot1'];
+    await assertFails(getDoc(doc(db,...path)));
+    await assertFails(setDoc(doc(db,...path),{state:'READY',owner_uid:uid}));
+    await assertFails(getDocs(collection(db,...path.slice(0,-1))));
+  }
+});

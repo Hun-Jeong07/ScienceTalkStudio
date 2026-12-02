@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import TranscriptEditor from "../../components/TranscriptEditor";
 import ComparisonPanel from "../../components/ComparisonPanel";
+import SnapshotPanel from "../../components/SnapshotPanel";
 import { api } from "../../services/api";
 import type { ReviewContext, Transcript } from "../../types";
 
@@ -68,9 +69,15 @@ export default function RunReview({
         </>
       ) : (
         !loading && (
-          <button className="button secondary" onClick={onClose}>
-            음성·작업으로
-          </button>
+          <>
+            <SnapshotPanel
+              key={`snapshots-${context.project_id}-${context.job_id}-${context.run_id}`}
+              context={context}
+            />
+            <button className="button secondary" onClick={onClose}>
+              음성·작업으로
+            </button>
+          </>
         )
       )}
     </>

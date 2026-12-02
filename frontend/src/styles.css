@@ -1847,3 +1847,14 @@ select {
 .retention-periods { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px,1fr)); gap: .6rem; }
 .retention-impact li, .retention-panel li { overflow-wrap: anywhere; }
 .retention-requests { display: flex; flex-wrap: wrap; gap: .3rem; }
+:where(.snapshot-panel) { margin: 1rem 0; padding: 1rem; border: 1px solid var(--border, #d8dce5); border-radius: 12px; }
+.snapshot-panel summary { cursor: pointer; font-weight: 650; }
+.snapshot-create { display: flex; align-items: end; gap: .75rem; flex-wrap: wrap; margin: 1rem 0; }
+.snapshot-create label { display: grid; gap: .35rem; }
+.snapshot-create input { max-width: 100%; padding: .5rem; }
+.snapshot-list { padding-left: 1.25rem; }
+.snapshot-list li { margin: .7rem 0; }
+.snapshot-list button { margin-left: .5rem; }
+.snapshot-view { margin-top: 1rem; padding-top: 1rem; border-top: 1px solid #d8dce5; }
+.snapshot-view li { overflow-wrap: anywhere; white-space: pre-wrap; margin: .6rem 0; }
+.snapshot-hash { overflow-wrap: anywhere; font-family: monospace; }

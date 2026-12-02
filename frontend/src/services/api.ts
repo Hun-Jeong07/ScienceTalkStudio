@@ -37,6 +37,13 @@ import type {
 } from "../types";
 import { getToken } from "./auth-token";
 import type {
+  SnapshotInput,
+  SnapshotPage,
+  SnapshotRow,
+  SnapshotView,
+  SnapshotHistory,
+} from "../types/snapshots";
+import type {
   CloudflareEstimate,
   MetadataKind,
   MetadataPage,
@@ -103,12 +110,17 @@ async function request<T>(path: string, init: RequestInit = {}) {
 const body = (data: unknown) => JSON.stringify(data);
 const reviewPath = (run: ReviewContext) =>
   `/api/v1/projects/${encodeURIComponent(run.project_id)}/jobs/${encodeURIComponent(run.job_id)}/runs/${encodeURIComponent(run.run_id)}/transcript`;
+const snapshotsPath = (run: ReviewContext) =>
+  reviewPath(run).replace(/\/transcript$/, "/snapshots");
 async function downloadFile(
   path: string,
   filename: string,
+  signal?: AbortSignal,
 ): Promise<{ url: string; filename: string } | undefined> {
-  const result = await response(path);
-  const url = URL.createObjectURL(await result.blob());
+  const result = await response(path, { signal });
+  const blob = await result.blob();
+  if (signal?.aborted) return;
+  const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
   link.download = filename;
@@ -118,6 +130,51 @@ async function downloadFile(
   return { url, filename };
 }
 export const api = {
+  snapshots: (run: ReviewContext, cursor = "", signal?: AbortSignal) =>
+    request<SnapshotPage>(
+      `${snapshotsPath(run)}?cursor=${encodeURIComponent(cursor)}`,
+      { signal },
+    ),
+  snapshot: (run: ReviewContext, id: string, signal?: AbortSignal) =>
+    request<SnapshotView>(`${snapshotsPath(run)}/${encodeURIComponent(id)}`, {
+      signal,
+    }),
+  createSnapshot: (run: ReviewContext, input: SnapshotInput) =>
+    request<SnapshotRow>(snapshotsPath(run), {
+      method: "POST",
+      body: body(input),
+    }),
+  resumeSnapshot: (run: ReviewContext, id: string) =>
+    request<SnapshotRow>(
+      `${snapshotsPath(run)}/${encodeURIComponent(id)}/resume`,
+      { method: "POST" },
+    ),
+  cancelSnapshot: (run: ReviewContext, id: string, revision: number) =>
+    request<SnapshotRow>(
+      `${snapshotsPath(run)}/${encodeURIComponent(id)}/cancel`,
+      { method: "POST", body: body({ expected_revision: revision }) },
+    ),
+  snapshotHistory: (
+    run: ReviewContext,
+    id: string,
+    offset = 0,
+    signal?: AbortSignal,
+  ) =>
+    request<SnapshotHistory>(
+      `${snapshotsPath(run)}/${encodeURIComponent(id)}/history?offset=${offset}`,
+      { signal },
+    ),
+  downloadSnapshot: (
+    run: ReviewContext,
+    id: string,
+    format: "txt" | "csv" | "json" | "zip",
+    signal?: AbortSignal,
+  ) =>
+    downloadFile(
+      `${snapshotsPath(run)}/${encodeURIComponent(id)}/export?format=${format}`,
+      `sciencetalk-snapshot-${id}.${format}`,
+      signal,
+    ),
   operations: (month: string, signal?: AbortSignal) =>
     request<OperationsDashboard>(
       `/api/v1/admin/operations?month=${encodeURIComponent(month)}`,

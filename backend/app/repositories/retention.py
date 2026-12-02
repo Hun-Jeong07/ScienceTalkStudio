@@ -15,6 +15,8 @@ class RetentionRepository:
             return next((p for p in data.get('projects', []) if p['id'] == parts[1]), None)
         if parts[0] == 'projects' and len(parts) == 4 and parts[2] == 'jobs':
             return data.get('jobs', {}).get(parts[1], {}).get(parts[3])
+        if parts[0] == 'projects' and len(parts) == 6 and parts[2] == 'jobs' and parts[4] == 'runs':
+            return data.get('transcription_runs', {}).get(parts[1], {}).get(parts[3], {}).get(parts[5])
         return data.get('retention_documents', {}).get(path)
 
     def get(self, path):
@@ -62,7 +64,7 @@ class RetentionRepository:
             if len(sources)>100: complete=False
             for rid, run in sources[:100]:
                 details = {}
-                for kind, fields in [('segments',['revision','active','updated_at']), ('edits',['after_structure_revision','created_at','after.revision'])]:
+                for kind, fields in [('segments',['revision','active','updated_at']), ('edits',['after_structure_revision','created_at','after.revision']), ('snapshots',['id','state','revision','captured_at','transcript_sha256','history_sha256','transcript_bytes','history_bytes'])]:
                     if budget<=0: complete=False; details[kind]=[]; continue
                     docs = [(d.id,d.to_dict()) for d in runs.document(rid).collection(kind).select(fields).order_by('__name__').limit(budget+1).stream()]
                     if len(docs)>budget: complete=False
@@ -75,10 +77,11 @@ class RetentionRepository:
                 if len(sources)>100: complete=False
                 for rid, run in sources[:100]:
                     records=data.get('reviews',{}).get(f'{pid}:{jid}:{rid}',{}); details={}
-                    for kind in ('segments','edits'):
-                        source=sorted(records.get(kind,{}).items())
+                    for kind in ('segments','edits','snapshots'):
+                        prefix=f'projects/{pid}/jobs/{jid}/runs/{rid}/snapshots'
+                        source=sorted((p.rsplit('/',1)[-1],v) for p,v in data.get('retention_documents',{}).items() if p.rsplit('/',1)[0]==prefix) if kind=='snapshots' else sorted(records.get(kind,{}).items())
                         if len(source)>budget: complete=False
-                        details[kind]=[(k,{f:v[f] for f in ('revision','active','updated_at','created_at','after_structure_revision') if f in v}) for k,v in source[:budget]]
+                        details[kind]=[(k,{f:v[f] for f in ('revision','active','updated_at','created_at','after_structure_revision','id','state','captured_at','transcript_sha256','history_sha256','transcript_bytes','history_bytes') if f in v}) for k,v in source[:budget]]
                         budget-=len(details[kind])
                     rows.append({'id':rid,'run':{k:run.get(k) for k in ('revision','status','created_at','completed_at','updated_at')},
                                  **details,'structure':{'revision':records['structure']['revision']} if records.get('structure') else None})

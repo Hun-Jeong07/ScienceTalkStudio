@@ -435,6 +435,33 @@ def test_auth_approval_firestore_projects_and_isolation(tmp_path):
     assert newest.get(duplicate_base+'/audio',headers=researcher).content==duplicate_audio and len(dispatched)==2
     exported_duplicate=duplicate_restarted.get(duplicate_review+'/export?format=json',headers=researcher).json()
     assert any(e.get('duplicate_evidence',{}).get('matched_text')=='3 kg이 아니야' for e in exported_duplicate['edits'])
+    # Immutable review/history snapshot uses real SDK transactions; only synthetic data.
+    snapshot_path=duplicate_review.removesuffix('/transcript')+'/snapshots'
+    for segment in duplicate_restarted.get(duplicate_review,headers=researcher).json()['segments']:
+        reviewed=duplicate_restarted.patch(duplicate_review+'/segments/'+segment['id'],headers=researcher,json={
+            'request_id':str(uuid4()),'revision':segment['revision'],'text':segment['text'],'speaker':segment['speaker'],'status':'REVIEWED'})
+        assert reviewed.status_code==200,reviewed.text
+    snapshot_source=duplicate_restarted.get(duplicate_review,headers=researcher).json()
+    snapshot_body={'request_id':str(uuid4()),'label':'SDK 합성 확정본','result_sha256':snapshot_source['source']['result_sha256'],
+                   'structure_revision':snapshot_source['structure_revision'],'segment_revisions':{s['id']:s['revision'] for s in snapshot_source['segments']}}
+    archived=duplicate_restarted.post(snapshot_path,headers=researcher,json=snapshot_body)
+    assert archived.status_code==201,archived.text
+    snapshot_row=archived.json();snapshot_base=snapshot_path+'/'+snapshot_row['id']
+    snapshot_restarted=TestClient(create_app(settings))
+    assert snapshot_restarted.post(snapshot_path,headers=researcher,json=snapshot_body).json()==snapshot_row
+    frozen=snapshot_restarted.get(snapshot_base,headers=researcher).json()
+    assert not frozen['transcript']['writable'] and frozen['transcript']['segments']==snapshot_source['segments']
+    assert snapshot_restarted.get(snapshot_base,headers=outsider).json()==frozen
+    assert snapshot_restarted.post(snapshot_path,headers=outsider,json=snapshot_body).status_code==404
+    assert snapshot_restarted.get(snapshot_base,headers=admin).status_code==404
+    assert snapshot_restarted.get(snapshot_base+'/history',headers=researcher).json()['total']==snapshot_row['history_count']
+    snapshot_raw=snapshot_restarted.app.state.transcription.folder(duplicate_jid,duplicate_rid)/'cloudflare.json'
+    snapshot_offline=snapshot_raw.with_suffix('.offline');snapshot_raw.rename(snapshot_offline)
+    try:
+        assert snapshot_restarted.get(snapshot_base,headers=researcher).json()==frozen
+        assert snapshot_restarted.get(snapshot_base+'/export?format=zip',headers=outsider).status_code==200
+    finally:snapshot_offline.rename(snapshot_raw)
+    assert snapshot_restarted.get(duplicate_review,headers=researcher).json()==snapshot_source
     # Operations expose only bounded metadata, with SDK policy audit/replay and no transcript bypass.
     from datetime import datetime, timezone
     op='/api/v1/admin/operations'
@@ -540,6 +567,8 @@ def test_auth_approval_firestore_projects_and_isolation(tmp_path):
     assert newest.post(duplicate_review+'/duplicates/restore',headers=researcher,json=restore_duplicate).status_code==403
     assert retention_client.get(retention_job+'/retention',headers=researcher).status_code==403
     assert retention_client.post(retention_job+'/retention/preview',headers=researcher,json={'categories':['original_audio']}).status_code==403
+    assert snapshot_restarted.get(snapshot_base,headers=researcher).status_code==403
+    assert snapshot_restarted.get(snapshot_base+'/export?format=zip',headers=researcher).status_code==403
     # Exercise throttling separately from approval assertions; admins have no rate bypass.
     policy=policy_restarted.get(op+'/policy',headers=admin).json()
     limited_policy={**change,'request_id':str(uuid4()),'expected_revision':policy['revision'],'policy':{**policy['policy'],'analysis_per_minute':1}}

@@ -18,6 +18,8 @@ import AudioCoveragePanel from "./AudioCoveragePanel";
 import ManualDeletionControl from "./ManualDeletionControl";
 import DeletedUtterancesPanel from "./DeletedUtterancesPanel";
 import TermStatisticsPanel from "./TermStatisticsPanel";
+import SnapshotPanel from "./SnapshotPanel";
+import type { SnapshotInput } from "../types/snapshots";
 import ReviewSummary from "./ReviewSummary";
 import ScienceTermsPanel from "./ScienceTermsPanel";
 import { manualAdditionKey } from "../services/manual-addition";
@@ -608,6 +610,31 @@ export default function TranscriptEditor({
   const structureLock = useRef(false);
   const pendingStructure = useRef({ key: "", id: "" });
   const latest = useRef(transcript);
+  async function preserveSnapshot(input: SnapshotInput) {
+    if (!context || !writable || structureLock.current)
+      throw new Error("저장 중입니다. 완료 후 보존하세요.");
+    for (const s of latest.current.segments) {
+      let draft;
+      try {
+        draft = JSON.parse(
+          localStorage.getItem(`sciencetalk-v2-${draftScope}-${s.id}`) ||
+            "null",
+        );
+      } catch {
+        throw new Error("초안 상태를 확인할 수 없습니다. 초안을 확인하세요.");
+      }
+      if (dirtyIds.has(s.id) || (draft && draftChanged(draft, s)))
+        throw new Error("저장하지 않은 초안이 있습니다. 저장 후 보존하세요.");
+    }
+    structureLock.current = true;
+    setStructureBusy(true);
+    try {
+      return await api.createSnapshot(context, input);
+    } finally {
+      structureLock.current = false;
+      setStructureBusy(false);
+    }
+  }
   const audioPlayback = useRef<AudioPlayback>(null);
   const [playback, setPlayback] = useState<PlaybackCursor>({
     segmentId: null,
@@ -918,6 +945,15 @@ export default function TranscriptEditor({
           ? "Cloudflare 실제 전사 · 단일 제공자 · 연구자 검토 필요"
           : "합성 전사문 · 원본 음성 없음"}
       </p>
+      {context && (
+        <SnapshotPanel
+          key={`snapshots-${context.project_id}-${context.job_id}-${context.run_id}`}
+          context={context}
+          transcript={transcript}
+          onCreate={writable ? preserveSnapshot : undefined}
+          disabled={structureBusy || dirtyIds.size > 0}
+        />
+      )}
       {context && transcript.source && (
         <ScienceTermsPanel
           key={`science:${context.project_id}:${context.job_id}:${context.run_id}:${transcript.structure_revision || 0}:${JSON.stringify(transcript.segments.map((s) => [s.id, s.revision]))}`}
