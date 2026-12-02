@@ -1841,3 +1841,9 @@ select {
 .duplicate-review pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .duplicate-review button { margin: .25rem .35rem .25rem 0; }
 .duplicate-review [aria-label="중복 후보 목록"] { display: flex; flex-wrap: wrap; gap: .35rem; }
+
+.retention-panel button, .retention-admin button { margin: .25rem .35rem .25rem 0; }
+.retention-panel fieldset label { display: block; margin: .3rem 0; }
+.retention-periods { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px,1fr)); gap: .6rem; }
+.retention-impact li, .retention-panel li { overflow-wrap: anywhere; }
+.retention-requests { display: flex; flex-wrap: wrap; gap: .3rem; }

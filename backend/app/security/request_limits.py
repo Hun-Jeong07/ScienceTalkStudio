@@ -46,8 +46,8 @@ class RequestLimits:
         if (request.method == 'GET' and path.endswith('/duplicates') or request.method == 'POST' and path.endswith(('/duplicates/resolve','/duplicates/restore'))):
             checks.append(('analysis', uid, limits['analysis_per_minute']))
         if request.method == 'POST':
-            if path.endswith(('/term-statistics', '/science-terms', '/coverage', '/comparison', '/evaluation', '/science-terms/preview', '/speech-analysis')):
+            if path.endswith(('/term-statistics', '/science-terms', '/coverage', '/comparison', '/evaluation', '/science-terms/preview', '/speech-analysis', '/retention/preview', '/preview', '/decision', '/deletion-requests')):
                 checks.append(('analysis', uid, limits['analysis_per_minute']))
-            if path.endswith(('/jobs', '/runs', '/runs/cloudflare', '/projects')):
+            if path.endswith(('/jobs', '/runs', '/runs/cloudflare', '/projects', '/deletion-requests')):
                 checks.append(('create', uid, limits['create_per_minute']))
         self.check(checks)

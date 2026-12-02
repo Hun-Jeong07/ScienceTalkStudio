@@ -24,6 +24,8 @@ from app.services.science_terms import ScienceCatalog
 from app.services.operations import OperationsService
 from app.security.request_limits import RequestLimits
 from app.api.operations import router as operations_router
+from app.api.retention import router as retention_router
+from app.services.retention import RetentionService
 
 
 def create_app(settings: Settings | None = None, repository=None, identity=None) -> FastAPI:
@@ -54,7 +56,7 @@ def create_app(settings: Settings | None = None, repository=None, identity=None)
             transcription.stop()
             jobs.stop()
 
-    api = FastAPI(title="ScienceTalk Studio", version="0.31.0", description="인증·전사·편집·음성 재생 API", lifespan=lifespan)
+    api = FastAPI(title="ScienceTalk Studio", version="0.32.0", description="인증·전사·편집·음성 재생 API", lifespan=lifespan)
     api.state.settings = settings
     api.state.repo = repo
     api.state.identity = identity
@@ -63,6 +65,7 @@ def create_app(settings: Settings | None = None, repository=None, identity=None)
     api.state.review = ReviewService(transcription)
     api.state.science_catalog = ScienceCatalog(repo)
     api.state.operations = OperationsService(repo, jobs)
+    api.state.retention = RetentionService(repo, jobs, api.state.operations)
     transcription.live.operations = api.state.operations
     api.state.request_limits = RequestLimits(api.state.operations)
 
@@ -80,6 +83,7 @@ def create_app(settings: Settings | None = None, repository=None, identity=None)
     api.include_router(validation_router)
     api.include_router(science_terms_router)
     api.include_router(operations_router)
+    api.include_router(retention_router)
 
     @api.middleware("http")
     async def no_sensitive_cache(request, call_next):
@@ -99,7 +103,7 @@ def create_app(settings: Settings | None = None, repository=None, identity=None)
 
     @api.get("/health")
     def health():
-        return {"status": "ok", "service": "sciencetalk-api", "mode": settings.asr_mode, "auth_mode": settings.auth_mode, "version": "0.31.0"}
+        return {"status": "ok", "service": "sciencetalk-api", "mode": settings.asr_mode, "auth_mode": settings.auth_mode, "version": "0.32.0"}
 
     @api.get("/api/v1/system")
     def system(user: User = Depends(approved_user)):

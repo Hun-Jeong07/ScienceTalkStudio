@@ -3,6 +3,7 @@ import { api } from "../../services/api";
 import type { AppUser } from "../../types";
 import ScienceTermsAdmin from "./ScienceTermsAdmin";
 import OperationsPanel from "./OperationsPanel";
+import RetentionAdmin from "./RetentionAdmin";
 const labels = {
   pending: "승인 대기",
   researcher: "연구자",
@@ -68,6 +69,7 @@ export default function AdminPanel() {
       )}
       <ScienceTermsAdmin />
       <OperationsPanel users={users} />
+      <RetentionAdmin />
       <section className="settings-card user-list">
         {users.map((user) => (
           <div className="user-row" key={user.uid}>
@@ -88,7 +90,9 @@ export default function AdminPanel() {
                     void update(
                       user,
                       event.target.value as
-                        "researcher" | "collaborator" | "pending",
+                        | "researcher"
+                        | "collaborator"
+                        | "pending",
                     )
                   }
                 >

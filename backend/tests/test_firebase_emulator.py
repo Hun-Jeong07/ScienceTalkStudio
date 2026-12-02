@@ -466,6 +466,49 @@ def test_auth_approval_firestore_projects_and_isolation(tmp_path):
     assert policy_restarted.post(f'{runs}/cloudflare',headers=researcher,json={'request_id':str(uuid4()),'consent':'cloudflare_authorized_non_student'}).status_code==429
     assert newest.get(review,headers=researcher).json()==before_terms
     assert newest.get(review+'/history',headers=researcher).json()==before_term_history
+    # Lifecycle policy/request metadata uses SDK transactions; research artifacts remain unchanged.
+    retention_client=TestClient(create_app(settings)); retention_job=f'{jobs}/{jid}'
+    policy_path='/api/v1/retention-policy'; admin_policy='/api/v1/admin/retention-policy'
+    assert retention_client.get(policy_path,headers=researcher).json()['revision']==0
+    assert not retention_client.app.state.repo.db.document('operational_settings/retention').get().exists
+    retention_preview=retention_client.post(retention_job+'/retention/preview',headers=researcher,json={'categories':['original_audio','edit_history']})
+    assert retention_preview.status_code==200,retention_preview.text
+    assert retention_preview.json()['complete'] and not retention_preview.json()['execution_available']
+    assert retention_preview.json()['artifacts']['edit_history']['metadata_records']>0
+    for header in (outsider,admin):assert retention_client.get(retention_job+'/retention',headers=header).status_code==404
+    retention_policy={'request_id':str(uuid4()),'expected_revision':0,'reason':'SDK 합성 보존 설정','policy':{'days':{'original_audio':30,'edit_history':90},'authority':'TEST-ONLY, 실제 연구 정책 아님'}}
+    policy_saved=retention_client.put(admin_policy,headers=admin,json=retention_policy)
+    assert policy_saved.status_code==200,policy_saved.text
+    retention_restarted=TestClient(create_app(settings))
+    assert retention_restarted.put(admin_policy,headers=admin,json=retention_policy).json()==policy_saved.json()
+    assert retention_restarted.get(policy_path,headers=researcher).json()==policy_saved.json()
+    stale_request={'request_id':str(uuid4()),'categories':['edit_history','original_audio'],'preview_token':retention_preview.json()['preview_token'],'reason':'research_complete'}
+    assert retention_restarted.post(retention_job+'/deletion-requests',headers=researcher,json=stale_request).status_code==409
+    fresh_preview=retention_restarted.post(retention_job+'/retention/preview',headers=researcher,json={'categories':['original_audio','edit_history']}).json()
+    lifecycle_body={**stale_request,'request_id':str(uuid4()),'preview_token':fresh_preview['preview_token']}
+    lifecycle=retention_restarted.post(retention_job+'/deletion-requests',headers=researcher,json=lifecycle_body)
+    assert lifecycle.status_code==201,lifecycle.text
+    lifecycle_row=lifecycle.json();lifecycle_admin=retention_job.replace('/api/v1/','/api/v1/admin/')+'/deletion-requests/'+lifecycle_row['id']
+    assert retention_client.post(retention_job+'/deletion-requests',headers=researcher,json=lifecycle_body).json()==lifecycle_row
+    assert retention_client.get('/api/v1/admin/deletion-requests',headers=researcher).status_code==403
+    assert any(item['id']==lifecycle_row['id'] for item in retention_client.get('/api/v1/admin/deletion-requests',headers=admin).json()['items'])
+    hold={'request_id':str(uuid4()),'expected_revision':0,'reason':'SDK 연구 자료 보호','active':True}
+    assert retention_client.put(retention_job+'/retention/hold',headers=researcher,json=hold).status_code==200
+    protected_preview=retention_client.post(lifecycle_admin+'/preview',headers=admin).json()
+    decision_lifecycle={'request_id':str(uuid4()),'expected_revision':1,'action':'approve','reason':'합성 요청 확인','preview_token':protected_preview['preview_token']}
+    assert retention_client.post(lifecycle_admin+'/decision',headers=admin,json=decision_lifecycle).status_code==409
+    assert retention_client.put(retention_job+'/retention/hold',headers=researcher,json={**hold,'request_id':str(uuid4()),'expected_revision':1,'active':False}).status_code==200
+    approval_preview=retention_client.post(lifecycle_admin+'/preview',headers=admin).json()
+    decision_lifecycle['preview_token']=approval_preview['preview_token']
+    approved_lifecycle=retention_client.post(lifecycle_admin+'/decision',headers=admin,json=decision_lifecycle)
+    assert approved_lifecycle.status_code==200,approved_lifecycle.text
+    assert approved_lifecycle.json()['status']=='APPROVED' and not approved_lifecycle.json()['execution_available']
+    assert retention_restarted.post(lifecycle_admin+'/decision',headers=admin,json=decision_lifecycle).json()==approved_lifecycle.json()
+    withdraw_lifecycle={'request_id':str(uuid4()),'expected_revision':2,'action':'withdraw','reason':'SDK 요청 철회'}
+    assert retention_client.post(retention_job+'/deletion-requests/'+lifecycle_row['id']+'/withdraw',headers=researcher,json=withdraw_lifecycle).json()['status']=='WITHDRAWN'
+    assert len(retention_client.get(lifecycle_admin+'/history',headers=admin).json()['items'])==3
+    assert retention_client.get(review,headers=researcher).json()==before_terms
+    assert retention_client.get(review+'/history',headers=researcher).json()==before_term_history
     assert client.get("/api/v1/me",headers={"Authorization":"Bearer mock-admin"}).status_code == 401
     assert client.patch(f"/api/v1/admin/users/{uid}",json={"role":"pending"},headers=admin).status_code == 200
     assert client.get(f"/api/v1/projects/{pid}",headers=researcher).status_code == 403
@@ -495,6 +538,8 @@ def test_auth_approval_firestore_projects_and_isolation(tmp_path):
     assert newest.get(duplicate_review+'/duplicates',headers=researcher).status_code==403
     assert newest.post(duplicate_review+'/duplicates/resolve',headers=researcher,json=decision).status_code==403
     assert newest.post(duplicate_review+'/duplicates/restore',headers=researcher,json=restore_duplicate).status_code==403
+    assert retention_client.get(retention_job+'/retention',headers=researcher).status_code==403
+    assert retention_client.post(retention_job+'/retention/preview',headers=researcher,json={'categories':['original_audio']}).status_code==403
     # Exercise throttling separately from approval assertions; admins have no rate bypass.
     policy=policy_restarted.get(op+'/policy',headers=admin).json()
     limited_policy={**change,'request_id':str(uuid4()),'expected_revision':policy['revision'],'policy':{**policy['policy'],'analysis_per_minute':1}}

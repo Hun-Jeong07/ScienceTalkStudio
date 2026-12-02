@@ -1,4 +1,12 @@
 import type {
+  RetentionPolicy,
+  RetentionState,
+  RetentionPreview,
+  RetentionAudit,
+  RetentionCategory,
+  DeletionRequest,
+} from "../types/retention";
+import type {
   DuplicateReport,
   DuplicateDecision,
   DuplicateRestoration,
@@ -129,6 +137,123 @@ export const api = {
   usagePolicyHistory: (offset = 0) =>
     request<{ items: PolicyEvent[]; next_offset: number | null }>(
       `/api/v1/admin/operations/policy/history?offset=${offset}`,
+    ),
+  retentionPolicy: (signal?: AbortSignal) =>
+    request<RetentionPolicy>("/api/v1/retention-policy", { signal }),
+  saveRetentionPolicy: (data: {
+    request_id: string;
+    expected_revision: number;
+    reason: string;
+    policy: RetentionPolicy["policy"];
+  }) =>
+    request<RetentionPolicy>("/api/v1/admin/retention-policy", {
+      method: "PUT",
+      body: body(data),
+    }),
+  retentionPolicyHistory: (cursor = "") =>
+    request<{ items: RetentionAudit[]; next_cursor: string | null }>(
+      `/api/v1/admin/retention-policy/history?cursor=${encodeURIComponent(cursor)}`,
+    ),
+  retentionState: (
+    job: Pick<AudioJob, "project_id" | "id">,
+    signal?: AbortSignal,
+  ) =>
+    request<RetentionState>(
+      `/api/v1/projects/${encodeURIComponent(job.project_id)}/jobs/${job.id}/retention`,
+      { signal },
+    ),
+  saveRetentionHold: (
+    job: Pick<AudioJob, "project_id" | "id">,
+    data: {
+      request_id: string;
+      expected_revision: number;
+      reason: string;
+      active: boolean;
+    },
+  ) =>
+    request<RetentionState["hold"]>(
+      `/api/v1/projects/${encodeURIComponent(job.project_id)}/jobs/${job.id}/retention/hold`,
+      { method: "PUT", body: body(data) },
+    ),
+  retentionHoldHistory: (
+    job: Pick<AudioJob, "project_id" | "id">,
+    cursor = "",
+  ) =>
+    request<{ items: RetentionAudit[]; next_cursor: string | null }>(
+      `/api/v1/projects/${job.project_id}/jobs/${job.id}/retention/hold/history?cursor=${encodeURIComponent(cursor)}`,
+    ),
+  retentionPreview: (
+    job: Pick<AudioJob, "project_id" | "id">,
+    categories: RetentionCategory[],
+    signal?: AbortSignal,
+  ) =>
+    request<RetentionPreview>(
+      `/api/v1/projects/${encodeURIComponent(job.project_id)}/jobs/${job.id}/retention/preview`,
+      { method: "POST", body: body({ categories }), signal },
+    ),
+  createDeletionRequest: (
+    job: Pick<AudioJob, "project_id" | "id">,
+    data: {
+      request_id: string;
+      preview_token: string;
+      categories: RetentionCategory[];
+      reason: DeletionRequest["reason"];
+      reference: string;
+    },
+  ) =>
+    request<DeletionRequest>(
+      `/api/v1/projects/${encodeURIComponent(job.project_id)}/jobs/${job.id}/deletion-requests`,
+      { method: "POST", body: body(data) },
+    ),
+  deletionRequests: (
+    job: Pick<AudioJob, "project_id" | "id">,
+    cursor = "",
+    signal?: AbortSignal,
+  ) =>
+    request<{ items: DeletionRequest[]; next_cursor: string | null }>(
+      `/api/v1/projects/${encodeURIComponent(job.project_id)}/jobs/${job.id}/deletion-requests?cursor=${encodeURIComponent(cursor)}`,
+      { signal },
+    ),
+  withdrawDeletionRequest: (
+    row: DeletionRequest,
+    data: {
+      request_id: string;
+      expected_revision: number;
+      reason: string;
+      action: "withdraw";
+    },
+  ) =>
+    request<DeletionRequest>(
+      `/api/v1/projects/${row.project_id}/jobs/${row.job_id}/deletion-requests/${row.id}/withdraw`,
+      { method: "POST", body: body(data) },
+    ),
+  deletionHistory: (row: DeletionRequest, admin = false) =>
+    request<{ items: RetentionAudit[]; truncated: boolean }>(
+      `/api/v1/${admin ? "admin/" : ""}projects/${row.project_id}/jobs/${row.job_id}/deletion-requests/${row.id}/history`,
+    ),
+  adminDeletionRequests: (cursor = "", signal?: AbortSignal) =>
+    request<{ items: DeletionRequest[]; next_cursor: string | null }>(
+      `/api/v1/admin/deletion-requests?cursor=${encodeURIComponent(cursor)}`,
+      { signal },
+    ),
+  adminDeletionPreview: (row: DeletionRequest, signal?: AbortSignal) =>
+    request<RetentionPreview>(
+      `/api/v1/admin/projects/${row.project_id}/jobs/${row.job_id}/deletion-requests/${row.id}/preview`,
+      { method: "POST", signal },
+    ),
+  decideDeletionRequest: (
+    row: DeletionRequest,
+    data: {
+      request_id: string;
+      expected_revision: number;
+      reason: string;
+      action: "approve" | "reject";
+      preview_token: string | null;
+    },
+  ) =>
+    request<DeletionRequest>(
+      `/api/v1/admin/projects/${row.project_id}/jobs/${row.job_id}/deletion-requests/${row.id}/decision`,
+      { method: "POST", body: body(data) },
     ),
   cloudflareEstimate: (
     job: Pick<AudioJob, "project_id" | "id">,

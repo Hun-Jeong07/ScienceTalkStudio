@@ -206,3 +206,13 @@ test("초대 해제와 승인 철회는 기존 세션에도 즉시 적용된다"
     ),
   );
 });
+
+test("보존 정책·보호·삭제 요청과 이력은 브라우저에서 직접 접근하지 못한다",async()=>{
+  const paths=[["operational_settings","retention"],["operational_settings","retention","events","e1"],
+    ["projects","p1","jobs","job1","retention","control"],["projects","p1","jobs","job1","deletion_requests","r1"],
+    ["projects","p1","jobs","job1","deletion_requests","r1","events","e1"]];
+  for(const uid of ["owner","member","admin","pending"]){
+    const db=env.authenticatedContext(uid).firestore();
+    for(const parts of paths){await assertFails(getDoc(doc(db,...parts)));await assertFails(setDoc(doc(db,...parts),{status:"APPROVED"}))}
+  }
+});

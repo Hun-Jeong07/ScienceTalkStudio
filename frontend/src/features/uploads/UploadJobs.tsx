@@ -6,6 +6,7 @@ import type { AudioJob, Project, ReviewContext } from "../../types";
 import TranscriptionPanel from "./TranscriptionPanel";
 import AudioMetadata from "../../components/AudioMetadata";
 import SpeechAnalysisPanel from "./SpeechAnalysisPanel";
+import RetentionPanel from "./RetentionPanel";
 
 const labels: Record<AudioJob["status"], string> = {
   UPLOADING: "업로드 대기",
@@ -396,6 +397,9 @@ export default function UploadJobs({
                   participant_count: job.participant_count,
                 }}
               />
+            )}
+            {job.owner_uid === uid && (
+              <RetentionPanel key={`retention:${job.id}`} job={job} />
             )}
             {job.status === "UPLOADING" && (
               <>
