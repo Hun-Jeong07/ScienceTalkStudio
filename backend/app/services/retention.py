@@ -163,6 +163,7 @@ class RetentionService:
         for row in runs:
             stats['reviewed_transcript']['metadata_records']+=len(row['segments'])
             stats['edit_history']['metadata_records']+=len(row['edits'])+bool(row['structure'])
+            stats['edit_history']['metadata_records']+=len(row.get('study_sessions',[]))+len(row.get('study_events',[]))
         snapshots={sid:value for row in runs for sid,value in row.get('snapshots',[])}
         try:
             snapshot_folder=folder/'snapshots'
@@ -194,6 +195,7 @@ class RetentionService:
             source='segments' if kind=='reviewed_transcript' else 'edits'
             anchors[kind]=max((v.get('updated_at') or v.get('created_at') or '' for r in runs for _,v in r[source]),default='') or None
             anchors[kind]=max([anchors[kind] or '', *(v.get('captured_at') or '' for v in snapshots.values() if v.get('state')=='READY')]) or None
+            if kind=='edit_history': anchors[kind]=max([anchors[kind] or '',*(v.get('updated_at') or v.get('created_at') or '' for r in runs for key in ('study_sessions','study_events') for _,v in r.get(key,[]))]) or None
         temporary_times=[stamp for _,_,stamp,kind in files if kind=='temporary_audio']
         if temporary_times: anchors['temporary_audio']=datetime.fromtimestamp(max(temporary_times)/1_000_000_000,timezone.utc).isoformat()
         for kind,item in stats.items():
@@ -209,6 +211,9 @@ class RetentionService:
                 or any(r['run'].get('status') not in {'QUEUED','RUNNING','SUCCEEDED','PARTIAL','FAILED','CANCELLED'}
                        or type(r['run'].get('revision')) is not int or r['run']['revision']<1 for r in runs)): complete=False
         active=job['status'] in {'UPLOADING','VALIDATING'} or any(r['run']['status'] in {'QUEUED','RUNNING'} for r in runs) or any(v.get('state')=='PREPARING' for v in snapshots.values())
+        sessions=[v for r in runs for _,v in r.get('study_sessions',[])]
+        if any(v.get('state') not in {'RUNNING','PAUSED','COMPLETED','EXCLUDED'} or type(v.get('revision')) is not int or v['revision']<1 for v in sessions):complete=False
+        active=active or any(v.get('state')=='RUNNING' for v in sessions)
         revision={'policy':policy['revision'],'hold':hold['revision'],'job':job['revision']}
         fingerprint=digest({'job_revision':job['revision'],'runs':runs,'files':sorted(files),'revision':revision})
         return {'project_id':pid,'job_id':jid,'categories':list(categories),'artifacts':stats,'complete':complete,'active_work':active,'hold':public(hold),

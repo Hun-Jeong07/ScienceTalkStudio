@@ -48,6 +48,6 @@ class RequestLimits:
         if request.method == 'POST':
             if path.endswith(('/term-statistics', '/science-terms', '/coverage', '/comparison', '/evaluation', '/science-terms/preview', '/speech-analysis', '/retention/preview', '/preview', '/decision', '/deletion-requests', '/snapshots')) or '/snapshots/' in path and path.endswith('/resume'):
                 checks.append(('analysis', uid, limits['analysis_per_minute']))
-            if path.endswith(('/jobs', '/runs', '/runs/cloudflare', '/projects', '/deletion-requests', '/snapshots')):
+            if path.endswith(('/jobs', '/runs', '/runs/cloudflare', '/projects', '/deletion-requests', '/snapshots', '/study-sessions')):
                 checks.append(('create', uid, limits['create_per_minute']))
         self.check(checks)

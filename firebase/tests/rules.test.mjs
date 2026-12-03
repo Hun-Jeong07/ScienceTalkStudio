@@ -226,3 +226,13 @@ test('보존본 메타데이터는 소유자와 관리자도 브라우저 SDK로
     await assertFails(getDocs(collection(db,...path.slice(0,-1))));
   }
 });
+
+test('연구 시간 기록과 자기 활성 포인터도 브라우저 SDK의 직접 접근을 막는다',async()=>{
+  for(const uid of ['owner','member','admin','pending']){
+    const db=env.authenticatedContext(uid).firestore();
+    for(const parts of [['projects','p1','jobs','job1','runs','run1','study_sessions','s1'],
+      ['projects','p1','jobs','job1','runs','run1','study_sessions','s1','events','e1'],['users',uid,'study_state','active']]){
+      await assertFails(getDoc(doc(db,...parts)));await assertFails(setDoc(doc(db,...parts),{active_ms:1}));
+    }
+  }
+});

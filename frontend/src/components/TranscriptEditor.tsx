@@ -19,6 +19,7 @@ import ManualDeletionControl from "./ManualDeletionControl";
 import DeletedUtterancesPanel from "./DeletedUtterancesPanel";
 import TermStatisticsPanel from "./TermStatisticsPanel";
 import SnapshotPanel from "./SnapshotPanel";
+import StudyTimingPanel from "./StudyTimingPanel";
 import type { SnapshotInput } from "../types/snapshots";
 import ReviewSummary from "./ReviewSummary";
 import ScienceTermsPanel from "./ScienceTermsPanel";
@@ -945,6 +946,12 @@ export default function TranscriptEditor({
           ? "Cloudflare 실제 전사 · 단일 제공자 · 연구자 검토 필요"
           : "합성 전사문 · 원본 음성 없음"}
       </p>
+      {context && (
+        <StudyTimingPanel
+          key={`timing-${context.project_id}-${context.job_id}-${context.run_id}`}
+          context={context}
+        />
+      )}
       {context && (
         <SnapshotPanel
           key={`snapshots-${context.project_id}-${context.job_id}-${context.run_id}`}

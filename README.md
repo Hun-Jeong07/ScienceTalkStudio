@@ -4,6 +4,8 @@
 
 ## 기능
 
+- 연구자 수동 검토 시간·일시정지/재개·긴 연결 공백 제외·측정 제외/복원·JSON/CSV ([안내](docs/research-evaluation.md), 효과 측정 완료를 뜻하지 않음)
+
 - 검토 완료본·전체 수정 이력의 불변 보존본, 독립 조회·중단 재개·TXT/CSV/JSON/ZIP 내보내기 ([안내](docs/snapshots.md))
 
 - 자료별 보존 정책·소유자 보존 보호·삭제 영향 미리보기·요청/관리자 검토/철회·불변 이력 ([안내](docs/retention-requests.md), 실제 삭제 미실행)

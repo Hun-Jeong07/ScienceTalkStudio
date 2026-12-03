@@ -462,6 +462,31 @@ def test_auth_approval_firestore_projects_and_isolation(tmp_path):
         assert snapshot_restarted.get(snapshot_base+'/export?format=zip',headers=outsider).status_code==200
     finally:snapshot_offline.rename(snapshot_raw)
     assert snapshot_restarted.get(duplicate_review,headers=researcher).json()==snapshot_source
+    # Manual study timing: confirmed intervals, no changes to source/review text.
+    timing_path=duplicate_review.removesuffix('/transcript')+'/study-sessions';timing_clock=[1800000000.0]
+    snapshot_restarted.app.state.study.clock=lambda:timing_clock[0]
+    assert snapshot_restarted.get(timing_path,headers=researcher).json()['items']==[]
+    timing_body={'request_id':str(uuid4()),'condition':'assisted_review'}
+    measured=snapshot_restarted.post(timing_path,headers=researcher,json=timing_body)
+    assert measured.status_code==201,measured.text
+    timing_row=measured.json();timing_sid=timing_row['id']
+    assert snapshot_restarted.post(timing_path,headers=researcher,json=timing_body).json()==timing_row
+    assert snapshot_restarted.post(timing_path,headers=outsider,json=timing_body).status_code==404
+    assert snapshot_restarted.get(timing_path,headers=admin).status_code==404
+    assert snapshot_restarted.get(timing_path,headers=outsider).json()['can_manage'] is False
+    for action,advance in [('heartbeat',30),('pause',15),('resume',300),('finish',20)]:
+        timing_clock[0]+=advance
+        changed_timing=snapshot_restarted.post(timing_path+'/'+timing_sid,headers=researcher,json={'request_id':str(uuid4()),'expected_revision':timing_row['revision'],'action':action})
+        assert changed_timing.status_code==200,changed_timing.text
+        timing_row=changed_timing.json()
+    assert timing_row['active_ms']==65000 and timing_row['state']=='COMPLETED'
+    timing_restarted=TestClient(create_app(settings));timing_restarted.app.state.study.clock=lambda:timing_clock[0]
+    assert timing_restarted.get(timing_path,headers=researcher).json()['items'][0]==timing_row
+    timing_history=timing_restarted.get(timing_path+'/'+timing_sid+'/history',headers=outsider).json()['items']
+    assert [e['after_revision'] for e in timing_history]==[1,2,3,4,5]
+    assert sum(e['credited_ms'] for e in timing_history)==65000
+    assert snapshot_restarted.get(duplicate_review,headers=researcher).json()==snapshot_source
+    assert snapshot_restarted.get(snapshot_base,headers=researcher).json()==frozen
     # Operations expose only bounded metadata, with SDK policy audit/replay and no transcript bypass.
     from datetime import datetime, timezone
     op='/api/v1/admin/operations'
@@ -569,6 +594,8 @@ def test_auth_approval_firestore_projects_and_isolation(tmp_path):
     assert retention_client.post(retention_job+'/retention/preview',headers=researcher,json={'categories':['original_audio']}).status_code==403
     assert snapshot_restarted.get(snapshot_base,headers=researcher).status_code==403
     assert snapshot_restarted.get(snapshot_base+'/export?format=zip',headers=researcher).status_code==403
+    assert timing_restarted.get(timing_path,headers=researcher).status_code==403
+    assert timing_restarted.post(timing_path,headers=researcher,json=timing_body).status_code==403
     # Exercise throttling separately from approval assertions; admins have no rate bypass.
     policy=policy_restarted.get(op+'/policy',headers=admin).json()
     limited_policy={**change,'request_id':str(uuid4()),'expected_revision':policy['revision'],'policy':{**policy['policy'],'analysis_per_minute':1}}

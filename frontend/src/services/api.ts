@@ -37,6 +37,14 @@ import type {
 } from "../types";
 import { getToken } from "./auth-token";
 import type {
+  StudyCondition,
+  TimingSession,
+  TimingPage,
+  TimingCommand,
+  TimingHistory,
+  TimingActive,
+} from "../types/study-timing";
+import type {
   SnapshotInput,
   SnapshotPage,
   SnapshotRow,
@@ -112,6 +120,8 @@ const reviewPath = (run: ReviewContext) =>
   `/api/v1/projects/${encodeURIComponent(run.project_id)}/jobs/${encodeURIComponent(run.job_id)}/runs/${encodeURIComponent(run.run_id)}/transcript`;
 const snapshotsPath = (run: ReviewContext) =>
   reviewPath(run).replace(/\/transcript$/, "/snapshots");
+const timingPath = (run: ReviewContext) =>
+  reviewPath(run).replace(/\/transcript$/, "/study-sessions");
 async function downloadFile(
   path: string,
   filename: string,
@@ -130,6 +140,48 @@ async function downloadFile(
   return { url, filename };
 }
 export const api = {
+  studyTimings: (run: ReviewContext, cursor = "", signal?: AbortSignal) =>
+    request<TimingPage>(
+      `${timingPath(run)}?cursor=${encodeURIComponent(cursor)}`,
+      { signal },
+    ),
+  startTiming: (
+    run: ReviewContext,
+    input: { request_id: string; condition: StudyCondition },
+  ) =>
+    request<TimingSession>(timingPath(run), {
+      method: "POST",
+      body: body(input),
+    }),
+  changeTiming: (run: ReviewContext, id: string, input: TimingCommand) =>
+    request<TimingSession>(`${timingPath(run)}/${encodeURIComponent(id)}`, {
+      method: "POST",
+      body: body(input),
+    }),
+  timingHistory: (
+    run: ReviewContext,
+    id: string,
+    cursor = "",
+    signal?: AbortSignal,
+  ) =>
+    request<TimingHistory>(
+      `${timingPath(run)}/${encodeURIComponent(id)}/history?cursor=${encodeURIComponent(cursor)}`,
+      { signal },
+    ),
+  ownTiming: () =>
+    request<{ active: TimingActive | null }>("/api/v1/study-active"),
+  pauseOwnTiming: (input: {
+    request_id: string;
+    expected_revision: number;
+    project_id: string;
+    job_id: string;
+    run_id: string;
+    session_id: string;
+  }) =>
+    request<TimingActive>("/api/v1/study-active/pause", {
+      method: "POST",
+      body: body(input),
+    }),
   snapshots: (run: ReviewContext, cursor = "", signal?: AbortSignal) =>
     request<SnapshotPage>(
       `${snapshotsPath(run)}?cursor=${encodeURIComponent(cursor)}`,
