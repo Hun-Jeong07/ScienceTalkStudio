@@ -140,11 +140,33 @@ export default function StudyTimingPanel({
   function load(more = false) {
     setArmed(false);
     void task.run(
-      (signal) =>
-        api.studyTimings(context, more ? page?.next_cursor || "" : "", signal),
+      async (signal): Promise<TimingPage> => {
+        try {
+          return await api.studyTimings(
+            context,
+            more ? page?.next_cursor || "" : "",
+            signal,
+          );
+        } catch (error) {
+          if (signal.aborted) throw error;
+          const own = await api.ownTiming(signal);
+          if (!own.active) throw error;
+          return {
+            items: [],
+            next_cursor: null,
+            can_measure: false,
+            can_manage: false,
+            available_conditions: [],
+            own_active: own.active,
+            heartbeat_seconds: 30,
+            maximum_gap_seconds: 90,
+            access_limited: true,
+          };
+        }
+      },
       (next) => {
         setPage((old) =>
-          more && old
+          more && old && !next.access_limited
             ? {
                 ...next,
                 items: [
@@ -248,6 +270,12 @@ export default function StudyTimingPanel({
         </p>
       )}
       {task.busy && <p role="status">측정 기록 처리 중…</p>}
+      {page?.access_limited && (
+        <p role="status">
+          이 녹음의 기록은 조회할 수 없습니다. 진행 중인 내 측정만 멈출 수
+          있습니다.
+        </p>
+      )}
       {active && !same(active, context) && (
         <div>
           <p>다른 녹음에서 진행 중인 측정이 있습니다.</p>
@@ -277,7 +305,7 @@ export default function StudyTimingPanel({
             {!armed && (
               <button
                 className="button secondary"
-                disabled={task.busy}
+                disabled={task.busy || !page?.can_manage}
                 onClick={() => change(current, "heartbeat")}
               >
                 측정 상태 확인·이어가기
@@ -286,13 +314,15 @@ export default function StudyTimingPanel({
             <button
               className="button secondary"
               disabled={task.busy}
-              onClick={() => change(current, "pause")}
+              onClick={() =>
+                page?.can_manage ? change(current, "pause") : pauseOwn(current)
+              }
             >
               측정 일시정지
             </button>
             <button
               className="button secondary"
-              disabled={task.busy}
+              disabled={task.busy || !page?.can_manage}
               onClick={() => change(current, "finish")}
             >
               측정 종료
@@ -339,7 +369,9 @@ export default function StudyTimingPanel({
           </button>
         </div>
       )}
-      {page && page.items.length === 0 && <p>저장된 측정이 없습니다.</p>}
+      {page && !page.access_limited && page.items.length === 0 && (
+        <p>저장된 측정이 없습니다.</p>
+      )}
       {page && (
         <>
           <div className="button-row">

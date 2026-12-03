@@ -17,6 +17,7 @@ import { timingCSV, timingJSON } from "../services/study-timing-export";
 vi.mock("../services/api", () => ({
   api: {
     studyTimings: vi.fn(),
+    ownTiming: vi.fn(),
     startTiming: vi.fn(),
     changeTiming: vi.fn(),
     pauseOwnTiming: vi.fn(),
@@ -260,4 +261,66 @@ it("읽기 공유는 측정을 바꾸지 않고 내보내기는 불러온 범위
   expect(csv).toContain("'=SUM(1,1)");
   expect(csv).toContain('""따옴표""');
   expect(JSON.stringify(row)).toBe(before);
+});
+
+it("생성 권한이 낮아져도 현재 녹음의 자기 측정은 안전한 정리 경로로 멈춘다", async () => {
+  vi.mocked(api.studyTimings).mockResolvedValue({
+    ...page,
+    can_manage: false,
+    can_measure: false,
+    items: [row],
+    own_active: row,
+  });
+  vi.mocked(api.pauseOwnTiming).mockResolvedValue({
+    ...row,
+    state: "PAUSED",
+    revision: 2,
+  });
+  render(<StudyTimingPanel context={context} />);
+  fireEvent.click(screen.getByText("검토 시간 기록"));
+  fireEvent.click(screen.getByRole("button", { name: "측정 기록 불러오기" }));
+  await screen.findByRole("region", { name: "현재 시간 측정" });
+  expect(
+    screen.getByRole("button", { name: "측정 상태 확인·이어가기" }),
+  ).toBeDisabled();
+  expect(screen.getByRole("button", { name: "측정 종료" })).toBeDisabled();
+  fireEvent.click(screen.getByRole("button", { name: "측정 일시정지" }));
+  await waitFor(() =>
+    expect(screen.queryByRole("region", { name: "현재 시간 측정" })).toBeNull(),
+  );
+  expect(api.pauseOwnTiming).toHaveBeenCalledWith(
+    expect.objectContaining({
+      session_id: row.id,
+      run_id: context.run_id,
+      expected_revision: 1,
+    }),
+  );
+  expect(api.changeTiming).not.toHaveBeenCalled();
+});
+
+it("프로젝트 목록 접근을 잃어도 원문 참조 없는 자기 진행 정보로 측정을 멈춘다", async () => {
+  vi.mocked(api.studyTimings).mockRejectedValue(
+    new Error("프로젝트 접근 없음"),
+  );
+  const { reference, owner_name, last_reason, ...safe } = row;
+  vi.mocked(api.ownTiming).mockResolvedValue({ active: safe });
+  vi.mocked(api.pauseOwnTiming).mockResolvedValue({
+    ...safe,
+    state: "PAUSED",
+    revision: 2,
+  });
+  render(<StudyTimingPanel context={context} />);
+  fireEvent.click(screen.getByText("검토 시간 기록"));
+  fireEvent.click(screen.getByRole("button", { name: "측정 기록 불러오기" }));
+  await screen.findByText(
+    "이 녹음의 기록은 조회할 수 없습니다. 진행 중인 내 측정만 멈출 수 있습니다.",
+  );
+  expect(api.ownTiming).toHaveBeenCalledWith(expect.any(AbortSignal));
+  expect(screen.queryByRole("button", { name: "시간 측정 시작" })).toBeNull();
+  expect(screen.queryByText("저장된 측정이 없습니다.")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "측정 일시정지" }));
+  await waitFor(() =>
+    expect(screen.queryByRole("region", { name: "현재 시간 측정" })).toBeNull(),
+  );
+  expect(api.changeTiming).not.toHaveBeenCalled();
 });

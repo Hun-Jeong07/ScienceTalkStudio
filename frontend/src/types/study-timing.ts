@@ -48,6 +48,7 @@ export interface TimingPage {
   own_active: TimingActive | null;
   heartbeat_seconds: number;
   maximum_gap_seconds: number;
+  access_limited?: boolean;
 }
 export interface TimingCommand {
   request_id: string;

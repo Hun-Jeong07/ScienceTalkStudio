@@ -168,8 +168,10 @@ export const api = {
       `${timingPath(run)}/${encodeURIComponent(id)}/history?cursor=${encodeURIComponent(cursor)}`,
       { signal },
     ),
-  ownTiming: () =>
-    request<{ active: TimingActive | null }>("/api/v1/study-active"),
+  ownTiming: (signal?: AbortSignal) =>
+    request<{ active: TimingActive | null }>("/api/v1/study-active", {
+      signal,
+    }),
   pauseOwnTiming: (input: {
     request_id: string;
     expected_revision: number;
