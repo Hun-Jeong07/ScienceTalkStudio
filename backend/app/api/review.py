@@ -116,6 +116,23 @@ class SplitInput(DeleteInput):
     split_ms: int | None = Field(default=None, ge=0, strict=True)
 
 
+class SpeakerRenameInput(StrictModel):
+    request_id: UUID
+    from_speaker: str = Field(min_length=1, max_length=30)
+    to_speaker: str = Field(min_length=1, max_length=30)
+    segment_revisions: dict[
+        Annotated[str, Field(min_length=1, max_length=150, pattern=r"^[A-Za-z0-9:_-]+$")],
+        Annotated[int, Field(ge=1, strict=True)],
+    ] = Field(min_length=1, max_length=200)
+
+    @field_validator("from_speaker", "to_speaker")
+    @classmethod
+    def speaker_not_blank(cls, value):
+        if not value.strip():
+            raise ValueError("화자 이름을 입력하세요.")
+        return value.strip()
+
+
 class UndoInput(StructureInput):
     target_event_id: UUID
 
@@ -152,6 +169,11 @@ def detail(project_id: str, job_id: UUID, run_id: UUID, request: Request, user: 
 @router.patch("/segments/{segment_id}")
 def save(project_id: str, job_id: UUID, run_id: UUID, segment_id: str, payload: ReviewEdit, request: Request, user: User = Depends(approved_user)):
     return request.app.state.review.save(project_id, str(job_id), str(run_id), segment_id, payload, user)
+
+
+@router.post("/speakers/rename")
+def rename_speaker(project_id: str, job_id: UUID, run_id: UUID, payload: SpeakerRenameInput, request: Request, user: User = Depends(approved_user)):
+    return request.app.state.review.rename_speaker(project_id, str(job_id), str(run_id), payload, user)
 
 
 @router.get("/history")

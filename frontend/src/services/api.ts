@@ -581,6 +581,19 @@ export const api = {
       `${reviewPath(run)}/segments/${encodeURIComponent(segmentId)}`,
       { method: "PATCH", body: body({ ...draft, request_id: requestId }) },
     ),
+  renameRunSpeaker: (
+    run: ReviewContext,
+    data: {
+      request_id: string;
+      from_speaker: string;
+      to_speaker: string;
+      segment_revisions: Record<string, number>;
+    },
+  ) =>
+    request<Transcript>(`${reviewPath(run)}/speakers/rename`, {
+      method: "POST",
+      body: body(data),
+    }),
   runHistory: (run: ReviewContext, offset = 0) =>
     request<{ items: ReviewEvent[]; next_offset: number | null }>(
       `${reviewPath(run)}/history?offset=${offset}`,

@@ -43,6 +43,8 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
+      - name: Build focused Firebase production UI
+        run: VITE_AUTH_MODE=firebase npm run build -- --outDir dist-firebase
       - name: Build PC-only screen
         run: VITE_LOCAL_ASR=true npm run build -- --outDir ../backend/.local/pc-asr-web
       - name: Build and verify isolated public demo

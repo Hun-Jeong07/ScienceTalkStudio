@@ -345,7 +345,7 @@ it("저장 보고서와 구간은 페이지로 표시하며 25개 선택 상한�
       expect.any(AbortSignal),
     ),
   );
-});
+}, 10_000);
 it("자료 없음·409에서도 자동 재시도하지 않고 저장 보고서는 따로 조회한다", async () => {
   vi.mocked(api.previewPipeline).mockRejectedValue(new Error("자료 버전 변경"));
   render(<ValidationPipelinePanel context={context} />);

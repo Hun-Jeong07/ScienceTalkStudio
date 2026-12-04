@@ -1,5 +1,11 @@
 # ScienceTalk Studio
 
+## 정식 서비스 핵심 경로
+
+Firebase 운영 화면은 **음성 업로드 → 3개 ASR 독립 전사 → 발화별 합의 표시 → 구간 듣기·후보 선택·직접 수정 → 화자 일괄 이름 변경 → Enter 발화 분할 → 저장·다운로드**에 집중합니다. 과거의 연구 보조 패널과 모의 실행 도구는 개발·회귀 검증 모드에만 남고 정식 화면에는 나타나지 않습니다.
+
+최종 배포 경계는 Vercel 프런트엔드, Cloud Run Python API, Firebase Auth/Firestore, 비공개 GCS, Cloud Tasks, Secret Manager입니다. 현재 Cloud Run 저장 계층의 남은 차단선은 [정식 서비스 전환 설계](docs/production-architecture.md)에 명시했습니다.
+
 **공개 합성 체험:** [sciencetalk-studio.web.app](https://sciencetalk-studio.web.app/) · [체험 범위와 재배포](docs/public-demo.md). 다른 사람도 접속해 합성 전사문을 수정·저장·내보낼 수 있습니다. 실제 녹음 업로드와 별개입니다.
 
 **PC 전용 전사:** 외부 전송 없이 녹음을 처리하려면 [로컬 전사 실행 안내](docs/pc-local-asr.md)를 사용하세요. 준비 후 [localhost:5180](http://localhost:5180)에서 직접 시작합니다. 이 모드는 Firebase·외부 ASR·VM에 연결하지 않습니다.

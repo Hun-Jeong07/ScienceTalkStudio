@@ -1942,6 +1942,52 @@
         "title": "SnapshotInput",
         "type": "object"
       },
+      "SpeakerRenameInput": {
+        "additionalProperties": false,
+        "properties": {
+          "from_speaker": {
+            "maxLength": 30,
+            "minLength": 1,
+            "title": "From Speaker",
+            "type": "string"
+          },
+          "request_id": {
+            "format": "uuid",
+            "title": "Request Id",
+            "type": "string"
+          },
+          "segment_revisions": {
+            "maxProperties": 200,
+            "minProperties": 1,
+            "patternProperties": {
+              "^[A-Za-z0-9:_-]+$": {
+                "minimum": 1.0,
+                "type": "integer"
+              }
+            },
+            "propertyNames": {
+              "maxLength": 150,
+              "minLength": 1
+            },
+            "title": "Segment Revisions",
+            "type": "object"
+          },
+          "to_speaker": {
+            "maxLength": 30,
+            "minLength": 1,
+            "title": "To Speaker",
+            "type": "string"
+          }
+        },
+        "required": [
+          "request_id",
+          "from_speaker",
+          "to_speaker",
+          "segment_revisions"
+        ],
+        "title": "SpeakerRenameInput",
+        "type": "object"
+      },
       "SpeechInput": {
         "additionalProperties": false,
         "properties": {
@@ -8872,6 +8918,81 @@
           }
         ],
         "summary": "Save",
+        "tags": [
+          "review"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/jobs/{job_id}/runs/{run_id}/transcript/speakers/rename": {
+      "post": {
+        "operationId": "rename_speaker_api_v1_projects__project_id__jobs__job_id__runs__run_id__transcript_speakers_rename_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Job Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SpeakerRenameInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "입력 형식 오류 · 제출 값과 내부 오류는 반환하지 않음"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Rename Speaker",
         "tags": [
           "review"
         ]

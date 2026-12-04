@@ -105,7 +105,7 @@ function Workspace() {
       const [p, s, t] = await Promise.all([
         api.projects(archived),
         api.system(),
-        reviewContext ? Promise.resolve(null) : api.transcript(),
+        auth.mode !== "firebase" && !reviewContext ? api.transcript() : Promise.resolve(null),
       ]);
       setProjects(p.items);
       setTotal(p.total);
@@ -123,8 +123,8 @@ function Workspace() {
   const nav: { id: Page; label: string; icon: typeof AudioLines }[] = [
     { id: "projects", label: "프로젝트", icon: LayoutDashboard },
     { id: "uploads", label: "음성·작업", icon: Upload },
-    { id: "review", label: "전사 검토", icon: AudioLines },
-    { id: "system", label: "연결 상태", icon: Settings2 },
+    ...(reviewContext || auth.mode !== "firebase" ? [{ id: "review" as const, label: "전사 검토", icon: AudioLines }] : []),
+    ...(auth.mode !== "firebase" ? [{ id: "system" as const, label: "연결 상태", icon: Settings2 }] : []),
   ];
   useEffect(() => {
     if (page !== "uploads" && window.location.hash.startsWith("#uploads"))
@@ -191,13 +191,9 @@ function Workspace() {
           </nav>
         )}
         <div className="sidebar-bottom">
-          {approved && (
-            <button
-              className={`nav-item ${page === "guide" ? "active" : ""}`}
-              onClick={() => setPage("guide")}
-            >
-              <CircleHelp size={19} />
-              도움말
+          {approved && auth.mode !== "firebase" && (
+            <button className={`nav-item ${page === "guide" ? "active" : ""}`} onClick={() => setPage("guide")}>
+              <CircleHelp size={19} /> 도움말
             </button>
           )}
           <div className="profile">
@@ -386,68 +382,34 @@ function Workspace() {
                       더 보기
                     </button>
                   )}
-                  <WorkDashboard
-                    key={`${user.uid}-${archived}`}
-                    archived={archived}
-                    onOpenReview={openReview}
-                    onOpenJobs={(project, job, run) => {
-                      void api
-                        .project(project)
-                        .then((target) => {
+                  {auth.mode !== "firebase" && (
+                    <WorkDashboard
+                      key={`${user.uid}-${archived}`}
+                      archived={archived}
+                      onOpenReview={openReview}
+                      onOpenJobs={(project, job, run) => {
+                        void api.project(project).then((target) => {
                           if (target.archived !== archived)
-                            throw new Error(
-                              "프로젝트 보관 상태가 바뀌었습니다. 목록을 새로고침하세요.",
-                            );
-                          setProjects((previous) => [
-                            target,
-                            ...previous.filter((p) => p.id !== target.id),
-                          ]);
-                          window.history.replaceState(
-                            null,
-                            "",
-                            `#uploads?${new URLSearchParams({ project, job, ...(run ? { run } : {}) })}`,
-                          );
+                            throw new Error("프로젝트 보관 상태가 바뀌었습니다. 목록을 새로고침하세요.");
+                          setProjects((previous) => [target, ...previous.filter((item) => item.id !== target.id)]);
+                          window.history.replaceState(null, "", `#uploads?${new URLSearchParams({ project, job, ...(run ? { run } : {}) })}`);
                           setPage("uploads");
-                        })
-                        .catch((e) =>
-                          setError(
-                            e instanceof Error
-                              ? e.message
-                              : "작업을 열 수 없습니다.",
-                          ),
-                        );
-                    }}
-                  />
-                  <section className="sample-shortcut">
-                    <span className="stat-icon mint">
-                      <AudioLines size={21} />
-                    </span>
-                    <div>
-                      <strong>샘플 전사문</strong>
-                      <span>
-                        합성 발화 {transcript?.segments.length || 0}개
-                      </span>
-                    </div>
-                    <button
-                      className="button secondary"
-                      disabled={loading}
-                      onClick={() => {
+                        }).catch((cause) => setError(cause instanceof Error ? cause.message : "작업을 열 수 없습니다."));
+                      }}
+                    />
+                  )}
+                  {auth.mode !== "firebase" && (
+                    <section className="sample-shortcut">
+                      <span className="stat-icon mint"><AudioLines size={21} /></span>
+                      <div><strong>샘플 전사문</strong><span>합성 발화 {transcript?.segments.length || 0}개</span></div>
+                      <button className="button secondary" disabled={loading} onClick={() => {
                         setReviewContext(null);
                         window.history.replaceState(null, "", "#");
                         if (transcript) setPage("review");
-                        else
-                          void api
-                            .transcript()
-                            .then((data) => {
-                              setTranscript(data);
-                              setPage("review");
-                            })
-                            .catch((e) => setError(e.message));
-                      }}
-                    >
-                      검토하기
-                    </button>
-                  </section>
+                        else void api.transcript().then((data) => { setTranscript(data); setPage("review"); }).catch((cause) => setError(cause.message));
+                      }}>검토하기</button>
+                    </section>
+                  )}
                 </>
               )}
               {page === "uploads" && (
@@ -477,18 +439,15 @@ function Workspace() {
                     전사 링크를 확인하세요.
                   </p>
                 )}
-              {page === "review" &&
-                !reviewContext &&
-                !window.location.hash.startsWith("#review?") &&
-                transcript && (
-                  <TranscriptEditor
-                    key={`${auth.mode}-${user.uid}`}
-                    draftScope={`${auth.mode}-${user.uid}`}
-                    transcript={transcript}
-                    setTranscript={setTranscript}
-                    onClose={() => setPage("projects")}
-                  />
-                )}
+              {page === "review" && !reviewContext && !window.location.hash.startsWith("#review?") && transcript && auth.mode !== "firebase" && (
+                <TranscriptEditor
+                  key={`${auth.mode}-${user.uid}`}
+                  draftScope={`${auth.mode}-${user.uid}`}
+                  transcript={transcript}
+                  setTranscript={setTranscript}
+                  onClose={() => setPage("projects")}
+                />
+              )}
               {page === "system" && (
                 <>
                   <div className="page-heading">

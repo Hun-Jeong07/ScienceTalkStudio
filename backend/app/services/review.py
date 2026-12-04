@@ -1,10 +1,13 @@
 import hashlib
 import json
+from collections import Counter
 
 from fastapi import HTTPException
 
-from app.providers.contracts import ProviderTranscript
+from app.providers.contracts import PROVIDERS, ProviderTranscript
 from app.repositories.review import ReviewRepository
+from app.schemas.models import CanonicalSegment
+from app.services.validation import analyze_run
 from app.services.review_undo import undo_state, redo_state
 from app.services.review_metrics import review_metrics
 
@@ -29,12 +32,52 @@ class ReviewService:
         canonical = ProviderTranscript.model_validate(result["transcript"])
         if canonical.mode != run["mode"] or canonical.provider != "cloudflare":
             raise HTTPException(409, "전사 제공자 또는 실행 방식이 다릅니다.")
+        succeeded = [key for key, state in run["providers"].items() if state["status"] == "SUCCEEDED"]
+        if run["mode"] == "live" and len(succeeded) == 3:
+            report = analyze_run(self.transcription, project_id, job_id, run_id, user, ())
+            segments = [self.consensus_segment(row) for row in report["segments"]]
+            canonical = ProviderTranscript(
+                provider="consensus",
+                model="three-asr-consensus-v1",
+                mode=run["mode"],
+                language="ko",
+                text="\n".join(segment["text"] for segment in segments),
+                segments=[CanonicalSegment(
+                    id=segment["id"], start_ms=segment["start_ms"], end_ms=segment["end_ms"],
+                    text=segment["text"], speaker_id=segment["speaker"],
+                    timestamp_source=segment["timestamp_source"],
+                ) for segment in segments],
+            )
+            return project, job, run, canonical, segments
         segments = [{"id": s.id, "start_ms": s.start_ms, "end_ms": s.end_ms, "timestamp_source": s.timestamp_source,
                      "speaker": "화자 미지정", "original_text": s.text, "text": s.text,
                      "candidates": [{"provider": "Cloudflare Whisper", "text": s.text}], "agreement": "SINGLE_PROVIDER",
                      "status": "NEEDS_REVIEW", "revision": 1, "reviewed_by": None, "modified_by": None,
                      "updated_at": None, "reasons": []} for s in canonical.segments]
         return project, job, run, canonical, segments
+
+    @staticmethod
+    def consensus_segment(row):
+        candidates = [
+            {"provider": PROVIDERS.get(candidate["provider"], candidate["provider"]), "text": candidate["text"]}
+            for candidate in row["candidates"]
+        ]
+        selected = (row.get("word_vote") or {}).get("text") or next(
+            (candidate["text"] for candidate in candidates if candidate["text"].strip()), ""
+        )
+        google = next((candidate for candidate in row["candidates"] if candidate["provider"] == "google"), None)
+        labels = [segment.get("speaker_id") for segment in (google or {}).get("segments", [])]
+        labels = [label.strip() for label in labels if isinstance(label, str) and label.strip()]
+        speaker = f"발화자 {Counter(labels).most_common(1)[0][0]}" if labels else "화자 미지정"
+        agreement = row["status"] if row["status"] in {"AGREED", "PARTIAL_AGREEMENT", "DISAGREEMENT"} else "DISAGREEMENT"
+        return {
+            "id": row["id"], "start_ms": row["start_ms"], "end_ms": row["end_ms"],
+            "timestamp_source": "provider" if row["start_ms"] is not None else "unknown",
+            "speaker": speaker, "original_text": selected, "text": selected,
+            "candidates": candidates, "agreement": agreement,
+            "status": "NEEDS_REVIEW", "revision": 1, "reviewed_by": None,
+            "modified_by": None, "updated_at": None, "reasons": row.get("flags", []),
+        }
 
     def get(self, project_id, job_id, run_id, user):
         project, job, run, canonical, segments = self.source(project_id, job_id, run_id, user)
@@ -65,6 +108,32 @@ class ReviewService:
             raise HTTPException(422, "종료 시각이 원본 음성 길이를 넘습니다.")
         fingerprint = hashlib.sha256(json.dumps(payload.model_dump(mode="json", exclude={"request_id"}, exclude_none=True), ensure_ascii=False, sort_keys=True).encode()).hexdigest()
         return self.repo.save(run, base, payload, user, fingerprint)
+
+    def rename_speaker(self, project_id, job_id, run_id, payload, user):
+        _, _, run, _, originals = self.source(project_id, job_id, run_id, user, write=True)
+        request_id = str(payload.request_id)
+        fingerprint = hashlib.sha256(json.dumps(
+            payload.model_dump(mode="json", exclude={"request_id"}), ensure_ascii=False, sort_keys=True
+        ).encode()).hexdigest()
+        previous = self.repo.event(run, request_id)
+        if previous:
+            if (previous.get("operation") != "RENAME_SPEAKER" or previous.get("editor_uid") != user.uid
+                    or previous.get("fingerprint") != fingerprint):
+                raise HTTPException(409, "이미 처리되었거나 다른 화자 변경 요청입니다.")
+            return self.get(project_id, job_id, run_id, user)
+        metadata, saved = self.repo.snapshot(run)
+        active, bases, _ = self.repo.project(run, originals, metadata, saved)
+        targets = [segment for segment in active if segment["speaker"] == payload.from_speaker]
+        expected = {segment["id"]: segment["revision"] for segment in targets}
+        if not targets:
+            raise HTTPException(404, "같은 화자로 표시된 발화를 찾을 수 없습니다.")
+        if expected != payload.segment_revisions:
+            raise HTTPException(409, "화자 발화가 변경되었습니다. 저장본을 다시 불러오세요.")
+        self.repo.rename_speaker(
+            run, bases, targets, payload.from_speaker, payload.to_speaker,
+            request_id, user, fingerprint, metadata.get("revision", 0),
+        )
+        return self.get(project_id, job_id, run_id, user)
 
     def history(self, project_id, job_id, run_id, user, offset=0, limit=20):
         _, _, run, _, _ = self.source(project_id, job_id, run_id, user)

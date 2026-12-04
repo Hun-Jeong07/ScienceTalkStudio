@@ -37,7 +37,7 @@ export interface Segment {
   text: string;
   original_text: string;
   candidates: { provider: string; text: string }[];
-  agreement: "AGREED" | "DISAGREEMENT" | "SINGLE_PROVIDER" | "HUMAN_ADDED";
+  agreement: "AGREED" | "PARTIAL_AGREEMENT" | "DISAGREEMENT" | "SINGLE_PROVIDER" | "HUMAN_ADDED";
   manually_added?: boolean;
   status: "NEEDS_REVIEW" | "REVIEWED" | "UNRESOLVED";
   revision: number;

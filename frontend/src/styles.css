@@ -1888,3 +1888,39 @@ select {
 .validation-pipeline input:not([type="checkbox"]), .validation-pipeline select { max-width: 100%; padding: .4rem; }
 .validation-pipeline th, .validation-pipeline td { padding: .5rem; text-align: left; border-bottom: 1px solid var(--border); }
 .validation-unit { margin: .6rem 0; padding: .8rem 0; border-top: 1px solid var(--border); overflow-wrap: anywhere; }
+
+/* Final review path: one focused transcript workspace. */
+.core-editor { display: grid; gap: 18px; }
+.core-editor-header, .core-toolbar, .speaker-edit, .export-actions {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+}
+.core-editor-header p { margin-top: 6px; color: var(--muted); }
+.core-toolbar { padding: 14px; border: 1px solid var(--border); border-radius: 12px; background: white; }
+.core-toolbar audio { min-width: min(100%, 360px); flex: 1 1 360px; }
+.core-editor-grid { display: grid; grid-template-columns: minmax(320px, 1fr) minmax(340px, .85fr); gap: 18px; align-items: start; }
+.utterance-list { list-style: none; display: grid; gap: 8px; margin: 0; padding: 0; max-height: calc(100vh - 260px); overflow: auto; }
+.utterance-row { width: 100%; display: grid; grid-template-columns: auto auto 1fr; gap: 6px 10px; padding: 13px; border: 1px solid var(--border); border-radius: 10px; background: white; text-align: left; }
+.utterance-row:hover, .utterance-row.selected { border-color: var(--green); background: #f0f7f2; }
+.agreement-badge { padding: 3px 7px; border-radius: 999px; background: #eef1ef; color: #52655c; font-size: .75rem; font-weight: 700; }
+.agreement-badge.agreed { background: #dff3e6; color: #1d6644; }
+.agreement-badge.partial_agreement { background: #fff1c9; color: #765b08; }
+.agreement-badge.disagreement { background: #fde7e3; color: #8b3c32; }
+.utterance-speaker { font-weight: 700; }
+.utterance-time { color: var(--muted); font-size: .8rem; text-align: right; }
+.utterance-text { grid-column: 1 / -1; line-height: 1.55; overflow-wrap: anywhere; }
+.utterance-editor { position: sticky; top: 86px; display: grid; gap: 14px; padding: 18px; border: 1px solid var(--border); border-radius: 12px; background: white; }
+.speaker-name { border: 0; background: #eaf3ed; color: #245f46; padding: 10px 12px; border-radius: 8px; font-weight: 700; text-align: left; }
+.speaker-name small { display: block; margin-top: 3px; color: var(--muted); font-weight: 400; }
+.speaker-edit input { flex: 1 1 170px; padding: 9px; border: 1px solid var(--border); border-radius: 7px; }
+.candidate-list { display: grid; gap: 8px; }
+.candidate { display: grid; gap: 5px; width: 100%; padding: 11px; border: 1px solid var(--border); border-radius: 8px; background: #fff; text-align: left; }
+.candidate.selected { border-color: var(--green); background: #f0f7f2; }
+.candidate span { line-height: 1.45; overflow-wrap: anywhere; }
+.utterance-editor textarea { width: 100%; margin-top: 6px; padding: 10px; border: 1px solid var(--border); border-radius: 8px; line-height: 1.55; }
+.review-check { display: flex; gap: 8px; align-items: center; }
+.success { padding: 10px 12px; border-radius: 8px; background: #e6f3e9; color: #245f46; }
+@media (max-width: 900px) {
+  .core-editor-grid { grid-template-columns: 1fr; }
+  .utterance-list { max-height: none; }
+  .utterance-editor { position: static; }
+}

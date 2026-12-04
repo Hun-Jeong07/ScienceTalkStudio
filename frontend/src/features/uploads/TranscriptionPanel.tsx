@@ -53,7 +53,7 @@ async function visibleRuns(job: AudioJob) {
   return response;
 }
 
-export default function TranscriptionPanel({
+function LegacyTranscriptionPanel({
   job,
   writable,
   cloudflareEnabled = false,
@@ -540,4 +540,111 @@ export default function TranscriptionPanel({
       )}
     </section>
   );
+}
+
+function LiveTranscriptionPanel({
+  job,
+  writable,
+  onOpenReview,
+}: {
+  job: AudioJob;
+  writable: boolean;
+  onOpenReview?: (context: ReviewContext) => void;
+}) {
+  const [runs, setRuns] = useState<TranscriptionRun[]>([]);
+  const [consent, setConsent] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const requestId = useRef("");
+  const run = runs[0];
+  const inProgress = active(run);
+
+  useEffect(() => {
+    let alive = true;
+    const load = () => visibleRuns(job)
+      .then((response) => { if (alive) setRuns(response.items); })
+      .catch((cause) => { if (alive) setError(cause.message); });
+    void load();
+    const timer = window.setInterval(() => {
+      if (!document.hidden && active(runs[0])) void load();
+    }, 3000);
+    return () => { alive = false; window.clearInterval(timer); };
+  }, [job.project_id, job.id, run?.status]);
+
+  async function start() {
+    if (!consent || !writable || busy || inProgress) return;
+    setBusy(true);
+    setError("");
+    if (!requestId.current) requestId.current = crypto.randomUUID();
+    try {
+      const next = await api.createMultiRun(job, requestId.current);
+      setRuns((previous) => [next, ...previous.filter((item) => item.id !== next.id)]);
+      requestId.current = "";
+      setConsent(false);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "전사를 시작하지 못했습니다.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const allSucceeded = !!run && keys.every((key) => run.providers[key].status === "SUCCEEDED");
+  return (
+    <section className="transcription-panel core-transcription">
+      {writable && !inProgress && !allSucceeded && (
+        <>
+          <label className="consent-field">
+            <input type="checkbox" checked={consent} disabled={busy} onChange={(event) => setConsent(event.target.checked)} />
+            이 음성을 Cloudflare·Google·OpenRouter에 전송할 권한과 동의를 확인했습니다.
+          </label>
+          <button className="button primary" disabled={!consent || busy} onClick={() => void start()}>
+            {busy ? "접수 중…" : "3개 ASR 전사 시작"}
+          </button>
+        </>
+      )}
+      {error && <p className="error" role="alert">{error}</p>}
+      {run && (
+        <div className="core-run-status">
+          <strong>{runLabel(run)}</strong>
+          <div className="provider-tabs" aria-label="ASR 진행 상태">
+            {keys.map((key) => (
+              <span key={key} className={`tag ${run.providers[key].status === "SUCCEEDED" ? "green" : ""}`}>
+                {names[key]} · {states[run.providers[key].status]}
+              </span>
+            ))}
+          </div>
+          {inProgress && <p role="status">세 모델이 독립적으로 전사 중입니다. 이 화면에서 상태가 갱신됩니다.</p>}
+          {allSucceeded && onOpenReview && (
+            <button className="button primary" onClick={() => onOpenReview({
+              project_id: job.project_id, job_id: job.id, run_id: run.id,
+            })}>
+              통합 전사 검토
+            </button>
+          )}
+          {writable && inProgress && (
+            <button className="button secondary" disabled={busy || run.cancel_requested} onClick={() => {
+              setBusy(true);
+              void api.cancelRun(run)
+                .then((next) => setRuns((previous) => [next, ...previous.filter((item) => item.id !== next.id)]))
+                .catch((cause) => setError(cause.message))
+                .finally(() => setBusy(false));
+            }}>
+              {run.cancel_requested ? "취소 요청됨" : "전사 취소"}
+            </button>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
+
+export default function TranscriptionPanel(props: {
+  job: AudioJob;
+  writable: boolean;
+  cloudflareEnabled?: boolean;
+  onOpenReview?: (context: ReviewContext) => void;
+}) {
+  return props.cloudflareEnabled && import.meta.env.VITE_AUTH_MODE === "firebase"
+    ? <LiveTranscriptionPanel job={props.job} writable={props.writable} onOpenReview={props.onOpenReview} />
+    : <LegacyTranscriptionPanel {...props} />;
 }

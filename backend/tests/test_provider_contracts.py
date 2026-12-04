@@ -32,6 +32,8 @@ def test_openrouter_stt_not_chat_and_no_invented_timestamps():
         assert body["model"] == "qwen/qwen3-asr-1.7b"
         assert body["input_audio"] == {"data": "YWJj", "format": "wav"}
         assert "messages" not in body and "prompt" not in body
+        assert body["response_format"] == "verbose_json"
+        assert body["timestamp_granularities"] == ["word"]
         assert body["provider"] == {"zdr": True, "data_collection": "deny"}
         return httpx.Response(200, json={"text": TEXT})
     _, result = OpenRouterAdapter(guarded(handler), "test-only-token").transcribe(b"abc")
@@ -79,13 +81,15 @@ def test_google_v2_synchronous_recognize_with_inline_wav():
         assert payload["content"] == "YWJj"
         assert payload["config"]["autoDecodingConfig"] == {}
         assert payload["config"]["languageCodes"] == ["ko-KR"]
+        assert payload["config"]["features"]["diarizationConfig"] == {}
         return httpx.Response(200, json={"results": [{"alternatives": [{
             "transcript": TEXT, "confidence": .9,
-            "words": [{"word": "어", "startOffset": "0.1s", "endOffset": "0.4s"}],
+            "words": [{"word": "어", "startOffset": "0.1s", "endOffset": "0.4s", "speakerLabel": "2"}],
         }]}], "languageCode": "ko-KR"})
     _, result = GoogleRecognizeAdapter(guarded(handler), "test-project", "global", "test-only-token").transcribe(b"abc")
     assert result.text == TEXT and result.language == "ko-KR"
     assert result.segments[0].start_ms == 100 and result.segments[0].end_ms == 400
+    assert result.segments[0].speaker_id == "2"
 
 
 @pytest.mark.parametrize("status,code,uncertain", [(401, "AUTH", False), (429, "RATE_LIMIT", False), (500, "UPSTREAM", True), (400, "REQUEST_REJECTED", False), (302, "REQUEST_REJECTED", False)])

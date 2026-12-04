@@ -31,7 +31,7 @@ def fake(provider, audio):
     if provider == "cloudflare":
         raw = {"success": True, "result": {"text": text, "segments": [{"text": text, "start": 0, "end": 1}]}}
     elif provider == "google":
-        raw = {"results": [{"alternatives": [{"transcript": text, "words": [{"startOffset": "0s", "endOffset": "1s"}]}]}]}
+        raw = {"results": [{"alternatives": [{"transcript": text, "words": [{"startOffset": "0s", "endOffset": "1s", "speakerLabel": "1"}]}]}]}
     else:
         raw = {"text": text, "segments": [{"text": text, "start": 0, "end": 1}]}
     return raw, normalize(provider, "test-model", raw)
@@ -61,6 +61,17 @@ def test_uploaded_audio_runs_three_asrs_and_review_is_editable(setup, monkeypatc
     review_path = f"{path}/{run['id']}/transcript"
     transcript = client.get(review_path, headers=OWNER).json()
     segment = transcript["segments"][0]
+    assert transcript["source"]["provider"] == "consensus"
+    assert len(segment["candidates"]) == 3 and segment["agreement"] == "DISAGREEMENT"
+    assert segment["speaker"] == "발화자 1"
+    rename_payload = {
+        "request_id": str(uuid4()), "from_speaker": "발화자 1", "to_speaker": "교사",
+        "segment_revisions": {item["id"]: item["revision"] for item in transcript["segments"]},
+    }
+    renamed = client.post(review_path + "/speakers/rename", headers=OWNER, json=rename_payload)
+    assert renamed.status_code == 200 and {item["speaker"] for item in renamed.json()["segments"]} == {"교사"}
+    assert client.post(review_path + "/speakers/rename", headers=OWNER, json=rename_payload).json() == renamed.json()
+    segment = renamed.json()["segments"][0]
     edited = client.patch(f"{review_path}/segments/{segment['id']}", headers=OWNER, json={
         "request_id": str(uuid4()), "revision": segment["revision"], "text": "검토자가 수정한 문장",
         "speaker": "교사", "status": "REVIEWED",

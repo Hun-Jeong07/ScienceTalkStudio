@@ -4,10 +4,6 @@ import { bytesToHex } from "@noble/hashes/utils.js";
 import { api } from "../../services/api";
 import type { AudioJob, Project, ReviewContext } from "../../types";
 import TranscriptionPanel from "./TranscriptionPanel";
-import AudioMetadata from "../../components/AudioMetadata";
-import SpeechAnalysisPanel from "./SpeechAnalysisPanel";
-import RetentionPanel from "./RetentionPanel";
-import DemoExperience from "./DemoExperience";
 
 const labels: Record<AudioJob["status"], string> = {
   UPLOADING: "업로드 대기",
@@ -327,17 +323,8 @@ export default function UploadJobs({
           ))}
         </select>
       </label>
-      {writable && onOpenReview && (
-        <DemoExperience
-          key={`${projectId}-${uid}`}
-          projectId={projectId}
-          uid={uid}
-          onJob={replace}
-          onOpenReview={onOpenReview}
-        />
-      )}
       <p className="muted upload-note">
-        음성은 현재 서버에 비공개 저장됩니다. 학생 녹음은 지원하지 않습니다.
+        업로드한 음성은 로그인한 사용자 프로젝트 안에서만 처리됩니다.
       </p>
       {writable && (
         <form
@@ -433,18 +420,6 @@ export default function UploadJobs({
                 ` · ${job.audio.duration_seconds.toFixed(1)}초 · ${job.audio.sample_rate.toLocaleString()} Hz · ${job.audio.channels}채널`}
             </p>
             <small>작업 ID: {job.id}</small>
-            {job.audio && (
-              <AudioMetadata
-                audio={{
-                  ...job.audio,
-                  size_bytes: job.size_bytes,
-                  participant_count: job.participant_count,
-                }}
-              />
-            )}
-            {job.owner_uid === uid && (
-              <RetentionPanel key={`retention:${job.id}`} job={job} />
-            )}
             {job.status === "UPLOADING" && (
               <>
                 <progress
@@ -458,9 +433,6 @@ export default function UploadJobs({
               </>
             )}
             {job.error && <p className="error">{job.error}</p>}
-            {job.status === "READY" && (
-              <SpeechAnalysisPanel key={`${job.id}:${job.sha256}`} job={job} />
-            )}
             {job.status === "READY" && (
               <TranscriptionPanel
                 job={job}

@@ -136,6 +136,71 @@ class ReviewRepository:
                 self.repo.write(data)
             return deepcopy(result)
 
+    def rename_speaker(self, run, bases, targets, from_speaker, to_speaker, request_id, user, fingerprint, structure_revision):
+        """Atomically rename every active segment carrying one diarization label."""
+        source_hash = run["providers"]["cloudflare"]["result_sha256"]
+        ids = [segment["id"] for segment in targets]
+
+        def change(saved, previous):
+            current = [self.current(bases[key], saved.get(key), source_hash) for key in ids]
+            if previous:
+                if (previous.get("operation") != "RENAME_SPEAKER" or previous.get("editor_uid") != user.uid
+                        or previous.get("fingerprint") != fingerprint
+                        or previous.get("after_revisions")
+                        != {segment["id"]: segment["revision"] for segment in current}):
+                    raise HTTPException(409, "이미 처리되었거나 다른 화자 변경 요청입니다.")
+                return current, None
+            if any(not segment.get("active", True) or segment["speaker"] != from_speaker for segment in current):
+                raise HTTPException(409, "화자 발화가 변경되었습니다. 저장본을 다시 불러오세요.")
+            expected = {segment["id"]: segment["revision"] for segment in targets}
+            if {segment["id"]: segment["revision"] for segment in current} != expected:
+                raise HTTPException(409, "화자 발화가 변경되었습니다. 저장본을 다시 불러오세요.")
+            timestamp = now()
+            updated = [{**segment, "speaker": to_speaker, "revision": segment["revision"] + 1,
+                        "updated_at": timestamp, "modified_by": user.uid} for segment in current]
+            event = {
+                "id": request_id, "operation": "RENAME_SPEAKER", "segment_id": current[0]["id"],
+                "editor_uid": user.uid, "editor_name": user.display_name, "created_at": timestamp,
+                "fingerprint": fingerprint, "source_result_sha256": source_hash,
+                "from_speaker": from_speaker, "to_speaker": to_speaker,
+                "before": current[0], "after": updated[0],
+                "segment_ids": ids,
+                "before_revisions": {segment["id"]: segment["revision"] for segment in current},
+                "after_revisions": {segment["id"]: segment["revision"] for segment in updated},
+                "after_structure_revision": structure_revision,
+            }
+            return updated, event
+
+        if hasattr(self.repo, "db"):
+            refs = [self.collection(run, "segments").document(key) for key in ids]
+            event_ref = self.collection(run, "edits").document(request_id)
+
+            @firestore.transactional
+            def commit(transaction):
+                saved = {doc.id: doc.to_dict() for doc in self.repo.db.get_all(refs, transaction=transaction)}
+                previous = event_ref.get(transaction=transaction).to_dict()
+                updated, event = change(saved, previous)
+                if event:
+                    for segment in updated:
+                        existing = saved.get(segment["id"]) or {}
+                        transaction.set(self.collection(run, "segments").document(segment["id"]),
+                                        {**existing, **segment, "source_result_sha256": source_hash})
+                    transaction.create(event_ref, event)
+                return updated
+
+            return commit(self.repo.db.transaction())
+        with self.repo.lock:
+            data = self.repo.read()
+            records = self.records(data, run)
+            updated, event = change(records["segments"], records["edits"].get(request_id))
+            if event:
+                for segment in updated:
+                    existing = records["segments"].get(segment["id"]) or {}
+                    records["segments"][segment["id"]] = {**existing, **segment, "source_result_sha256": source_hash}
+                records["edits"][request_id] = event
+                self.repo.write(data)
+            return deepcopy(updated)
+
     def restructure(self, run, bases, before, after, expected_revision, request_id, fingerprint, operation, user, undo_stack=None, guards=None, restore_from=None, evidence=None):
         source_hash = run["providers"]["cloudflare"]["result_sha256"]
         affected = list(dict.fromkeys([s["id"] for s in before + after + (guards or [])]))

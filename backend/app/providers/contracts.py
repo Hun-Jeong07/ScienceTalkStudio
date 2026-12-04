@@ -2,6 +2,7 @@
 import base64
 import math
 import re
+from collections import Counter
 from typing import Literal
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
@@ -84,7 +85,7 @@ def milliseconds(value):
         return None
 
 
-def segment(index, text, start=None, end=None, confidence=None):
+def segment(index, text, start=None, end=None, confidence=None, speaker_id=None):
     if not isinstance(text, str):
         raise ProviderFailure("INVALID_RESPONSE", uncertain=True)
     start_ms, end_ms = milliseconds(start), milliseconds(end)
@@ -92,8 +93,18 @@ def segment(index, text, start=None, end=None, confidence=None):
         start_ms = end_ms = None
     if isinstance(confidence, bool) or not isinstance(confidence, (int, float)) or not math.isfinite(confidence) or not 0 <= confidence <= 1:
         confidence = None
+    if not isinstance(speaker_id, str) or not speaker_id.strip():
+        speaker_id = None
     return CanonicalSegment(id=f"s{index + 1}", text=text, start_ms=start_ms, end_ms=end_ms, confidence=confidence,
+                            speaker_id=speaker_id,
                             timestamp_source="provider" if start_ms is not None else "unknown")
+
+
+def speaker_label(words):
+    """Return the dominant V2 diarization label without changing provider text."""
+    labels = [word.get("speakerLabel") for word in words if isinstance(word, dict)]
+    labels = [label.strip() for label in labels if isinstance(label, str) and label.strip()]
+    return Counter(labels).most_common(1)[0][0] if labels else None
 
 
 def normalize(provider, model, raw):
@@ -110,7 +121,8 @@ def normalize(provider, model, raw):
                 text = alternative["transcript"]
                 words = alternative.get("words", [])
                 parts.append(segment(i, text, words[0].get("startOffset") if words else None,
-                                     words[-1].get("endOffset") if words else None, alternative.get("confidence")))
+                                     words[-1].get("endOffset") if words else None, alternative.get("confidence"),
+                                     speaker_label(words)))
                 texts.append(text)
             return ProviderTranscript(provider=provider, model=model, language=raw.get("languageCode"),
                                       text="".join(texts), segments=parts)
@@ -131,7 +143,8 @@ def normalize(provider, model, raw):
                 text = alternative["transcript"]
                 words = alternative.get("words", [])
                 parts.append(segment(i, text, words[0].get("startOffset") if words else None,
-                                     words[-1].get("endOffset") if words else None, alternative.get("confidence")))
+                                     words[-1].get("endOffset") if words else None, alternative.get("confidence"),
+                                     speaker_label(words)))
                 texts.append(text)
             # 원문을 교정하거나 정규화하지 않는다. 별도 full text가 없는 API이므로 단순 연결.
             return ProviderTranscript(provider=provider, model=model, text="".join(texts), segments=parts)
@@ -179,6 +192,8 @@ class OpenRouterAdapter:
                              headers={"Authorization": f"Bearer {self.token}"},
                              json={"model": self.model, "input_audio": {"data": audio_base64(audio), "format": format},
                                    "language": "ko",
+                                   "response_format": "verbose_json",
+                                   "timestamp_granularities": ["word"],
                                    "provider": {"zdr": True, "data_collection": "deny"}})
         return raw, normalize("openrouter", self.model, raw)
 
@@ -206,7 +221,11 @@ class GoogleRecognizeAdapter:
                     "autoDecodingConfig": {},
                     "languageCodes": ["ko-KR"],
                     "model": self.model,
-                    "features": {"enableWordTimeOffsets": True, "enableAutomaticPunctuation": True},
+                    "features": {
+                        "enableWordTimeOffsets": True,
+                        "enableAutomaticPunctuation": True,
+                        "diarizationConfig": {},
+                    },
                 },
                 "content": audio_base64(audio),
             },
