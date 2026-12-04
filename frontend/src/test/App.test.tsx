@@ -85,6 +85,101 @@ beforeEach(() => {
   vi.mocked(api.members).mockResolvedValue({ items: [] });
 });
 describe("간결한 작업 화면", () => {
+  it("목록 밖 프로젝트의 전사 검토를 닫으면 같은 프로젝트 작업으로 돌아온다", async () => {
+    vi.mocked(api.projects).mockResolvedValue({ items: [project], total: 101 });
+    vi.mocked(api.dashboardWork).mockResolvedValue({
+      items: [
+        {
+          id: "p2:j2:r2",
+          kind: "run",
+          project_id: "p2",
+          job_id: "j2",
+          run_id: "r2",
+          project_title: "이전 연구",
+          file_name: "이전-검토.wav",
+          shared: false,
+          archived: false,
+          status: "SUCCEEDED",
+          mode: "mock",
+          created_at: "2026-12-01T00:00:00Z",
+          updated_at: "2026-12-01T00:00:00Z",
+          review: {
+            state: "NEEDS_REVIEW",
+            total_segments: 1,
+            reviewed_segments: 0,
+            reason: null,
+          },
+          can_open_review: true,
+        },
+      ],
+      next_cursor: null,
+      observed_at: "",
+      scope: {
+        archived: false,
+        project_count: 2,
+        enumeration_complete: true,
+        ordering: "project_job_run_id",
+        review_source: "active_server_saved_segments",
+        max_overview_segments: 2000,
+      },
+    });
+    vi.mocked(api.runTranscript).mockResolvedValue({
+      id: "r2",
+      mode: "mock",
+      title: "이전 검토본",
+      project_id: "p2",
+      job_id: "j2",
+      run_id: "r2",
+      writable: true,
+      segments: [segment],
+      edits: [],
+    });
+    vi.mocked(api.project).mockResolvedValue({
+      ...project,
+      id: "p2",
+      title: "이전 연구",
+    });
+    vi.mocked(api.jobs).mockImplementation(async (pid) => ({
+      items:
+        pid === "p2"
+          ? [
+              {
+                id: "j2",
+                project_id: "p2",
+                owner_uid: user.uid,
+                file_name: "이전-작업.wav",
+                size_bytes: 1,
+                sha256: "a".repeat(64),
+                status: "FAILED",
+                uploaded_bytes: 0,
+                revision: 1,
+                created_at: "",
+                expires_at: "",
+                chunk_bytes: 4194304,
+                error: null,
+                audio: null,
+              },
+            ]
+          : [],
+    }));
+    vi.mocked(api.uploadLimits).mockResolvedValue({
+      max_bytes: 104857600,
+      max_seconds: 7200,
+    });
+    render(<App />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "작업 모아보기" }),
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "전사 열기" }));
+    await screen.findByText("이전 검토본");
+    fireEvent.click(screen.getByRole("button", { name: "닫기" }));
+    await screen.findByText("이전-작업.wav");
+    expect(api.project).toHaveBeenCalledWith("p2");
+    expect(window.location.hash).toContain("project=p2&job=j2");
+    expect(screen.getByRole("combobox", { name: "프로젝트" })).toHaveValue(
+      "p2",
+    );
+  });
   it("작업 모아보기에서 현재 목록 밖 프로젝트의 업로드로 이동한다", async () => {
     vi.mocked(api.dashboardWork).mockResolvedValue({
       items: [

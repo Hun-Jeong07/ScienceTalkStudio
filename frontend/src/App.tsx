@@ -59,8 +59,24 @@ function Workspace() {
     );
     setPage("review");
   }
-  function closeReview() {
+  async function closeReview() {
     if (reviewContext) {
+      if (
+        !projects.some((project) => project.id === reviewContext.project_id)
+      ) {
+        try {
+          const target = await api.project(reviewContext.project_id);
+          setProjects((previous) => [
+            target,
+            ...previous.filter((project) => project.id !== target.id),
+          ]);
+        } catch (e) {
+          setError(
+            e instanceof Error ? e.message : "원래 작업을 열 수 없습니다.",
+          );
+          return;
+        }
+      }
       window.history.replaceState(
         null,
         "",
