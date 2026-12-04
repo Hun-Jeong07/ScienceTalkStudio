@@ -106,6 +106,20 @@ def create():
         assert request('GET',base+'/transcript/export?format='+extension)
     assert hashlib.sha256(request('GET',path+'/audio')).hexdigest()==digest
     assert request('GET',base)['external_asr_calls']==0
+    # This protocol has no web routes and can only construct fixed public temp assets.
+    from app.services.retention_fixture import ADMIN,OWNER,PATHS,PURPOSE,disposable_fixture
+    with disposable_fixture() as fixture:
+        preserved=fixture.read_artifact(OWNER,'reviewed_transcript')
+        fixture.set_policy(ADMIN,0,{key:0 for key in PATHS},'Container public fixture execution only')
+        selection=['asr_original'];value=fixture.preview(OWNER,selection)
+        plan=fixture.request(OWNER,uuid4(),selection,value['preview_sha256'],'Public fixture only')
+        value=fixture.approval_preview(ADMIN,plan['id'])
+        plan=fixture.approve(ADMIN,plan['id'],plan['revision'],value['preview_sha256'],PURPOSE)
+        assert fixture.execute_one(ADMIN,plan['id'],plan['revision'],uuid4())['state']=='COMPLETED'
+        assert fixture.read_artifact(OWNER,'reviewed_transcript')==preserved
+        assert fixture.export_review(OWNER,'json')[0]
+    assert request('GET',base+'/transcript')==transcript
+    print(json.dumps({'retention_fixture_container':'verified_public_temp_only','application_data_unchanged':True}))
     STATE.write_text(json.dumps({'base':base,'audio_sha256':digest,'transcript':transcript,'report':report,'pipeline':pipeline,'evaluation_input':evaluation}),encoding='utf-8')
     print(json.dumps({'container_flow':'upload_mock_compare_edit_save_validation_evaluation_zip_verified','app_version':health['version'],
         'asr_providers':3,'new_external_calls':0,'real_student_data':False}))

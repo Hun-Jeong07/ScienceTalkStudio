@@ -651,6 +651,8 @@ def test_auth_approval_firestore_projects_and_isolation(tmp_path):
     approved_lifecycle=retention_client.post(lifecycle_admin+'/decision',headers=admin,json=decision_lifecycle)
     assert approved_lifecycle.status_code==200,approved_lifecycle.text
     assert approved_lifecycle.json()['status']=='APPROVED' and not approved_lifecycle.json()['execution_available']
+    assert not hasattr(retention_client.app.state,'retention_executor')
+    assert retention_client.post(lifecycle_admin+'/execute',headers=admin,json={}).status_code==404
     assert retention_restarted.post(lifecycle_admin+'/decision',headers=admin,json=decision_lifecycle).json()==approved_lifecycle.json()
     withdraw_lifecycle={'request_id':str(uuid4()),'expected_revision':2,'action':'withdraw','reason':'SDK 요청 철회'}
     assert retention_client.post(retention_job+'/deletion-requests/'+lifecycle_row['id']+'/withdraw',headers=researcher,json=withdraw_lifecycle).json()['status']=='WITHDRAWN'
