@@ -103,6 +103,32 @@ def test_preview_cleans_up_only_its_own_child_processes_on_failure(bundle):
     assert all(process.poll() is not None for process in processes)
 
 
+def test_firebase_preview_child_uses_real_sdk_endpoint_with_blank_emulator_settings(bundle, tmp_path, monkeypatch):
+    from unittest.mock import patch
+    from google.auth.credentials import AnonymousCredentials
+    from google.cloud import firestore
+
+    _, runner, _, _, target = bundle
+    home = tmp_path / 'home'
+    runner.initialize(home)
+    config, _ = runner.paths(home)
+    for field in ('AUTH_MODE', 'APP_ENV', 'ASR_MODE'):
+        monkeypatch.delenv(field, raising=False)
+    monkeypatch.setenv('FIRESTORE_EMULATOR_HOST', '')
+    monkeypatch.setenv('FIREBASE_AUTH_EMULATOR_HOST', '')
+    _, environment = runner.settings_for_preview(target, config, home)
+    with patch.dict(os.environ, environment, clear=True):
+        # Actual SDK endpoint selection, without starting a transport or making an RPC.
+        client = firestore.Client(project='demo-sciencetalk', credentials=AnonymousCredentials())
+        assert client._emulator_host is None
+        assert client._target == 'firestore.googleapis.com'
+        assert 'FIREBASE_AUTH_EMULATOR_HOST' not in os.environ
+
+    monkeypatch.setenv('FIRESTORE_EMULATOR_HOST', '127.0.0.1:8080')
+    with pytest.raises(ValueError):
+        runner.settings_for_preview(target, config, home)
+
+
 def test_linked_private_config_and_web_directories_are_rejected_before_writes(bundle, tmp_path):
     _, runner, _, _, target = bundle
     outside = tmp_path / 'outside'

@@ -1,5 +1,7 @@
 # 도메인 없는 VM 개인 시험 실행
 
+빈 Emulator 환경변수 전달 오류를 수정했습니다. 실제 Firebase 모드에서는 비어 있는 FIRESTORE_EMULATOR_HOST도 자식 환경에서 제거합니다. Firestore SDK는 빈 값이더라도 변수가 존재하면 Emulator 주소로 처리합니다. 비어 있지 않은 Emulator 설정은 기존대로 거부하며, Mock 자동 전환/인증 완화는 하지 않습니다. 실제 SDK의 주소 선택 회귀 검증을 추가했습니다.
+
 2026-12-04 사용자 선택: 공개 배포 대신 SSH 개인 접속을 먼저 확인합니다. 대상 VM의 공유 결과는 RAM 1.9GiB·여유 디스크 약 18GB이며 80/8000번은 기존 서비스가 사용합니다. Docker는 없습니다. 이 문서는 실제 VM 설치/실행 완료 보고가 아닙니다.
 
 기존 웹서버·Chainlit·MySQL·방화벽·요금제·재부팅·시스템 Python을 변경하지 않습니다. 새 사용자 폴더에 독립 Python 3.12 환경과 화면 빌드만 준비합니다. API는 VM의 127.0.0.1:8010, 화면은 127.0.0.1:8011에 묶고 PC에서 SSH로 두 포트를 연결합니다. **외부 IP의 8010/8011 포트는 열지 않습니다.** 공개 운영에 사용하는 방법이 아니며 APP_ENV=production 기동 차단도 유지합니다. 다른 VM 사용자/관리자가 있는 경우 loopback/사용자 폴더만으로 그들에 대한 격리를 보장하지 않습니다.
@@ -45,6 +47,14 @@ gcloud compute ssh virtual-machine --project virtualmachine-513909 --zone ZONE -
 ```
 
 SSH 터널 연결 뒤 PC 브라우저에서 `http://localhost:5174`를 엽니다. 기존 desktop 앱의 5173/8000과 겹치지 않습니다. 포트 5174/8010이 PC에서 사용 중이면 실행하지 말고 해당 프로그램을 확인합니다. Firebase 승인 도메인의 localhost와 로그인 계정을 확인합니다. 서버/화면 양쪽 포워딩이 모두 필요하며 SSH 창을 닫으면 접속이 끝납니다. [gcloud SSH 포트 전달](https://docs.cloud.google.com/sdk/gcloud/reference/compute/ssh).
+
+`compute.instances.get` 권한이 없는 Google 계정이면 gcloud 방식은 사용할 수 없습니다. 이미 FileZilla 등으로 접속 가능한 기존 SSH 키와 신뢰된 호스트 기록이 있다면 Compute API/IAM 변경 없이 직접 SSH 포워딩을 사용할 수 있습니다. 새로 생성됐지만 VM에 등록되지 않은 gcloud 키는 기존 키와 다릅니다. Windows 예시는 아래와 같으며 `VM_HOST`는 기존 접속의 호스트로 바꿉니다. 키 내용·암호를 채팅에 보내지 않습니다.
+
+```powershell
+ssh -N -T -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o ExitOnForwardFailure=yes -i "$env:USERPROFILE\.ssh\gcp" -L 127.0.0.1:5174:127.0.0.1:8011 -L 127.0.0.1:8010:127.0.0.1:8010 user@VM_HOST
+```
+
+실제 개인 VM에서 기존 SSH 키/신뢰 기록으로 터널을 연결하고, 빈 Emulator 변수 전달을 수정한 뒤 Google 로그인·기존 Firestore 프로젝트 목록을 확인했습니다. 기존 80/8000 서비스가 같은 포트에서 유지됨도 읽기 전용으로 확인했습니다. 권한 변경·공개 포트·새 제공자 호출은 수행하지 않았습니다. 이 결과가 공개 운영이나 실제 음성의 외부 ASR 검증을 뜻하지 않습니다.
 
 로그인 → 기존/새 프로젝트 → 음성·작업 → 합성 체험 → 편집/저장 → 새로고침/내보내기를 확인합니다. PC의 원음 파일은 자동으로 VM에 복사되지 않으므로 기존 Firestore 작업의 원음 재생이 가능하다고 가정하지 않습니다. 합성 체험에서 먼저 확인합니다.
 

@@ -141,6 +141,10 @@ def settings_for_preview(root, config, home=None):
             environment.pop(field.upper(), None)
             continue
         environment[field.upper()] = str(value)
+    # Firestore treats even an empty emulator variable as an emulator endpoint.
+    # Settings above already rejects non-empty emulator hosts in Firebase mode.
+    for name in ('FIRESTORE_EMULATOR_HOST', 'FIREBASE_AUTH_EMULATOR_HOST'):
+        environment.pop(name, None)
     environment.update(OPENBLAS_NUM_THREADS='1', OMP_NUM_THREADS='1', MKL_NUM_THREADS='1')
     return settings, environment
 
