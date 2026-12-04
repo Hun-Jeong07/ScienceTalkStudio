@@ -16,6 +16,7 @@ from app.api.science_terms import router as science_terms_router
 from app.config import Settings
 from app.repositories.local import LocalRepository
 from app.schemas.models import SegmentEdit, User
+from app.schemas.errors import ErrorDetail
 from app.services.export import export_transcript
 from app.services.jobs import JobService
 from app.services.transcription import TranscriptionService
@@ -71,7 +72,8 @@ def create_app(settings: Settings | None = None, repository=None, identity=None)
             transcription.stop()
             jobs.stop()
 
-    api = FastAPI(title="ScienceTalk Studio", version="0.40.0", description="인증·전사·편집·음성 재생 API", lifespan=lifespan)
+    api = FastAPI(title="ScienceTalk Studio", version="0.40.0", description="인증·전사·편집·음성 재생 API", lifespan=lifespan,
+                  responses={422:{'description':'입력 형식 오류 · 제출 값과 내부 오류는 반환하지 않음','model':ErrorDetail}})
     api.state.settings = settings
     api.state.repo = repo
     api.state.identity = identity

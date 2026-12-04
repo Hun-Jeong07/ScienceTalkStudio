@@ -1,4 +1,7 @@
-FROM python:3.12-slim
+FROM scratch AS context-check
+COPY . /context/
+
+FROM python:3.12-slim AS runtime
 RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg && rm -rf /var/lib/apt/lists/*
 WORKDIR /service
 COPY pyproject.toml ./

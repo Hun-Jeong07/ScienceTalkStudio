@@ -1,0 +1,13 @@
+# Allow only the files consumed by this image. Never send local research data.
+**
+!Dockerfile
+!pyproject.toml
+!requirements.lock
+!app/
+!app/**
+**/__pycache__/
+**/*.pyc
+**/*.pyo
+**/.env
+**/.env.*
+**/.local/
