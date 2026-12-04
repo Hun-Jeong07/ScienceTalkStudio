@@ -4,6 +4,7 @@ import ComparisonPanel from "../../components/ComparisonPanel";
 import SnapshotPanel from "../../components/SnapshotPanel";
 import StudyTimingPanel from "../../components/StudyTimingPanel";
 import ResearchEvaluationPanel from "../../components/ResearchEvaluationPanel";
+import ValidationPipelinePanel from "../../components/ValidationPipelinePanel";
 import { api } from "../../services/api";
 import type { ReviewContext, Transcript } from "../../types";
 
@@ -73,6 +74,7 @@ export default function RunReview({
       ) : (
         !loading && (
           <>
+            <ValidationPipelinePanel context={context} />
             <StudyTimingPanel
               key={`timing-${context.project_id}-${context.job_id}-${context.run_id}`}
               context={context}

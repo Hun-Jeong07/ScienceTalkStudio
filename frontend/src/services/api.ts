@@ -37,6 +37,13 @@ import type {
 } from "../types";
 import { getToken } from "./auth-token";
 import type {
+  PipelineOptions,
+  PipelinePreview,
+  PipelineSave,
+  PipelineReport,
+  PipelinePage,
+} from "../types/validation-pipeline";
+import type {
   EvaluationInput,
   EvaluationSources,
   EvaluationResult as ResearchEvaluationResult,
@@ -133,6 +140,8 @@ const timingPath = (run: ReviewContext) =>
   reviewPath(run).replace(/\/transcript$/, "/study-sessions");
 const evaluationPath = (run: ReviewContext) =>
   reviewPath(run).replace(/\/transcript$/, "/evaluation");
+const pipelinePath = (run: ReviewContext) =>
+  reviewPath(run).replace(/\/transcript$/, "/validation");
 async function downloadFile(
   path: string,
   filename: string,
@@ -151,6 +160,47 @@ async function downloadFile(
   return { url, filename };
 }
 export const api = {
+  previewPipeline: (
+    run: ReviewContext,
+    input: PipelineOptions,
+    signal?: AbortSignal,
+  ) =>
+    request<PipelinePreview>(`${pipelinePath(run)}/preview`, {
+      method: "POST",
+      body: body(input),
+      signal,
+    }),
+  savePipeline: (
+    run: ReviewContext,
+    input: PipelineSave,
+    signal?: AbortSignal,
+  ) =>
+    request<PipelineReport>(`${pipelinePath(run)}/reports`, {
+      method: "POST",
+      body: body(input),
+      signal,
+    }),
+  pipelineReports: (run: ReviewContext, cursor = "", signal?: AbortSignal) =>
+    request<PipelinePage>(
+      `${pipelinePath(run)}/reports?cursor=${encodeURIComponent(cursor)}`,
+      { signal },
+    ),
+  pipelineReport: (run: ReviewContext, id: string, signal?: AbortSignal) =>
+    request<PipelineReport>(
+      `${pipelinePath(run)}/reports/${encodeURIComponent(id)}`,
+      { signal },
+    ),
+  exportPipeline: (
+    run: ReviewContext,
+    id: string,
+    format: "json" | "csv",
+    signal?: AbortSignal,
+  ) =>
+    downloadFile(
+      `${pipelinePath(run)}/reports/${encodeURIComponent(id)}/export?format=${format}`,
+      `sciencetalk-validation-${id}.${format}`,
+      signal,
+    ),
   evaluationSources: (run: ReviewContext, signal?: AbortSignal) =>
     request<EvaluationSources>(`${evaluationPath(run)}/sources`, { signal }),
   previewEvaluation: (

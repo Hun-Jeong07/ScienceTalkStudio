@@ -64,7 +64,7 @@ class RetentionRepository:
             if len(sources)>100: complete=False
             for rid, run in sources[:100]:
                 details = {}
-                for kind, fields in [('segments',['revision','active','updated_at']), ('edits',['after_structure_revision','created_at','after.revision']), ('snapshots',['id','state','revision','captured_at','transcript_sha256','history_sha256','transcript_bytes','history_bytes']), ('study_sessions',['state','revision','updated_at']), ('evaluation_reports',['id','revision','created_at','report_sha256','bytes'])]:
+                for kind, fields in [('segments',['revision','active','updated_at']), ('edits',['after_structure_revision','created_at','after.revision']), ('snapshots',['id','state','revision','captured_at','transcript_sha256','history_sha256','transcript_bytes','history_bytes']), ('study_sessions',['state','revision','updated_at']), ('evaluation_reports',['id','revision','created_at','report_sha256','bytes']), ('validation_reports',['id','revision','created_at','report_sha256','bytes'])]:
                     if budget<=0: complete=False; details[kind]=[]; continue
                     docs = [(d.id,d.to_dict()) for d in runs.document(rid).collection(kind).select(fields).order_by('__name__').limit(budget+1).stream()]
                     if len(docs)>budget: complete=False
@@ -83,9 +83,9 @@ class RetentionRepository:
                 if len(sources)>100: complete=False
                 for rid, run in sources[:100]:
                     records=data.get('reviews',{}).get(f'{pid}:{jid}:{rid}',{}); details={}
-                    for kind in ('segments','edits','snapshots','study_sessions','evaluation_reports'):
+                    for kind in ('segments','edits','snapshots','study_sessions','evaluation_reports','validation_reports'):
                         prefix=f'projects/{pid}/jobs/{jid}/runs/{rid}/{kind}'
-                        source=sorted((p.rsplit('/',1)[-1],v) for p,v in data.get('retention_documents',{}).items() if p.rsplit('/',1)[0]==prefix) if kind in {'snapshots','study_sessions','evaluation_reports'} else sorted(records.get(kind,{}).items())
+                        source=sorted((p.rsplit('/',1)[-1],v) for p,v in data.get('retention_documents',{}).items() if p.rsplit('/',1)[0]==prefix) if kind in {'snapshots','study_sessions','evaluation_reports','validation_reports'} else sorted(records.get(kind,{}).items())
                         if len(source)>budget: complete=False
                         details[kind]=[(k,{f:v[f] for f in ('revision','active','updated_at','created_at','after_structure_revision','id','state','captured_at','transcript_sha256','history_sha256','transcript_bytes','history_bytes','report_sha256','bytes') if f in v}) for k,v in source[:budget]]
                         budget-=len(details[kind])

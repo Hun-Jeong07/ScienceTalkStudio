@@ -1880,3 +1880,11 @@ select {
 .access-audit-list { list-style: none; padding: 0; }
 .access-audit-list li { margin: .75rem 0; padding: .5rem 0; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
 .access-audit-list span { display: block; font-size: .85rem; color: #52655c; }
+.validation-pipeline { margin: 1rem 0; padding: 1rem; background: white; border: 1px solid var(--border); border-radius: 12px; }
+.validation-pipeline summary { cursor: pointer; font-weight: 600; }
+.validation-pipeline fieldset { margin: .8rem 0; padding: .8rem; border: 1px solid var(--border); border-radius: 8px; }
+.validation-pipeline label { display: block; margin: .5rem 0; }
+.validation-pipeline button { margin: .3rem .5rem .3rem 0; }
+.validation-pipeline input:not([type="checkbox"]), .validation-pipeline select { max-width: 100%; padding: .4rem; }
+.validation-pipeline th, .validation-pipeline td { padding: .5rem; text-align: left; border-bottom: 1px solid var(--border); }
+.validation-unit { margin: .6rem 0; padding: .8rem 0; border-top: 1px solid var(--border); overflow-wrap: anywhere; }

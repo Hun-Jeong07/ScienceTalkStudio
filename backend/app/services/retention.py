@@ -163,7 +163,7 @@ class RetentionService:
         for row in runs:
             stats['reviewed_transcript']['metadata_records']+=len(row['segments'])
             stats['edit_history']['metadata_records']+=len(row['edits'])+bool(row['structure'])
-            stats['edit_history']['metadata_records']+=len(row.get('study_sessions',[]))+len(row.get('study_events',[]))+len(row.get('evaluation_reports',[]))
+            stats['edit_history']['metadata_records']+=len(row.get('study_sessions',[]))+len(row.get('study_events',[]))+len(row.get('evaluation_reports',[]))+len(row.get('validation_reports',[]))
         snapshots={sid:value for row in runs for sid,value in row.get('snapshots',[])}
         try:
             snapshot_folder=folder/'snapshots'
@@ -195,7 +195,7 @@ class RetentionService:
             source='segments' if kind=='reviewed_transcript' else 'edits'
             anchors[kind]=max((v.get('updated_at') or v.get('created_at') or '' for r in runs for _,v in r[source]),default='') or None
             anchors[kind]=max([anchors[kind] or '', *(v.get('captured_at') or '' for v in snapshots.values() if v.get('state')=='READY')]) or None
-            if kind=='edit_history': anchors[kind]=max([anchors[kind] or '',*(v.get('updated_at') or v.get('created_at') or '' for r in runs for key in ('study_sessions','study_events','evaluation_reports') for _,v in r.get(key,[]))]) or None
+            if kind=='edit_history': anchors[kind]=max([anchors[kind] or '',*(v.get('updated_at') or v.get('created_at') or '' for r in runs for key in ('study_sessions','study_events','evaluation_reports','validation_reports') for _,v in r.get(key,[]))]) or None
         temporary_times=[stamp for _,_,stamp,kind in files if kind=='temporary_audio']
         if temporary_times: anchors['temporary_audio']=datetime.fromtimestamp(max(temporary_times)/1_000_000_000,timezone.utc).isoformat()
         for kind,item in stats.items():

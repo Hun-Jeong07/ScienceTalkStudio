@@ -138,6 +138,29 @@ def test_auth_approval_firestore_projects_and_isolation(tmp_path):
     assert evaluation_restarted.get(evaluation_url+'/export?format=csv',headers=outsider).status_code==200
     assert evaluation_restarted.get(mock_review,headers=researcher).json()==mock_loaded
     assert evaluation_restarted.get(f'{runs}/{rid}',headers=researcher).json()['external_asr_calls']==0
+    # Six-stage reports preserve source versions and selected local reanalysis in SDK storage.
+    pipeline_base=f'{runs}/{rid}/validation'
+    pipeline_preview=mock_restarted.post(pipeline_base+'/preview',headers=researcher,json={})
+    assert pipeline_preview.status_code==200,pipeline_preview.text
+    pipeline_value=pipeline_preview.json()
+    assert pipeline_value['result']['vad_reason']=='MOCK_TEXT_NOT_FROM_AUDIO'
+    assert pipeline_value['result']['summary']['human_confirmed']==1
+    pipeline_input={'request_id':str(uuid4()),'label':'Emulator 통합 검증',
+        'source_fingerprint':pipeline_value['result']['source_fingerprint'],'expected_result_sha256':pipeline_value['result_sha256']}
+    assert mock_restarted.post(pipeline_base+'/reports',headers=outsider,json=pipeline_input).status_code==404
+    pipeline_saved=mock_restarted.post(pipeline_base+'/reports',headers=researcher,json=pipeline_input)
+    assert pipeline_saved.status_code==201,pipeline_saved.text
+    pipeline_row=pipeline_saved.json();pipeline_url=pipeline_base+'/reports/'+pipeline_row['id']
+    pipeline_restarted=TestClient(create_app(settings))
+    assert pipeline_restarted.get(pipeline_url,headers=outsider).json()==pipeline_row
+    assert pipeline_restarted.get(pipeline_url,headers=admin).status_code==404
+    assert pipeline_restarted.post(pipeline_base+'/reports',headers=researcher,json=pipeline_input).json()==pipeline_row
+    assert pipeline_restarted.get(pipeline_base+'/reports',headers=researcher).json()['items'][0]['id']==pipeline_row['id']
+    selected_check=pipeline_restarted.post(pipeline_base+'/preview',headers=researcher,json={'parent_report_id':pipeline_row['id'],'selected_units':['v1']})
+    assert selected_check.status_code==200,selected_check.text
+    assert selected_check.json()['result']['units'][0]['stages']['additional']['independent_evidence_added'] is False
+    assert pipeline_restarted.get(pipeline_url+'/export?format=csv',headers=outsider).status_code==200
+    assert pipeline_restarted.get(mock_review,headers=researcher).json()==mock_loaded
     # 전체 사용자 컬렉션을 훑지 않고 현재 공유 프로젝트 안의 작업/실행을 페이지로 읽는다.
     dashboard='/api/v1/dashboard/work'
     dashboard_rows=[]; dashboard_cursor=''

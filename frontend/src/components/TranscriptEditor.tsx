@@ -1,4 +1,5 @@
 import DuplicateReviewPanel from "./DuplicateReviewPanel";
+import ValidationPipelinePanel from "./ValidationPipelinePanel";
 import { useEffect, useRef, useState } from "react";
 import { Check, Download, FileText, Save, X } from "lucide-react";
 import type {
@@ -961,6 +962,25 @@ export default function TranscriptEditor({
           transcript={transcript}
           onCreate={writable ? preserveSnapshot : undefined}
           disabled={structureBusy || dirtyIds.size > 0}
+        />
+      )}
+      {context && transcript.source && (
+        <ValidationPipelinePanel
+          context={context}
+          transcript={transcript}
+          disabled={structureBusy || dirtyIds.size > 0}
+          onNavigate={(id) => {
+            if (!structureBusy && !dirtyIds.size) {
+              setFilter("all");
+              setSelected(id);
+              setAnalysisTarget({ id });
+              setFollowPlayback(false);
+            }
+          }}
+          onPlay={(range) => {
+            if (!structureBusy && !dirtyIds.size)
+              audioPlayback.current?.playRange(range);
+          }}
         />
       )}
       {context && transcript.source && (
