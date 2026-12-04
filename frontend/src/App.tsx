@@ -456,7 +456,7 @@ function Workspace() {
                   uid={user.uid}
                   cloudflareEnabled={
                     system?.external_calls_enabled === true &&
-                    system.mode === "cloudflare"
+                    system.mode === "multi"
                   }
                   onOpenReview={openReview}
                 />

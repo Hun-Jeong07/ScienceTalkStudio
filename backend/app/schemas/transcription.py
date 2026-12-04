@@ -17,7 +17,7 @@ class RunInput(StrictModel):
 
 class LiveRunInput(StrictModel):
     request_id: UUID
-    consent: Literal["cloudflare_authorized_non_student"]
+    consent: Literal["cloudflare_authorized_non_student", "three_asr_authorized_non_student"]
     segmentation_strategy: Literal["fixed30", "webrtc_boundary"] = "fixed30"
     vad_mode: int = Field(default=1, ge=0, le=3, strict=True)
     plan_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")

@@ -19,7 +19,7 @@ ACTIVE = {"QUEUED", "RUNNING"}
 
 
 class TranscriptionService:
-    """공유 실행 저장소. 모의 작업자와 Cloudflare 실호출 경로를 명시적으로 분리한다."""
+    """공유 실행 저장소. 모의 작업자와 외부 ASR 실행 경로를 명시적으로 분리한다."""
 
     def __init__(self, jobs):
         self.jobs = jobs
@@ -28,7 +28,9 @@ class TranscriptionService:
         self.stopped = threading.Event()
         self.worker = None
         from app.services.cloudflare_runs import CloudflareRuns
+        from app.services.multi_asr_runs import MultiASRRuns
         self.live = CloudflareRuns(self)
+        self.multi = MultiASRRuns(self)
 
     def folder(self, job_id, run_id):
         directory = self.storage.folder(str(UUID(job_id))) / "runs" / str(UUID(run_id))
@@ -186,6 +188,8 @@ class TranscriptionService:
                 marker.unlink(missing_ok=True)
                 return
             if run["mode"] == "live":
+                if run.get("consent") == "three_asr_authorized_non_student":
+                    return self.multi.process_locked(marker, run)
                 return self.live.process_locked(marker, run)
             run = self.repo.update(run, status="RUNNING", error_code=None)
             for key in PROVIDERS:

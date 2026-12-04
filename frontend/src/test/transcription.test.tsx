@@ -14,6 +14,7 @@ vi.mock("../services/api", () => ({
     runResult: vi.fn(),
     cancelRun: vi.fn(),
     createCloudflareRun: vi.fn(),
+    createMultiRun: vi.fn(),
     cloudflareEstimate: vi.fn(),
     speechActivity: vi.fn(),
   },
@@ -101,7 +102,7 @@ describe("모의 전사 실행과 결과", () => {
       job_id: "j1",
       run_id: "run1",
     });
-    expect(api.createCloudflareRun).not.toHaveBeenCalled();
+    expect(api.createMultiRun).not.toHaveBeenCalled();
   });
   it("완료된 실제 실행을 올바른 편집기 범위로 연다", async () => {
     vi.mocked(api.runs).mockResolvedValue({
@@ -125,11 +126,11 @@ describe("모의 전사 실행과 결과", () => {
       job_id: "j1",
       run_id: "run1",
     });
-    expect(api.createCloudflareRun).not.toHaveBeenCalled();
+    expect(api.createMultiRun).not.toHaveBeenCalled();
   });
   it("실제 전사는 외부 전송 확인 후에만 접수한다", async () => {
     vi.mocked(api.runs).mockResolvedValue({ items: [] });
-    vi.mocked(api.createCloudflareRun).mockResolvedValue({
+    vi.mocked(api.createMultiRun).mockResolvedValue({
       ...run,
       mode: "live",
       scenario: null,
@@ -138,17 +139,17 @@ describe("모의 전사 실행과 결과", () => {
     render(<TranscriptionPanel job={job} writable cloudflareEnabled />);
     fireEvent.click(screen.getByRole("button", { name: "전사·결과" }));
     const button = await screen.findByRole("button", {
-      name: "Cloudflare 실제 전사",
+      name: "3개 ASR 실제 전사",
     });
     expect(button).toBeDisabled();
     fireEvent.click(
       screen.getByRole("checkbox", {
-        name: "학생 녹음이 아닌 이 음성을 Cloudflare로 보내 전사합니다.",
+        name: "학생 녹음이 아닌 이 음성을 Cloudflare·Google·OpenRouter로 보내 전사합니다.",
       }),
     );
     fireEvent.click(button);
     await waitFor(() =>
-      expect(api.createCloudflareRun).toHaveBeenCalledWith(
+      expect(api.createMultiRun).toHaveBeenCalledWith(
         job,
         expect.any(String),
       ),
@@ -182,9 +183,9 @@ describe("모의 전사 실행과 결과", () => {
     render(<TranscriptionPanel job={job} writable cloudflareEnabled />);
     fireEvent.click(screen.getByRole("button", { name: "전사·결과" }));
     expect(
-      await screen.findByText("Cloudflare 실제 전사 · 검토 필요"),
+      await screen.findByText("Cloudflare Whisper 실제 전사 · 검토 필요"),
     ).toBeInTheDocument();
-    expect(screen.getByText("Cloudflare 전송 시도 1회")).toBeInTheDocument();
+    expect(screen.getByText("외부 ASR 전송 시도 1회")).toBeInTheDocument();
     expect(
       screen.queryByText("합성 전사문 · 실제 음성 인식 결과 아님"),
     ).not.toBeInTheDocument();
@@ -326,7 +327,7 @@ it("VAD는 로컬 분석과 예상량 확인 뒤 고정한 계획을 전송한�
     ...usageEstimate,
     segmentation_plan: plan,
   });
-  vi.mocked(api.createCloudflareRun).mockResolvedValue({
+  vi.mocked(api.createMultiRun).mockResolvedValue({
     ...run,
     status: "QUEUED",
     mode: "live",
@@ -340,7 +341,7 @@ it("VAD는 로컬 분석과 예상량 확인 뒤 고정한 계획을 전송한�
     />,
   );
   await chooseVAD();
-  const start = screen.getByRole("button", { name: "Cloudflare 실제 전사" });
+  const start = screen.getByRole("button", { name: "3개 ASR 실제 전사" });
   const consent = screen.getByRole("checkbox", { name: /학생 녹음이 아닌/ });
   fireEvent.click(consent);
   expect(start).toBeDisabled();
@@ -356,7 +357,7 @@ it("VAD는 로컬 분석과 예상량 확인 뒤 고정한 계획을 전송한�
   fireEvent.click(consent);
   fireEvent.click(start);
   await waitFor(() =>
-    expect(api.createCloudflareRun).toHaveBeenCalledWith(
+    expect(api.createMultiRun).toHaveBeenCalledWith(
       expect.objectContaining({ id: "j1" }),
       expect.any(String),
       {
@@ -388,7 +389,7 @@ it("모드를 바꾸면 이전 계획과 전송 확인을 비운다", async () =
     target: { value: "2" },
   });
   expect(
-    screen.getByRole("button", { name: "Cloudflare 실제 전사" }),
+    screen.getByRole("button", { name: "3개 ASR 실제 전사" }),
   ).toBeDisabled();
   expect(
     screen.getByRole("checkbox", { name: /학생 녹음이 아닌/ }),
@@ -413,12 +414,12 @@ it("다른 원본의 계획과 분석 실패는 실제 전사를 열지 않는�
   await screen.findByText("분할 계획의 출처가 다릅니다.");
   fireEvent.click(screen.getByRole("checkbox", { name: /학생 녹음이 아닌/ }));
   expect(
-    screen.getByRole("button", { name: "Cloudflare 실제 전사" }),
+    screen.getByRole("button", { name: "3개 ASR 실제 전사" }),
   ).toBeDisabled();
   vi.mocked(api.speechActivity).mockRejectedValue(new Error("로컬 분석 실패"));
   fireEvent.click(screen.getByRole("button", { name: "분할안·예상량 확인" }));
   await screen.findByText("로컬 분석 실패");
-  expect(api.createCloudflareRun).not.toHaveBeenCalled();
+  expect(api.createMultiRun).not.toHaveBeenCalled();
 });
 it("모드 변경 중 도착한 이전 분석은 계획으로 채택하지 않는다", async () => {
   vi.mocked(api.runs).mockResolvedValue({ items: [] });
@@ -448,7 +449,7 @@ it("모드 변경 중 도착한 이전 분석은 계획으로 채택하지 않�
     ).not.toBeDisabled(),
   );
   expect(api.cloudflareEstimate).not.toHaveBeenCalled();
-  expect(api.createCloudflareRun).not.toHaveBeenCalled();
+  expect(api.createMultiRun).not.toHaveBeenCalled();
 });
 
 it("확인한 계획을 새로 계산하다 실패하면 이전 계획으로 접수하지 않는다", async () => {
@@ -474,7 +475,7 @@ it("확인한 계획을 새로 계산하다 실패하면 이전 계획으로 접
   fireEvent.click(screen.getByRole("button", { name: "분할안·예상량 확인" }));
   await screen.findByText("로컬 준비 실패");
   expect(
-    screen.getByRole("button", { name: "Cloudflare 실제 전사" }),
+    screen.getByRole("button", { name: "3개 ASR 실제 전사" }),
   ).toBeDisabled();
   expect(
     screen.getByRole("checkbox", { name: /학생 녹음이 아닌/ }),

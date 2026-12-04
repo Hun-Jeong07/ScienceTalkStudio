@@ -15,7 +15,7 @@ class Settings(BaseSettings):
         env_file=BACKEND_ROOT / ".env", env_file_encoding="utf-8", extra="ignore", hide_input_in_errors=True
     )
     app_env: Literal["local", "test", "production"] = "local"
-    asr_mode: Literal["mock", "cloudflare"] = "mock"
+    asr_mode: Literal["mock", "cloudflare", "multi"] = "mock"
     cloudflare_daily_call_limit: int = Field(default=240, ge=1, le=240)
     cloudflare_daily_audio_seconds: int = Field(default=7200, ge=1, le=7200)
     ffmpeg_path: str = "ffmpeg"
@@ -63,6 +63,16 @@ class Settings(BaseSettings):
                 raise ValueError("실제 Cloudflare 전사는 Firebase 인증 모드에서만 실행합니다.")
             if not re.fullmatch(r"[a-fA-F0-9]{32}", self.cloudflare_account_id) or not self.cloudflare_api_token.get_secret_value().strip():
                 raise ValueError("Cloudflare 계정 ID와 서버 토큰을 설정하세요.")
+        if self.asr_mode == "multi":
+            import re
+            if self.auth_mode != "firebase" and self.app_env != "test":
+                raise ValueError("실제 세 ASR 전사는 Firebase 인증 모드에서만 실행합니다.")
+            if not re.fullmatch(r"[a-fA-F0-9]{32}", self.cloudflare_account_id) or not self.cloudflare_api_token.get_secret_value().strip():
+                raise ValueError("Cloudflare 계정 ID와 서버 토큰을 설정하세요.")
+            if not self.google_cloud_project.strip() or not self.google_cloud_location.strip():
+                raise ValueError("Google Cloud 프로젝트와 위치를 설정하세요.")
+            if not self.openrouter_api_key.get_secret_value().strip():
+                raise ValueError("OpenRouter 서버 API 키를 설정하세요.")
         if "*" in self.allowed_origins:
             raise ValueError("CORS에는 명시적인 로컬 출처를 지정하세요.")
         if self.auth_mode == "firebase":

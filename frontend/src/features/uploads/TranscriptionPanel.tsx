@@ -213,11 +213,11 @@ export default function TranscriptionPanel({
     try {
       replace(
         selection && selectedPlan
-          ? await api.createCloudflareRun(job, liveRequest.current, {
+          ? await api.createMultiRun(job, liveRequest.current, {
               ...selection,
               plan_sha256: selectedPlan.sha256,
             })
-          : await api.createCloudflareRun(job, liveRequest.current),
+          : await api.createMultiRun(job, liveRequest.current),
       );
       liveRequest.current = "";
       setExternalConsent(false);
@@ -306,14 +306,14 @@ export default function TranscriptionPanel({
                   disabled={busy || inProgress}
                   onChange={(e) => setExternalConsent(e.target.checked)}
                 />
-                학생 녹음이 아닌 이 음성을 Cloudflare로 보내 전사합니다.
+                학생 녹음이 아닌 이 음성을 Cloudflare·Google·OpenRouter로 보내 전사합니다.
               </label>
               <button
                 className="button primary"
                 disabled={!externalConsent || busy || inProgress || !planReady}
                 onClick={() => void startLive()}
               >
-                Cloudflare 실제 전사
+                3개 ASR 실제 전사
               </button>
             </div>
           )}
@@ -405,11 +405,11 @@ export default function TranscriptionPanel({
                     <span>
                       {run.mode === "mock"
                         ? "외부 ASR 호출 0회"
-                        : `Cloudflare 전송 시도 ${run.external_asr_calls}회`}
+                        : `외부 ASR 전송 시도 ${run.external_asr_calls}회`}
                     </span>
                     {run.mode === "live" && (
                       <span>
-                        {run.providers.cloudflare.completed_chunks || 0} /{" "}
+                        제공자별 최대 {run.providers.cloudflare.completed_chunks || 0} /{" "}
                         {run.providers.cloudflare.total_chunks || 0} 조각 저장
                       </span>
                     )}
@@ -472,7 +472,7 @@ export default function TranscriptionPanel({
                         ? "접수·결과 미확정 — 자동 재호출하지 않습니다."
                         : run.mode === "mock"
                           ? "모의 제공자 실패"
-                          : "Cloudflare 전사 중단"}{" "}
+                          : `${names[provider]} 전사 중단`}{" "}
                       ({run.providers[provider].error_code})
                     </p>
                   )}
@@ -481,7 +481,7 @@ export default function TranscriptionPanel({
                       <strong>
                         {run.mode === "mock"
                           ? "합성 전사문 · 실제 음성 인식 결과 아님"
-                          : "Cloudflare 실제 전사 · 검토 필요"}
+                          : `${names[provider]} 실제 전사 · 검토 필요`}
                       </strong>
                       {!!result.overlap_review?.candidates.length && (
                         <p role="status">

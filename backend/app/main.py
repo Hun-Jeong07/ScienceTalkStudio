@@ -148,10 +148,13 @@ def create_app(settings: Settings | None = None, repository=None, identity=None)
     @api.get("/api/v1/system")
     def system(user: User = Depends(approved_user)):
         status = "mock" if settings.auth_mode == "mock" else "emulator" if settings.auth_mode == "emulator" else "connected"
-        return {"mode": settings.asr_mode, "auth_mode": settings.auth_mode, "external_calls_enabled": settings.asr_mode == "cloudflare", "monthly_budget_krw": api.state.operations.cached_limits()['monthly_budget_krw'],
+        actual = settings.asr_mode in {"cloudflare", "multi"}
+        multi = settings.asr_mode == "multi"
+        return {"mode": settings.asr_mode, "auth_mode": settings.auth_mode, "external_calls_enabled": actual, "monthly_budget_krw": api.state.operations.cached_limits()['monthly_budget_krw'],
                 "services": [{"name": "Firebase Authentication", "status": status}, {"name": "Cloud Firestore", "status": status}, {"name": "서버 음성 저장소", "status": "connected"},
-                             {"name": "Cloudflare Whisper", "status": "configured" if settings.asr_mode == "cloudflare" else "not_connected"},
-                             *[{"name": name, "status": "not_connected"} for name in ["Google Cloud Storage", "Cloud Tasks", "Google STT V2", "OpenRouter Qwen"]]]}
+                             {"name": "Cloudflare Whisper", "status": "configured" if actual else "not_connected"},
+                             {"name": "Google STT V2", "status": "configured" if multi else "not_connected"},
+                             {"name": "OpenRouter Qwen", "status": "configured" if multi else "not_connected"}]}
 
     @api.post("/api/v1/jobs", status_code=501)
     def start_job(user: User = Depends(approved_user)):

@@ -138,7 +138,9 @@ npm.cmd --prefix frontend ci
 
 환경변수가 없으면 Mock입니다. 이 작업 폴더의 Git 제외 환경 파일에는 실제 Firebase 모드가 설정되어 있어 서버 ADC가 필요합니다. 이 개발 PC의 `.venv`는 Codex 번들 Python 3.12를 사용하며 번들 업데이트 시 실행 경로 복구 또는 재생성이 필요할 수 있습니다.
 
-이 PC의 ADC와 Cloudflare 키 설정은 완료했습니다. `/health`의 `auth_mode=firebase`는 실제 인증, `mode=cloudflare`는 Cloudflare 실제 전사 경로가 켜진 상태입니다. 연결 상태의 Cloudflare '설정됨'은 설정 상태이며 페이지를 열 때마다 외부 호출을 수행하지 않습니다. `ASR_MODE=mock`에서는 모의 실행만 가능합니다.
+`/health`의 `auth_mode=firebase`는 실제 인증을 뜻합니다. `mode=multi`이면 업로드된 음성을 30초 이하 WAV 조각으로 만들어 Cloudflare Whisper, Google STT V2, OpenRouter Qwen에 각각 전송하고 제공자별 원문 결과를 저장합니다. `mode=cloudflare`는 이전 Cloudflare 단독 경로이며, `ASR_MODE=mock`에서는 업로드 음성을 외부로 보내지 않습니다. 연결 상태의 '설정됨'은 서버 설정 상태일 뿐 페이지를 열 때 외부 호출하지 않습니다.
+
+세 ASR 실행에 필요한 서버 전용 설정은 `backend/.env`의 `ASR_MODE=multi`, Cloudflare 계정 ID/토큰, `GOOGLE_CLOUD_PROJECT`, `GOOGLE_CLOUD_LOCATION=global`, `OPENROUTER_API_KEY`입니다. Google은 JSON 키 대신 이 PC 또는 VM의 Application Default Credentials를 사용하며 해당 프로젝트에서 Speech-to-Text API가 활성화되어 있어야 합니다. 키는 채팅이나 Git에 넣지 않습니다. 실제 실행은 화면에서 학생 녹음이 아닌 자료에 대한 세 제공자 외부 전송을 명시적으로 확인한 뒤에만 시작합니다.
 
 ## 인증 모드
 

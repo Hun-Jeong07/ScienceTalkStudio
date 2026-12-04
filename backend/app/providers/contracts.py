@@ -1,4 +1,4 @@
-"""외부 ASR 계약. 실제 실행 경로는 Cloudflare만 명시적으로 연결한다."""
+"""외부 ASR 계약. 제공자 응답은 원문을 바꾸지 않고 공통 구조로만 감싼다."""
 import base64
 import math
 import re
@@ -100,6 +100,20 @@ def normalize(provider, model, raw):
     if provider not in PROVIDERS:
         raise ProviderFailure("UNKNOWN_PROVIDER")
     try:
+        if provider == "google" and isinstance(raw.get("results"), list):
+            parts, texts = [], []
+            for i, result in enumerate(raw["results"]):
+                alternatives = result.get("alternatives", [])
+                if not alternatives:
+                    continue
+                alternative = alternatives[0]
+                text = alternative["transcript"]
+                words = alternative.get("words", [])
+                parts.append(segment(i, text, words[0].get("startOffset") if words else None,
+                                     words[-1].get("endOffset") if words else None, alternative.get("confidence")))
+                texts.append(text)
+            return ProviderTranscript(provider=provider, model=model, language=raw.get("languageCode"),
+                                      text="".join(texts), segments=parts)
         if provider == "google":
             files = raw.get("results", {})
             if not isinstance(files, dict) or len(files) != 1:
@@ -164,9 +178,40 @@ class OpenRouterAdapter:
         raw = self.http.json("POST", "https://openrouter.ai/api/v1/audio/transcriptions",
                              headers={"Authorization": f"Bearer {self.token}"},
                              json={"model": self.model, "input_audio": {"data": audio_base64(audio), "format": format},
-                                   "language": "ko", "response_format": "verbose_json", "timestamp_granularities": ["segment"],
+                                   "language": "ko",
                                    "provider": {"zdr": True, "data_collection": "deny"}})
         return raw, normalize("openrouter", self.model, raw)
+
+
+class GoogleRecognizeAdapter:
+    """Cloud Speech-to-Text V2의 동기 Recognize를 작은 WAV 조각에 사용한다."""
+
+    model = "long"
+
+    def __init__(self, http: GuardedHTTP, project: str, location: str, token: str):
+        if not re.fullmatch(r"[a-z][a-z0-9-]{4,28}[a-z0-9]", project):
+            raise ValueError("잘못된 Google Cloud 프로젝트 ID")
+        if not re.fullmatch(r"[a-z0-9-]+", location):
+            raise ValueError("잘못된 Google Cloud 위치")
+        self.http, self.project, self.location, self.token = http, project, location, token
+        host = "speech.googleapis.com" if location == "global" else f"{location}-speech.googleapis.com"
+        self.url = f"https://{host}/v2/projects/{project}/locations/{location}/recognizers/_:recognize"
+
+    def transcribe(self, audio: bytes):
+        raw = self.http.json(
+            "POST", self.url,
+            headers={"Authorization": f"Bearer {self.token}"},
+            json={
+                "config": {
+                    "autoDecodingConfig": {},
+                    "languageCodes": ["ko-KR"],
+                    "model": self.model,
+                    "features": {"enableWordTimeOffsets": True, "enableAutomaticPunctuation": True},
+                },
+                "content": audio_base64(audio),
+            },
+        )
+        return raw, normalize("google", self.model, raw)
 
 
 class GoogleBatchAdapter:

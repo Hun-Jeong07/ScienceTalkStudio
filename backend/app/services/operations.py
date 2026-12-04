@@ -20,7 +20,7 @@ from app.schemas.models import now
 from app.schemas.operations import UsagePolicy
 
 REFERENCE = json.loads((Path(__file__).resolve().parents[1] / 'data' / 'usage-reference.json').read_text(encoding='utf-8'))
-ERRORS = set('RATE_LIMIT AUTH UPSTREAM REQUEST_REJECTED RESPONSE_TOO_LARGE RESULT_UNCONFIRMED INVALID_RESPONSE CHUNK_SIZE_LIMIT EXTERNAL_CALLS_DISABLED RESULT_PROVENANCE_INVALID ORIGINAL_HASH_MISMATCH LOCAL_DAILY_LIMIT LOCAL_MONTHLY_LIMIT LOCAL_USER_LIMIT LOCAL_CALLS_PAUSED LOCAL_LEDGER_INVALID ACCESS_OR_AUDIO_INVALID ASR_PLAN_INVALID SIMULATED_FAILURE SIMULATED_TIMEOUT'.split())
+ERRORS = set('RATE_LIMIT AUTH UPSTREAM REQUEST_REJECTED RESPONSE_TOO_LARGE RESULT_UNCONFIRMED INVALID_RESPONSE CHUNK_SIZE_LIMIT EXTERNAL_CALLS_DISABLED RESULT_PROVENANCE_INVALID ORIGINAL_HASH_MISMATCH LOCAL_DAILY_LIMIT LOCAL_MONTHLY_LIMIT LOCAL_USER_LIMIT LOCAL_CALLS_PAUSED LOCAL_LEDGER_INVALID ACCESS_OR_AUDIO_INVALID ASR_PLAN_INVALID GOOGLE_ADC_UNAVAILABLE RUN_CANCELLED TEST_EXTERNAL_CALLS_DISABLED SIMULATED_FAILURE SIMULATED_TIMEOUT'.split())
 
 
 def digest(value):
@@ -125,7 +125,7 @@ class OperationsService:
 
     def preflight(self, uid, pieces):
         seconds = sum(math.ceil((p.end_ms-p.start_ms)/1000) for p in pieces)
-        code = self.check_local_allowance(uid, len(pieces), seconds) if self.settings.asr_mode == 'cloudflare' else 'EXTERNAL_CALLS_DISABLED'
+        code = self.check_local_allowance(uid, len(pieces), seconds) if self.settings.asr_mode in {'cloudflare', 'multi'} else 'EXTERNAL_CALLS_DISABLED'
         reference = REFERENCE['cloudflare']
         return {'allowed_by_local_limits': code is None, 'reason': code, 'planned_calls': len(pieces), 'rounded_audio_seconds': seconds,
                 'estimated_neurons': str((Decimal(seconds)*Decimal(reference['neurons_per_audio_minute'])/60).quantize(Decimal('0.01'), rounding=ROUND_UP)),
@@ -210,5 +210,7 @@ class OperationsService:
                 'reservation_scope': 'this_server_auth_project_and_configured_account_only',
                 'provider_bill_krw': None, 'provider_remaining_free_neurons': None, 'firestore_actual_usage': None,
                 'reference': deepcopy(REFERENCE),
-                'connections': {'firebase': self.settings.auth_mode, 'cloudflare': 'configured' if self.settings.asr_mode == 'cloudflare' else 'disabled',
-                                'google_stt': 'not_connected', 'openrouter': 'not_connected'}}
+                'connections': {'firebase': self.settings.auth_mode,
+                                'cloudflare': 'configured' if self.settings.asr_mode in {'cloudflare', 'multi'} else 'disabled',
+                                'google_stt': 'configured' if self.settings.asr_mode == 'multi' else 'not_connected',
+                                'openrouter': 'configured' if self.settings.asr_mode == 'multi' else 'not_connected'}}

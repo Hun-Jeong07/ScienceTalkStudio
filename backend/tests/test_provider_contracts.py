@@ -3,7 +3,7 @@ import json
 import httpx
 import pytest
 
-from app.providers.contracts import CloudflareAdapter, GoogleBatchAdapter, GuardedHTTP, OpenRouterAdapter, ProviderFailure, normalize
+from app.providers.contracts import CloudflareAdapter, GoogleBatchAdapter, GoogleRecognizeAdapter, GuardedHTTP, OpenRouterAdapter, ProviderFailure, normalize
 
 TEXT = " 어, 아닌데. 3.0 kg · 5 m/s,  그대로야. "
 
@@ -70,6 +70,22 @@ def test_google_submit_poll_and_inline_result():
         adapter.poll("https://example.invalid/credential-target")
     with pytest.raises(ProviderFailure, match="GCS_URI_REQUIRED"):
         adapter.submit("file:///private.audio")
+
+
+def test_google_v2_synchronous_recognize_with_inline_wav():
+    def handler(request):
+        assert str(request.url) == "https://speech.googleapis.com/v2/projects/test-project/locations/global/recognizers/_:recognize"
+        payload = json.loads(request.content)
+        assert payload["content"] == "YWJj"
+        assert payload["config"]["autoDecodingConfig"] == {}
+        assert payload["config"]["languageCodes"] == ["ko-KR"]
+        return httpx.Response(200, json={"results": [{"alternatives": [{
+            "transcript": TEXT, "confidence": .9,
+            "words": [{"word": "어", "startOffset": "0.1s", "endOffset": "0.4s"}],
+        }]}], "languageCode": "ko-KR"})
+    _, result = GoogleRecognizeAdapter(guarded(handler), "test-project", "global", "test-only-token").transcribe(b"abc")
+    assert result.text == TEXT and result.language == "ko-KR"
+    assert result.segments[0].start_ms == 100 and result.segments[0].end_ms == 400
 
 
 @pytest.mark.parametrize("status,code,uncertain", [(401, "AUTH", False), (429, "RATE_LIMIT", False), (500, "UPSTREAM", True), (400, "REQUEST_REJECTED", False), (302, "REQUEST_REJECTED", False)])

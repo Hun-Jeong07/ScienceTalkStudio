@@ -175,7 +175,7 @@ export interface StructureResult {
   operation_id: string;
 }
 export interface System {
-  mode: "mock" | "cloudflare";
+  mode: "mock" | "cloudflare" | "multi";
   auth_mode: AuthMode;
   external_calls_enabled: boolean;
   monthly_budget_krw: number;

@@ -727,6 +727,22 @@ export const api = {
         }),
       },
     ),
+  createMultiRun: (
+    job: AudioJob,
+    requestId: string,
+    selection?: ASRSelection,
+  ) =>
+    request<TranscriptionRun>(
+      `/api/v1/projects/${encodeURIComponent(job.project_id)}/jobs/${job.id}/runs/multi`,
+      {
+        method: "POST",
+        body: body({
+          request_id: requestId,
+          consent: "three_asr_authorized_non_student",
+          ...selection,
+        }),
+      },
+    ),
   runs: (project: string, job: string) =>
     request<{ items: TranscriptionRun[] }>(
       `/api/v1/projects/${encodeURIComponent(project)}/jobs/${job}/runs`,

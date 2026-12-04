@@ -1,0 +1,297 @@
+"""한 업로드를 세 ASR에 독립 전송하고 제공자별 불변 결과를 저장한다."""
+import hashlib
+import json
+import math
+from uuid import NAMESPACE_URL, uuid5
+
+import httpx
+from fastapi import HTTPException
+
+from app.providers.contracts import (
+    CloudflareAdapter,
+    GoogleRecognizeAdapter,
+    GuardedHTTP,
+    OpenRouterAdapter,
+    ProviderFailure,
+    ProviderTranscript,
+)
+from app.schemas.models import User, now
+from app.schemas.transcription import ProviderState, TranscriptionRun
+from app.services.asr_plan import create_plan, request_settings, slices
+from app.services.audio_chunks import extract_chunk, offset_transcript
+
+PROVIDER_KEYS = ("cloudflare", "google", "openrouter")
+MODELS = {
+    "cloudflare": CloudflareAdapter.model,
+    "google": GoogleRecognizeAdapter.model,
+    "openrouter": OpenRouterAdapter.model,
+}
+
+
+class MultiASRRuns:
+    def __init__(self, service):
+        self.service = service
+        self.repo, self.jobs, self.storage = service.repo, service.jobs, service.storage
+        self.settings = self.jobs.settings
+        self._google_credentials = None
+
+    def enabled(self):
+        return self.settings.asr_mode == "multi"
+
+    def create(self, project_id, job_id, payload, user):
+        self.jobs.access(project_id, user, True)
+        if not self.enabled():
+            raise HTTPException(503, "세 ASR 실제 전사가 비활성화되어 있습니다.")
+        with self.storage.lock(job_id):
+            job = self.jobs.repo.get(project_id, job_id)
+            original = self.storage.folder(job_id) / "original.audio"
+            if job["status"] != "READY" or not job.get("audio") or not original.is_file():
+                raise HTTPException(409, "이 서버에 업로드를 완료한 음성이 필요합니다.")
+            run_id = str(uuid5(NAMESPACE_URL, f"multi-asr:{project_id}:{job_id}:{user.uid}:{payload.request_id}"))
+            try:
+                existing = self.repo.get(project_id, job_id, run_id)
+                previous = existing.get("segmentation_request") or {"strategy": "fixed30", "vad_mode": 1, "plan_sha256": None}
+                if previous != request_settings(payload):
+                    raise HTTPException(409, "같은 요청 ID로 분할 설정을 변경할 수 없습니다.")
+                return self.service.snapshot(existing)
+            except HTTPException as error:
+                if error.status_code != 404:
+                    raise
+            if any(item["status"] in {"QUEUED", "RUNNING"} for item in self.repo.list(project_id, job_id)):
+                raise HTTPException(409, "진행 중인 전사를 완료하거나 취소하세요.")
+            plan = create_plan(self.jobs, job, payload.segmentation_strategy, payload.vad_mode)
+            if payload.plan_sha256 and payload.plan_sha256 != plan["sha256"]:
+                raise HTTPException(409, "분할 계획이 바뀌었습니다. 예상량을 다시 확인하세요.")
+            pieces = slices(plan, job["sha256"], math.ceil(job["audio"]["duration_seconds"] * 1000))
+            seconds = sum(math.ceil((piece.end_ms - piece.start_ms) / 1000) for piece in pieces)
+            if len(pieces) > self.settings.cloudflare_daily_call_limit or seconds > self.settings.cloudflare_daily_audio_seconds:
+                raise HTTPException(413, "설정된 제공자별 처리 한도보다 긴 음성입니다.")
+            providers = {key: ProviderState(total_chunks=len(pieces)).model_dump() for key in PROVIDER_KEYS}
+            timestamp = now()
+            run = TranscriptionRun(
+                id=run_id,
+                project_id=project_id,
+                job_id=job_id,
+                owner_uid=user.uid,
+                source_sha256=job["sha256"],
+                scenario=None,
+                mode="live",
+                provider_charge_krw=None,
+                segmentation_plan=plan,
+                segmentation_request=request_settings(payload),
+                consent=payload.consent,
+                providers=providers,
+                created_at=timestamp,
+                updated_at=timestamp,
+            ).model_dump()
+            return self.service.snapshot(self.repo.create(run))
+
+    def owner_still_approved(self, run):
+        repository = self.jobs.projects
+        if hasattr(repository, "db"):
+            profile = repository.db.collection("users").document(run["owner_uid"]).get().to_dict()
+        else:
+            with repository.lock:
+                profile = repository.read().get("users", {}).get(run["owner_uid"])
+        if not profile:
+            raise HTTPException(403, "전사 소유자의 승인을 확인할 수 없습니다.")
+        self.jobs.access(run["project_id"], User(**profile, mode=self.settings.auth_mode), True)
+
+    def progress(self, run, **changes):
+        for _ in range(4):
+            current = self.repo.get(run["project_id"], run["job_id"], run["id"])
+            try:
+                return self.repo.update(current, **changes)
+            except HTTPException as error:
+                if error.status_code != 409:
+                    raise
+        raise HTTPException(409, "전사 상태 갱신 충돌")
+
+    def reserve(self, run, provider, piece):
+        """호출 전에 전송 의도를 저장하여 프로세스 재시작 시 중복 전송을 막는다."""
+        intent = self.service.folder(run["job_id"], run["id"]) / f".dispatch-{provider}-{piece.index:04d}"
+        try:
+            with intent.open("xb") as output:
+                output.write(b"reserved")
+                output.flush()
+                import os
+                os.fsync(output.fileno())
+        except FileExistsError:
+            raise ProviderFailure("RESULT_UNCONFIRMED", uncertain=True) from None
+
+    def google_token(self):
+        try:
+            import google.auth
+            from google.auth.transport.requests import Request
+            credentials = self._google_credentials
+            if credentials is None:
+                credentials, _ = google.auth.default(
+                    scopes=["https://www.googleapis.com/auth/cloud-platform"],
+                    quota_project_id=self.settings.google_cloud_project,
+                )
+                self._google_credentials = credentials
+            if not credentials.valid:
+                credentials.refresh(Request())
+            if not credentials.token:
+                raise RuntimeError()
+            return credentials.token
+        except Exception:
+            raise ProviderFailure("GOOGLE_ADC_UNAVAILABLE") from None
+
+    def call(self, provider, audio):
+        if self.settings.app_env == "test":
+            raise ProviderFailure("TEST_EXTERNAL_CALLS_DISABLED")
+        with httpx.Client() as client:
+            guarded = GuardedHTTP(client, allow_external=True)
+            if provider == "cloudflare":
+                adapter = CloudflareAdapter(
+                    guarded,
+                    self.settings.cloudflare_account_id,
+                    self.settings.cloudflare_api_token.get_secret_value(),
+                )
+            elif provider == "google":
+                adapter = GoogleRecognizeAdapter(
+                    guarded,
+                    self.settings.google_cloud_project,
+                    self.settings.google_cloud_location,
+                    self.google_token(),
+                )
+            else:
+                adapter = OpenRouterAdapter(guarded, self.settings.openrouter_api_key.get_secret_value())
+            return adapter.transcribe(audio)
+
+    def validate_source(self, run):
+        original = self.storage.folder(run["job_id"]) / "original.audio"
+        if not original.is_file():
+            raise ProviderFailure("ORIGINAL_HASH_MISMATCH")
+        with original.open("rb") as source:
+            if hashlib.file_digest(source, "sha256").hexdigest() != run["source_sha256"]:
+                raise ProviderFailure("ORIGINAL_HASH_MISMATCH")
+
+    def process_provider(self, run, provider, pieces, plan_digest, job):
+        folder = self.service.folder(run["job_id"], run["id"])
+        final = folder / f"{provider}.json"
+        if final.exists():
+            data = final.read_bytes()
+            envelope = json.loads(data)
+            if (envelope.get("mode") != "live" or envelope.get("source_sha256") != run["source_sha256"]
+                    or envelope.get("plan_sha256") != plan_digest or envelope.get("chunk_count") != len(pieces)):
+                raise ProviderFailure("RESULT_PROVENANCE_INVALID", uncertain=True)
+            return hashlib.sha256(data).hexdigest(), len(pieces), 0
+
+        chunks, segments, texts, dispatched = [], [], [], 0
+        for piece in pieces:
+            current = self.repo.get(run["project_id"], run["job_id"], run["id"])
+            if current["cancel_requested"] or (folder / "cancel.request").exists():
+                raise ProviderFailure("RUN_CANCELLED")
+            self.owner_still_approved(current)
+            target = folder / f"{provider}-chunk-{piece.index:04d}.json"
+            if target.exists():
+                envelope = json.loads(target.read_text(encoding="utf-8"))
+                if (envelope.get("source_sha256") != run["source_sha256"] or envelope.get("piece") != piece.model_dump()
+                        or envelope.get("plan_sha256") != plan_digest):
+                    raise ProviderFailure("RESULT_PROVENANCE_INVALID", uncertain=True)
+            else:
+                audio_path = extract_chunk(self.storage, job, piece, self.settings.ffmpeg_path)
+                try:
+                    state = {**current["providers"][provider], "status": "RUNNING", "attempts": piece.index + 1}
+                    current = self.progress(current, providers={**current["providers"], provider: state})
+                    self.reserve(current, provider, piece)
+                    current = self.progress(current, external_asr_calls=current["external_asr_calls"] + 1, audio_processed=True)
+                    dispatched += 1
+                    raw, transcript = self.call(provider, audio_path.read_bytes())
+                    envelope = {
+                        "mode": "live",
+                        "audio_processed": True,
+                        "source_sha256": run["source_sha256"],
+                        "piece": piece.model_dump(),
+                        "plan_sha256": plan_digest,
+                        "raw": raw,
+                        "transcript": offset_transcript(transcript, piece).model_dump(),
+                    }
+                    self.service.write_result(run, f"{provider}-chunk-{piece.index:04d}", envelope)
+                finally:
+                    audio_path.unlink(missing_ok=True)
+            transcript = ProviderTranscript.model_validate(envelope["transcript"])
+            chunks.append({"piece": piece.model_dump(), "response": envelope["raw"]})
+            texts.append(transcript.text)
+            segments.extend(transcript.segments)
+            current = self.repo.get(run["project_id"], run["job_id"], run["id"])
+            state = {**current["providers"][provider], "completed_chunks": piece.index + 1}
+            self.progress(current, providers={**current["providers"], provider: state})
+
+        combined = ProviderTranscript(
+            provider=provider,
+            model=MODELS[provider],
+            mode="live",
+            language="ko",
+            text="\n".join(texts),
+            segments=segments,
+        )
+        envelope = {
+            "mode": "live",
+            "audio_processed": True,
+            "source_sha256": run["source_sha256"],
+            "chunk_count": len(pieces),
+            "plan_sha256": plan_digest,
+            "segmentation_plan": run.get("segmentation_plan"),
+            "raw": {"chunks": chunks},
+            "transcript": combined.model_dump(),
+        }
+        return self.service.write_result(run, provider, envelope), len(pieces), dispatched
+
+    def process_locked(self, marker, run):
+        folder = self.service.folder(run["job_id"], run["id"])
+        try:
+            if not self.enabled():
+                raise ProviderFailure("EXTERNAL_CALLS_DISABLED")
+            self.owner_still_approved(run)
+            self.validate_source(run)
+            job = self.jobs.repo.get(run["project_id"], run["job_id"])
+            plan = run.get("segmentation_plan")
+            pieces = slices(plan, run["source_sha256"], math.ceil(job["audio"]["duration_seconds"] * 1000))
+            run = self.progress(run, status="RUNNING", error_code=None)
+            for provider in PROVIDER_KEYS:
+                current = self.repo.get(run["project_id"], run["job_id"], run["id"])
+                if current["cancel_requested"] or (folder / "cancel.request").exists():
+                    break
+                state = current["providers"][provider]
+                if state["status"] not in {"PENDING", "RUNNING"}:
+                    continue
+                try:
+                    digest, count, _ = self.process_provider(current, provider, pieces, plan["sha256"], job)
+                    current = self.repo.get(run["project_id"], run["job_id"], run["id"])
+                    next_state = {**current["providers"][provider], "status": "SUCCEEDED", "error_code": None,
+                                  "result_run_id": run["id"], "result_sha256": digest, "completed_chunks": count}
+                except ProviderFailure as error:
+                    current = self.repo.get(run["project_id"], run["job_id"], run["id"])
+                    if error.code == "RUN_CANCELLED":
+                        break
+                    next_state = {**current["providers"][provider],
+                                  "status": "UNKNOWN" if error.uncertain else "FAILED", "error_code": error.code}
+                self.progress(current, providers={**current["providers"], provider: next_state})
+
+            current = self.repo.get(run["project_id"], run["job_id"], run["id"])
+            cancelled = current["cancel_requested"] or (folder / "cancel.request").exists()
+            providers = current["providers"]
+            if cancelled:
+                providers = {key: ({**value, "status": "CANCELLED"} if value["status"] in {"PENDING", "RUNNING"} else value)
+                             for key, value in providers.items()}
+                status = "CANCELLED"
+            else:
+                states = [value["status"] for value in providers.values()]
+                status = "SUCCEEDED" if all(value == "SUCCEEDED" for value in states) else "PARTIAL" if "SUCCEEDED" in states else "FAILED"
+            self.progress(current, status=status, providers=providers, cancel_requested=cancelled, completed_at=now())
+            marker.unlink(missing_ok=True)
+        except ProviderFailure as error:
+            current = self.repo.get(run["project_id"], run["job_id"], run["id"])
+            providers = {key: ({**value, "status": "UNKNOWN" if error.uncertain else "FAILED", "error_code": error.code}
+                               if value["status"] in {"PENDING", "RUNNING"} else value) for key, value in current["providers"].items()}
+            self.progress(current, status="FAILED", providers=providers, error_code=error.code, completed_at=now())
+            marker.unlink(missing_ok=True)
+        except HTTPException as error:
+            if error.status_code not in {403, 404, 422}:
+                raise
+            current = self.repo.get(run["project_id"], run["job_id"], run["id"])
+            self.progress(current, status="FAILED", error_code="ACCESS_OR_AUDIO_INVALID", completed_at=now())
+            marker.unlink(missing_ok=True)
