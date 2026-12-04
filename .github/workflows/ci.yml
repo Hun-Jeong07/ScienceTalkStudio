@@ -45,6 +45,10 @@ jobs:
       - run: npm run build
       - name: Build PC-only screen
         run: VITE_LOCAL_ASR=true npm run build -- --outDir ../backend/.local/pc-asr-web
+      - name: Build and verify isolated public demo
+        run: |
+          VITE_PUBLIC_DEMO=true npm run build -- --outDir ../.local/public-demo-web
+          python ../scripts/check-public-demo.py
   firebase-emulators:
     runs-on: ubuntu-latest
     steps:

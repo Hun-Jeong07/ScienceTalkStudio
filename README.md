@@ -1,5 +1,7 @@
 # ScienceTalk Studio
 
+**공개 합성 체험:** [sciencetalk-studio.web.app](https://sciencetalk-studio.web.app/) · [체험 범위와 재배포](docs/public-demo.md). 다른 사람도 접속해 합성 전사문을 수정·저장·내보낼 수 있습니다. 실제 녹음 업로드와 별개입니다.
+
 **PC 전용 전사:** 외부 전송 없이 녹음을 처리하려면 [로컬 전사 실행 안내](docs/pc-local-asr.md)를 사용하세요. 준비 후 [localhost:5180](http://localhost:5180)에서 직접 시작합니다. 이 모드는 Firebase·외부 ASR·VM에 연결하지 않습니다.
 
 과학 교실 담화 전사·검토 도구. **Cloudflare 실제 전사 → 원본·구간 듣기 → 편집 → Firestore 수정 저장 → TXT·CSV·JSON 내보내기**를 구현했습니다. 인증·작업·수정본·이력은 실제 Firebase, 원본 음성과 제공자 응답은 서버 비공개 디스크에 보존합니다. Firebase Spark와 Cloudflare Workers Free를 유지하며 Google STT·OpenRouter는 미연결입니다.
