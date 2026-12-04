@@ -1866,3 +1866,11 @@ select {
 .study-timing-list { padding-left: 1.25rem; }
 .study-timing-list li { margin: .8rem 0; overflow-wrap: anywhere; }
 .study-timing-list span { display: block; font-size: .85rem; color: #52655c; }
+.work-dashboard { margin: 1.25rem 0; }
+.work-dashboard-body { margin-top: .75rem; padding: 1rem; background: white; border: 1px solid var(--border); border-radius: 12px; }
+.work-dashboard-controls { display: flex; flex-wrap: wrap; gap: .75rem; align-items: end; }
+.work-dashboard-list { list-style: none; padding: 0; }
+.work-dashboard-list li { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; padding: .8rem 0; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
+.work-dashboard-list li > div { flex: 1 1 200px; min-width: 0; }
+.work-dashboard-list span, .work-dashboard-list time { display: block; color: var(--text-muted, #52655c); font-size: .85rem; }
+.work-dashboard-body > button { margin: .35rem .5rem .35rem 0; }

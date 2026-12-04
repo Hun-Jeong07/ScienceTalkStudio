@@ -8,6 +8,11 @@ vi.mock("../services/api", () => ({
     health: vi.fn(),
     me: vi.fn(),
     projects: vi.fn(),
+    project: vi.fn(),
+    dashboardWork: vi.fn(),
+    jobs: vi.fn(),
+    uploadLimits: vi.fn(),
+    runTranscript: vi.fn(),
     system: vi.fn(),
     transcript: vi.fn(),
     createProject: vi.fn(),
@@ -53,6 +58,7 @@ const segment = {
 };
 beforeEach(() => {
   vi.resetAllMocks();
+  window.history.replaceState(null, "", "/");
   localStorage.clear();
   sessionStorage.clear();
   vi.mocked(api.health).mockResolvedValue({
@@ -79,6 +85,79 @@ beforeEach(() => {
   vi.mocked(api.members).mockResolvedValue({ items: [] });
 });
 describe("간결한 작업 화면", () => {
+  it("작업 모아보기에서 현재 목록 밖 프로젝트의 업로드로 이동한다", async () => {
+    vi.mocked(api.dashboardWork).mockResolvedValue({
+      items: [
+        {
+          id: "p2:j2:upload",
+          kind: "upload",
+          project_id: "p2",
+          job_id: "j2",
+          run_id: null,
+          project_title: "이전 연구",
+          file_name: "이전-업로드.wav",
+          shared: false,
+          archived: false,
+          status: "FAILED",
+          mode: null,
+          created_at: "2026-12-01T00:00:00Z",
+          updated_at: "2026-12-01T00:00:00Z",
+          review: null,
+          can_open_review: false,
+        },
+      ],
+      next_cursor: null,
+      observed_at: "",
+      scope: {
+        archived: false,
+        project_count: 1,
+        enumeration_complete: true,
+        ordering: "project_job_run_id",
+        review_source: "active_server_saved_segments",
+        max_overview_segments: 2000,
+      },
+    });
+    vi.mocked(api.project).mockResolvedValue({
+      ...project,
+      id: "p2",
+      title: "이전 연구",
+    });
+    vi.mocked(api.jobs).mockResolvedValue({
+      items: [
+        {
+          id: "j2",
+          project_id: "p2",
+          owner_uid: user.uid,
+          file_name: "이전-업로드.wav",
+          size_bytes: 1,
+          sha256: "a".repeat(64),
+          status: "FAILED",
+          uploaded_bytes: 0,
+          revision: 1,
+          created_at: "",
+          expires_at: "",
+          chunk_bytes: 4194304,
+          error: null,
+          audio: null,
+        },
+      ],
+    });
+    vi.mocked(api.uploadLimits).mockResolvedValue({
+      max_bytes: 104857600,
+      max_seconds: 7200,
+    });
+    render(<App />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "작업 모아보기" }),
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "작업 보기" }));
+    await waitFor(() =>
+      expect(window.location.hash).toContain("project=p2&job=j2"),
+    );
+    expect(api.project).toHaveBeenCalledWith("p2");
+    expect(await screen.findByText("이전-업로드.wav")).toBeVisible();
+    expect(api.jobs).toHaveBeenCalledWith("p2");
+  });
   it("프로젝트와 샘플 작업을 바로 보여 준다", async () => {
     render(<App />);
     expect(await screen.findByText("프로젝트가 없습니다.")).toBeVisible();

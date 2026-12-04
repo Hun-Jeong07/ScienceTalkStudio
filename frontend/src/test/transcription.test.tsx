@@ -9,6 +9,7 @@ import type { AudioJob, RunProviderState, TranscriptionRun } from "../types";
 vi.mock("../services/api", () => ({
   api: {
     runs: vi.fn(),
+    runStatus: vi.fn(),
     createRun: vi.fn(),
     runResult: vi.fn(),
     cancelRun: vi.fn(),
@@ -60,6 +61,32 @@ beforeEach(() => {
 });
 
 describe("모의 전사 실행과 결과", () => {
+  it("최근 20개 이력 밖의 직접 이동 실행을 유지하고 다시 불러온다", async () => {
+    window.history.replaceState(
+      null,
+      "",
+      "/#uploads?project=p1&job=j1&run=older-run",
+    );
+    vi.mocked(api.runs).mockResolvedValue({ items: [] });
+    vi.mocked(api.runStatus).mockResolvedValue({ ...run, id: "older-run" });
+    const onOpenReview = vi.fn();
+    render(
+      <TranscriptionPanel job={job} writable onOpenReview={onOpenReview} />,
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "편집기에서 열기" }),
+    );
+    expect(onOpenReview).toHaveBeenCalledWith({
+      project_id: "p1",
+      job_id: "j1",
+      run_id: "older-run",
+    });
+    fireEvent.click(screen.getByRole("button", { name: "이력 새로고침" }));
+    await waitFor(() => expect(api.runStatus).toHaveBeenCalledTimes(2));
+    expect(
+      screen.getByRole("button", { name: "편집기에서 열기" }),
+    ).toBeVisible();
+  });
   it("완료된 모의 실행도 같은 프로젝트의 저장 편집기로 연다", async () => {
     const onOpenReview = vi.fn();
     render(

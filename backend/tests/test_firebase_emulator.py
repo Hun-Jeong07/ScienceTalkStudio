@@ -111,6 +111,25 @@ def test_auth_approval_firestore_projects_and_isolation(tmp_path):
     assert len(mock_restarted.get(mock_review+'/history',headers=researcher).json()['items'])==1
     assert 'MOCK' in mock_restarted.get(mock_review+'/export?format=txt',headers=researcher).text
     assert mock_restarted.get(f'{runs}/{rid}',headers=researcher).json()['external_asr_calls']==0
+    # 전체 사용자 컬렉션을 훑지 않고 현재 공유 프로젝트 안의 작업/실행을 페이지로 읽는다.
+    dashboard='/api/v1/dashboard/work'
+    dashboard_rows=[]; dashboard_cursor=''
+    for _ in range(10):
+        response=mock_restarted.get(dashboard,headers=researcher,params={'limit':1,'cursor':dashboard_cursor})
+        assert response.status_code==200,response.text
+        data=response.json();dashboard_rows.extend(data['items']);dashboard_cursor=data['next_cursor']
+        if not dashboard_cursor: break
+    assert not dashboard_cursor and len(dashboard_rows)==2
+    dashboard_run=next(row for row in dashboard_rows if row['kind']=='run')
+    assert dashboard_run['review']=={'state':'NEEDS_REVIEW','total_segments':6,'reviewed_segments':1,'reason':None}
+    assert dashboard_run['mode']=='mock' and dashboard_run['can_open_review']
+    shared_dashboard=mock_restarted.get(dashboard,headers=outsider).json()
+    assert len(shared_dashboard['items'])==2 and all(row['shared'] for row in shared_dashboard['items'])
+    assert mock_restarted.get(dashboard,headers=admin).json()['items']==[]
+    cursor=mock_restarted.get(dashboard,headers=researcher,params={'limit':1}).json()['next_cursor']
+    assert mock_restarted.get(dashboard,headers=outsider,params={'cursor':cursor}).status_code==409
+    assert TestClient(create_app(settings)).get(dashboard,headers=researcher,params={'cursor':cursor}).status_code==409
+    assert mock_restarted.get(mock_review,headers=researcher).json()==mock_loaded
     # 실제 모드 경로를 가짜 HTTP 응답으로 완료하고 수정본/이력 트랜잭션을 SDK로 검증한다.
     from pydantic import SecretStr
     from app.providers.contracts import normalize
@@ -613,6 +632,7 @@ def test_auth_approval_firestore_projects_and_isolation(tmp_path):
     assert snapshot_restarted.get(snapshot_base,headers=researcher).status_code==403
     assert snapshot_restarted.get(snapshot_base+'/export?format=zip',headers=researcher).status_code==403
     assert timing_restarted.get(timing_path,headers=researcher).status_code==403
+    assert newest.get('/api/v1/dashboard/work',headers=researcher).status_code==403
     assert timing_restarted.post(timing_path,headers=researcher,json=timing_body).status_code==403
     # Exercise throttling separately from approval assertions; admins have no rate bypass.
     policy=policy_restarted.get(op+'/policy',headers=admin).json()

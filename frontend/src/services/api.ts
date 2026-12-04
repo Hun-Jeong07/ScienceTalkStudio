@@ -36,6 +36,7 @@ import type {
   StructureResult,
 } from "../types";
 import { getToken } from "./auth-token";
+import type { WorkPage } from "../types/dashboard";
 import type {
   StudyCondition,
   TimingSession,
@@ -140,6 +141,11 @@ async function downloadFile(
   return { url, filename };
 }
 export const api = {
+  dashboardWork: (archived: boolean, cursor = "", signal?: AbortSignal) =>
+    request<WorkPage>(
+      `/api/v1/dashboard/work?archived=${archived}&cursor=${encodeURIComponent(cursor)}`,
+      { signal },
+    ),
   studyTimings: (run: ReviewContext, cursor = "", signal?: AbortSignal) =>
     request<TimingPage>(
       `${timingPath(run)}?cursor=${encodeURIComponent(cursor)}`,
@@ -703,6 +709,8 @@ export const api = {
     request<{ items: Project[]; total: number }>(
       `/api/v1/projects?limit=100&offset=${offset}&archived=${archived}`,
     ),
+  project: (id: string) =>
+    request<Project>(`/api/v1/projects/${encodeURIComponent(id)}`),
   createProject: (title: string, description: string) =>
     request<Project>("/api/v1/projects", {
       method: "POST",

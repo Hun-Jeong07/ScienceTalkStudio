@@ -43,6 +43,18 @@ export async function hashFile(
   return bytesToHex(hash.digest());
 }
 
+async function visibleJobs(projectId: string) {
+  const params = new URLSearchParams(window.location.hash.split("?")[1]);
+  const result = await api.jobs(projectId);
+  const targetId =
+    params.get("project") === projectId ? params.get("job") : null;
+  if (targetId && !result.items.some((job) => job.id === targetId)) {
+    const target = await api.uploadJob(projectId, targetId);
+    return { items: [target, ...result.items] };
+  }
+  return result;
+}
+
 export default function UploadJobs({
   projects,
   uid,
@@ -74,6 +86,7 @@ export default function UploadJobs({
   const [loading, setLoading] = useState(false);
   const controller = useRef<AbortController | null>(null);
   const fileInput = useRef<HTMLInputElement | null>(null);
+  const focusedJob = useRef("");
   const pendingRequest = useRef({
     project: "",
     sha: "",
@@ -83,6 +96,24 @@ export default function UploadJobs({
   const project = projects.find((p) => p.id === projectId);
   const writable = project?.owner_uid === uid && !project.archived;
   const active = jobs.some((j) => j.status === "VALIDATING");
+
+  useEffect(() => {
+    if (loading) return;
+    const params = new URLSearchParams(window.location.hash.split("?")[1]);
+    const jobId =
+      params.get("project") === projectId ? params.get("job") : null;
+    const key = `${projectId}:${jobId}`;
+    if (
+      jobId &&
+      focusedJob.current !== key &&
+      jobs.some((job) => job.id === jobId)
+    ) {
+      document
+        .getElementById(`job-${jobId}`)
+        ?.scrollIntoView?.({ block: "start" });
+      focusedJob.current = key;
+    }
+  }, [projectId, loading, jobs]);
 
   useEffect(() => {
     if (projects.length && !projects.some((p) => p.id === projectId))
@@ -107,7 +138,7 @@ export default function UploadJobs({
     setLoading(true);
     setJobs([]);
     setError("");
-    void Promise.all([api.jobs(projectId), api.uploadLimits(projectId)])
+    void Promise.all([visibleJobs(projectId), api.uploadLimits(projectId)])
       .then(([result, nextLimits]) => {
         if (alive) {
           setJobs(result.items);
@@ -134,8 +165,7 @@ export default function UploadJobs({
         window.clearInterval(timer);
         return;
       }
-      void api
-        .jobs(projectId)
+      void visibleJobs(projectId)
         .then((r) => {
           if (alive) setJobs(r.items);
         })
@@ -154,7 +184,7 @@ export default function UploadJobs({
   }
   async function reload() {
     try {
-      setJobs((await api.jobs(projectId)).items);
+      setJobs((await visibleJobs(projectId)).items);
       setError("");
     } catch (e) {
       setError(e instanceof Error ? e.message : "작업을 불러오지 못했습니다.");
@@ -253,7 +283,7 @@ export default function UploadJobs({
       );
       // 모호한 네트워크 실패도 서버에 남은 작업과 실제 전송 위치를 복원한다.
       try {
-        setJobs((await api.jobs(projectId)).items);
+        setJobs((await visibleJobs(projectId)).items);
       } catch {
         /* 기존 작업 표시 유지 */
       }
@@ -386,7 +416,11 @@ export default function UploadJobs({
       )}
       <div className="upload-jobs">
         {jobs.map((job) => (
-          <article className="settings-card audio-job" key={job.id}>
+          <article
+            className="settings-card audio-job"
+            key={job.id}
+            id={`job-${job.id}`}
+          >
             <div className="job-heading">
               <strong>{job.file_name}</strong>
               <span className={`tag job-${job.status.toLowerCase()}`}>

@@ -8,6 +8,7 @@ import type { AudioJob, Project } from "../types";
 vi.mock("../services/api", () => ({
   api: {
     jobs: vi.fn(),
+    uploadJob: vi.fn(),
     uploadLimits: vi.fn(),
     createUpload: vi.fn(),
     uploadChunk: vi.fn(),
@@ -70,6 +71,54 @@ beforeEach(() => {
   });
 });
 afterEach(() => window.history.replaceState(null, "", "/"));
+
+it("최근 목록에 없는 직접 이동 작업도 읽고 새로고침 뒤 유지한다", async () => {
+  window.history.replaceState(null, "", "/#uploads?project=p1&job=old-job");
+  const target = {
+    ...job,
+    id: "old-job",
+    file_name: "이전-합성.wav",
+    status: "FAILED" as const,
+  };
+  vi.mocked(api.uploadJob).mockResolvedValue(target);
+  render(<UploadJobs projects={[project]} uid="owner" />);
+  await screen.findByText("이전-합성.wav");
+  expect(api.uploadJob).toHaveBeenCalledWith("p1", "old-job");
+  fireEvent.click(screen.getByRole("button", { name: "새로고침" }));
+  await waitFor(() => expect(api.uploadJob).toHaveBeenCalledTimes(2));
+  expect(screen.getByText("이전-합성.wav")).toBeVisible();
+});
+
+it("다른 프로젝트로 바꾸면 이전 직접 이동 작업의 늦은 응답을 버린다", async () => {
+  window.history.replaceState(null, "", "/#uploads?project=p1&job=old-job");
+  let finish!: (job: AudioJob) => void;
+  vi.mocked(api.uploadJob).mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+  render(
+    <UploadJobs
+      projects={[project, { ...project, id: "p2", title: "다른 연구" }]}
+      uid="owner"
+    />,
+  );
+  await waitFor(() => expect(api.uploadJob).toHaveBeenCalled());
+  fireEvent.change(screen.getByLabelText("프로젝트"), {
+    target: { value: "p2" },
+  });
+  await waitFor(() => expect(api.jobs).toHaveBeenCalledWith("p2"));
+  finish({
+    ...job,
+    id: "old-job",
+    file_name: "늦은-합성.wav",
+    status: "FAILED",
+  });
+  await waitFor(() =>
+    expect(screen.queryByText("늦은-합성.wav")).not.toBeInTheDocument(),
+  );
+});
 
 it("참여 인원은 입력한 값만 새 업로드 요청에 기록한다", async () => {
   render(<UploadJobs projects={[project]} uid="owner" />);

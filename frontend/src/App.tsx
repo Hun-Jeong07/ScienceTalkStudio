@@ -20,6 +20,7 @@ import type { Project, ReviewContext, System, Transcript } from "./types";
 import TranscriptEditor from "./components/TranscriptEditor";
 import UploadJobs from "./features/uploads/UploadJobs";
 import RunReview from "./features/uploads/RunReview";
+import WorkDashboard from "./features/projects/WorkDashboard";
 
 type Page = "projects" | "uploads" | "review" | "system" | "guide" | "admin";
 const roles = {
@@ -368,6 +369,38 @@ function Workspace() {
                       더 보기
                     </button>
                   )}
+                  <WorkDashboard
+                    key={`${user.uid}-${archived}`}
+                    archived={archived}
+                    onOpenReview={openReview}
+                    onOpenJobs={(project, job, run) => {
+                      void api
+                        .project(project)
+                        .then((target) => {
+                          if (target.archived !== archived)
+                            throw new Error(
+                              "프로젝트 보관 상태가 바뀌었습니다. 목록을 새로고침하세요.",
+                            );
+                          setProjects((previous) => [
+                            target,
+                            ...previous.filter((p) => p.id !== target.id),
+                          ]);
+                          window.history.replaceState(
+                            null,
+                            "",
+                            `#uploads?${new URLSearchParams({ project, job, ...(run ? { run } : {}) })}`,
+                          );
+                          setPage("uploads");
+                        })
+                        .catch((e) =>
+                          setError(
+                            e instanceof Error
+                              ? e.message
+                              : "작업을 열 수 없습니다.",
+                          ),
+                        );
+                    }}
+                  />
                   <section className="sample-shortcut">
                     <span className="stat-icon mint">
                       <AudioLines size={21} />

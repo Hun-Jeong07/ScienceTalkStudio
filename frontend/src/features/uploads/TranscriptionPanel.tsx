@@ -42,6 +42,17 @@ const runLabel = (run: TranscriptionRun) =>
 const hashParams = () =>
   new URLSearchParams(window.location.hash.split("?")[1]);
 
+async function visibleRuns(job: AudioJob) {
+  const params = hashParams();
+  const requested = params.get("job") === job.id ? params.get("run") : null;
+  const response = await api.runs(job.project_id, job.id);
+  if (requested && !response.items.some((item) => item.id === requested)) {
+    const target = await api.runStatus(job, requested);
+    return { items: [target, ...response.items] };
+  }
+  return response;
+}
+
 export default function TranscriptionPanel({
   job,
   writable,
@@ -99,8 +110,7 @@ export default function TranscriptionPanel({
     let alive = true;
     setLoading(true);
     setError("");
-    void api
-      .runs(job.project_id, job.id)
+    void visibleRuns(job)
       .then((response) => {
         if (!alive) return;
         setRuns(response.items);
@@ -130,8 +140,7 @@ export default function TranscriptionPanel({
         window.clearInterval(timer);
         return;
       }
-      void api
-        .runs(job.project_id, job.id)
+      void visibleRuns(job)
         .then((response) => {
           if (alive) setRuns(response.items);
         })
@@ -314,8 +323,7 @@ export default function TranscriptionPanel({
             onClick={() => {
               setLoading(true);
               setError("");
-              void api
-                .runs(job.project_id, job.id)
+              void visibleRuns(job)
                 .then((response) => {
                   setRuns(response.items);
                   setSelected((previous) =>
