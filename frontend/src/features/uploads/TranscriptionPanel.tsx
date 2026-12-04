@@ -439,8 +439,7 @@ export default function TranscriptionPanel({
                       }}
                     />
                   )}
-                  {run.mode === "live" &&
-                    run.providers.cloudflare.status === "SUCCEEDED" &&
+                  {run.providers.cloudflare.status === "SUCCEEDED" &&
                     onOpenReview && (
                       <button
                         className="button primary"

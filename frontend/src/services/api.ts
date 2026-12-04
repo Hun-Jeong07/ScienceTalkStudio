@@ -608,10 +608,16 @@ export const api = {
   createRun: (
     job: AudioJob,
     data: { request_id: string; scenario: RunScenario; retry_of?: string },
+    signal?: AbortSignal,
   ) =>
     request<TranscriptionRun>(
       `/api/v1/projects/${encodeURIComponent(job.project_id)}/jobs/${job.id}/runs`,
-      { method: "POST", body: body(data) },
+      { method: "POST", body: body(data), signal },
+    ),
+  runStatus: (job: AudioJob, runId: string, signal?: AbortSignal) =>
+    request<TranscriptionRun>(
+      `/api/v1/projects/${encodeURIComponent(job.project_id)}/jobs/${job.id}/runs/${runId}`,
+      { signal },
     ),
   cancelRun: (run: TranscriptionRun) =>
     request<TranscriptionRun>(
@@ -639,6 +645,11 @@ export const api = {
     request<{ items: AudioJob[] }>(
       `/api/v1/projects/${encodeURIComponent(project)}/jobs`,
     ),
+  uploadJob: (project: string, jobId: string, signal?: AbortSignal) =>
+    request<AudioJob>(
+      `/api/v1/projects/${encodeURIComponent(project)}/jobs/${jobId}`,
+      { signal },
+    ),
   uploadLimits: (project: string) =>
     request<{ max_bytes: number; max_seconds: number }>(
       `/api/v1/projects/${encodeURIComponent(project)}/jobs/limits`,
@@ -653,10 +664,12 @@ export const api = {
       consent: "authorized_non_student";
       participant_count?: number | null;
     },
+    signal?: AbortSignal,
   ) =>
     request<AudioJob>(`/api/v1/projects/${encodeURIComponent(project)}/jobs`, {
       method: "POST",
       body: body(data),
+      signal,
     }),
   uploadChunk: (
     job: AudioJob,
@@ -673,10 +686,10 @@ export const api = {
         signal,
       },
     ),
-  completeUpload: (job: AudioJob) =>
+  completeUpload: (job: AudioJob, signal?: AbortSignal) =>
     request<AudioJob>(
       `/api/v1/projects/${encodeURIComponent(job.project_id)}/jobs/${job.id}/complete`,
-      { method: "POST" },
+      { method: "POST", signal },
     ),
   cancelUpload: (job: AudioJob) =>
     request<AudioJob>(

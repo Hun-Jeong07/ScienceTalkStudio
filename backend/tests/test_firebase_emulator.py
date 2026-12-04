@@ -93,6 +93,24 @@ def test_auth_approval_firestore_projects_and_isolation(tmp_path):
     assert recovered.post(runs,headers=outsider,json={"request_id":str(uuid4()),"scenario":"success"}).status_code == 404
     assert recovered.get(jobs,headers=outsider).status_code == 200
     assert recovered.post(f"{jobs}/{jid}/cancel",headers=outsider).status_code == 404
+    # 모의 결과도 동일한 SDK 수정본/이력 경로를 사용하고 합성 출처를 보존한다.
+    mock_review=f'{runs}/{rid}/transcript'
+    mock_original=recovered.get(mock_review,headers=researcher)
+    assert mock_original.status_code==200,mock_original.text
+    mock_segment=mock_original.json()['segments'][0]
+    mock_payload={'request_id':str(uuid4()),'revision':mock_segment['revision'],'text':'합성 체험 수정본',
+                  'speaker':'체험 화자','status':'REVIEWED'}
+    assert recovered.patch(mock_review+'/segments/'+mock_segment['id'],headers=outsider,json=mock_payload).status_code==404
+    mock_saved=recovered.patch(mock_review+'/segments/'+mock_segment['id'],headers=researcher,json=mock_payload)
+    assert mock_saved.status_code==200,mock_saved.text
+    mock_restarted=TestClient(create_app(settings))
+    mock_loaded=mock_restarted.get(mock_review,headers=researcher).json()
+    assert mock_loaded['mode']=='mock' and mock_loaded['segments'][0]==mock_saved.json()
+    assert mock_loaded['segments'][0]['original_text']==mock_segment['text']
+    assert mock_restarted.get(mock_review,headers=outsider).json()['writable'] is False
+    assert len(mock_restarted.get(mock_review+'/history',headers=researcher).json()['items'])==1
+    assert 'MOCK' in mock_restarted.get(mock_review+'/export?format=txt',headers=researcher).text
+    assert mock_restarted.get(f'{runs}/{rid}',headers=researcher).json()['external_asr_calls']==0
     # 실제 모드 경로를 가짜 HTTP 응답으로 완료하고 수정본/이력 트랜잭션을 SDK로 검증한다.
     from pydantic import SecretStr
     from app.providers.contracts import normalize

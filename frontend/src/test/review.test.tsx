@@ -73,6 +73,38 @@ const open = (scope = context) =>
   );
 
 describe("실제 전사 편집과 내보내기", () => {
+  it("프로젝트의 모의 결과도 합성 표시를 유지해 저장하고 내보낸다", async () => {
+    vi.mocked(api.runTranscript).mockResolvedValue({
+      ...transcript,
+      mode: "mock",
+    });
+    open();
+    expect(
+      await screen.findByText(
+        "합성 전사문 · 실제 음성 인식 결과 아님 · 시각은 모의 구간",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByText("체험 전사문")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("전사문"), {
+      target: { value: "합성 수정문" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "저장" }));
+    await waitFor(() =>
+      expect(api.saveRunSegment).toHaveBeenCalledWith(
+        context,
+        segment.id,
+        expect.objectContaining({ text: "합성 수정문" }),
+        expect.any(String),
+      ),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "JSON" }));
+    await waitFor(() => expect(api.downloadRun).toHaveBeenCalled());
+    expect(
+      screen.queryByText(
+        "Cloudflare 실제 전사 · 단일 제공자 · 연구자 검토 필요",
+      ),
+    ).not.toBeInTheDocument();
+  });
   it("다운로드가 준비되면 다시 받을 수 있는 링크를 제공하고 닫을 때 해제한다", async () => {
     const previous = URL.revokeObjectURL;
     const revoke = vi.fn();

@@ -2,6 +2,16 @@
 
 과학 교실 담화 전사·검토 도구. **Cloudflare 실제 전사 → 원본·구간 듣기 → 편집 → Firestore 수정 저장 → TXT·CSV·JSON 내보내기**를 구현했습니다. 인증·작업·수정본·이력은 실제 Firebase, 원본 음성과 제공자 응답은 서버 비공개 디스크에 보존합니다. Firebase Spark와 Cloudflare Workers Free를 유지하며 Google STT·OpenRouter는 미연결입니다.
 
+## 지금 체험하기
+
+로컬 화면 [localhost:5173](http://localhost:5173)에 로그인하고 프로젝트를 만든 뒤 **음성·작업 → 체험 시작·이어서 열기**를 누르세요. 파일 없이 합성 결과를 준비해 저장 가능한 편집기로 이동합니다.
+
+1. **결과 비교**에서 세 제공자의 합성 결과와 불일치를 확인합니다.
+2. 전사 구간을 눌러 파형·A/B 반복을 조작하고, 텍스트·화자·검토 상태를 수정해 **저장**합니다.
+3. **TXT·CSV·JSON**으로 저장본을 받습니다. 다시 체험을 열면 이전 수정본과 이력을 이어 봅니다.
+
+체험 음성은 36초의 구간 안내음이며 말소리가 아닙니다. 전사문과 시각은 합성 자료이고 외부 ASR을 호출하지 않습니다. 실제 전사는 별도 업로드와 명시적인 Cloudflare 전송 확인을 거칩니다. 상세: [체험 안내](docs/demo-experience.md).
+
 ## 기능
 
 - 연구자 수동 검토 시간·일시정지/재개·긴 연결 공백 제외·측정 제외/복원·JSON/CSV ([안내](docs/research-evaluation.md), 효과 측정 완료를 뜻하지 않음)
@@ -106,7 +116,7 @@ npm.cmd --prefix frontend ci
 - API: http://127.0.0.1:8000/health
 - API 문서: http://127.0.0.1:8000/docs
 
-환경변수가 없으면 Mock입니다. 이 작업 폴더의 Git 제외 환경 파일에는 실제 Firebase 모드가 설정되어 있어 서버 ADC가 필요합니다. 이 개발 PC의 `.venv`는 Codex 번들 Python 3.12.14로 생성되어 번들 제거 시 재생성이 필요할 수 있습니다.
+환경변수가 없으면 Mock입니다. 이 작업 폴더의 Git 제외 환경 파일에는 실제 Firebase 모드가 설정되어 있어 서버 ADC가 필요합니다. 이 개발 PC의 `.venv`는 Codex 번들 Python 3.12를 사용하며 번들 업데이트 시 실행 경로 복구 또는 재생성이 필요할 수 있습니다.
 
 이 PC의 ADC와 Cloudflare 키 설정은 완료했습니다. `/health`의 `auth_mode=firebase`는 실제 인증, `mode=cloudflare`는 Cloudflare 실제 전사 경로가 켜진 상태입니다. 연결 상태의 Cloudflare '설정됨'은 설정 상태이며 페이지를 열 때마다 외부 호출을 수행하지 않습니다. `ASR_MODE=mock`에서는 모의 실행만 가능합니다.
 

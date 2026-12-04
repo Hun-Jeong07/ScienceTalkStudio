@@ -10,6 +10,7 @@ def safe_cell(value: str) -> str:
 
 def export_transcript(transcript, format: str) -> tuple[str, str]:
     mode = transcript.get("mode", "mock")
+    recorded = mode == "live" or bool(transcript.get("run_id") and transcript.get("source"))
     snapshot = transcript.get('snapshot')
     def seconds(value):
         return "" if value is None else value / 1000
@@ -19,16 +20,16 @@ def export_transcript(transcript, format: str) -> tuple[str, str]:
     if format == "json":
         return json.dumps(transcript, ensure_ascii=False, indent=2), "application/json"
     if format == "txt":
-        lines = ["[MOCK · 합성 전사문 · 실제 음성 인식 결과 아님]" if mode == "mock" else "[LIVE · Cloudflare 전사 · 연구자 확인 별도]", *([transcript["title"]] if mode == "live" else [])]
+        lines = ["[MOCK · 합성 전사문 · 실제 음성 인식 결과 아님]" if mode == "mock" else "[LIVE · Cloudflare 전사 · 연구자 확인 별도]", *([transcript["title"]] if recorded else [])]
         if snapshot:
-            lines[:1] = [f"[검토 완료 보존본 · 읽기 전용 · {snapshot['id']} · {snapshot['captured_at']}]"]
-        lines += [f"[{stamp(s['start_ms'])}–{stamp(s['end_ms'])}] {s['speaker']}: {s['text']}" + (f" [{s['status']}]" if mode == "live" else "") + (" [직접 추가 포함]" if s.get("manually_added") else "") for s in transcript["segments"]]
+            lines[:1] = [f"[{'MOCK · 합성 전사문 · ' if mode == 'mock' else ''}검토 완료 보존본 · 읽기 전용 · {snapshot['id']} · {snapshot['captured_at']}]"]
+        lines += [f"[{stamp(s['start_ms'])}–{stamp(s['end_ms'])}] {s['speaker']}: {s['text']}" + (f" [{s['status']}]" if recorded else "") + (" [직접 추가 포함]" if s.get("manually_added") else "") for s in transcript["segments"]]
         return "\n".join(lines), "text/plain"
     stream = io.StringIO(newline="")
     writer = csv.writer(stream)
-    extra = ["segment_id", "revision", "original_transcript", "timestamp_source", "run_id", "original_start_time", "original_end_time", "original_timestamp_source", "source_segment_ids", "parent_ids"] if mode == "live" else []
-    writer.writerow(["start_time", "end_time", "speaker", "transcript", "verification_status", "reviewed_by", "mode", *extra, *(["manually_added"] if mode == "live" else []), *(['snapshot_id','captured_at','export_scope'] if snapshot else [])])
+    extra = ["segment_id", "revision", "original_transcript", "timestamp_source", "run_id", "original_start_time", "original_end_time", "original_timestamp_source", "source_segment_ids", "parent_ids"] if recorded else []
+    writer.writerow(["start_time", "end_time", "speaker", "transcript", "verification_status", "reviewed_by", "mode", *extra, *(["manually_added"] if recorded else []), *(['snapshot_id','captured_at','export_scope'] if snapshot else [])])
     for s in transcript["segments"]:
-        values = [safe_cell(s["id"]), s["revision"], safe_cell(s["original_text"]), s.get("timestamp_source", "unknown"), transcript["id"], seconds(s.get("original_start_ms", s["start_ms"])), seconds(s.get("original_end_ms", s["end_ms"])), s.get("original_timestamp_source", s.get("timestamp_source", "unknown")), json.dumps(s.get("source_segment_ids", [s["id"]]), ensure_ascii=False), json.dumps(s.get("parent_ids", []), ensure_ascii=False)] if mode == "live" else []
-        writer.writerow([seconds(s["start_ms"]), seconds(s["end_ms"]), safe_cell(s["speaker"]), safe_cell(s["text"]), s["status"], safe_cell(s["reviewed_by"] or ""), mode, *values, *([s.get("manually_added", False)] if mode == "live" else []), *([snapshot['id'],snapshot['captured_at'],transcript['export_scope']] if snapshot else [])])
+        values = [safe_cell(s["id"]), s["revision"], safe_cell(s["original_text"]), s.get("timestamp_source", "unknown"), transcript["id"], seconds(s.get("original_start_ms", s["start_ms"])), seconds(s.get("original_end_ms", s["end_ms"])), s.get("original_timestamp_source", s.get("timestamp_source", "unknown")), json.dumps(s.get("source_segment_ids", [s["id"]]), ensure_ascii=False), json.dumps(s.get("parent_ids", []), ensure_ascii=False)] if recorded else []
+        writer.writerow([seconds(s["start_ms"]), seconds(s["end_ms"]), safe_cell(s["speaker"]), safe_cell(s["text"]), s["status"], safe_cell(s["reviewed_by"] or ""), mode, *values, *([s.get("manually_added", False)] if recorded else []), *([snapshot['id'],snapshot['captured_at'],transcript['export_scope']] if snapshot else [])])
     return "\ufeff" + stream.getvalue(), "text/csv"

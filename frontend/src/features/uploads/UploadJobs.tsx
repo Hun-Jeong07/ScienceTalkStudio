@@ -7,6 +7,7 @@ import TranscriptionPanel from "./TranscriptionPanel";
 import AudioMetadata from "../../components/AudioMetadata";
 import SpeechAnalysisPanel from "./SpeechAnalysisPanel";
 import RetentionPanel from "./RetentionPanel";
+import DemoExperience from "./DemoExperience";
 
 const labels: Record<AudioJob["status"], string> = {
   UPLOADING: "업로드 대기",
@@ -296,6 +297,15 @@ export default function UploadJobs({
           ))}
         </select>
       </label>
+      {writable && onOpenReview && (
+        <DemoExperience
+          key={`${projectId}-${uid}`}
+          projectId={projectId}
+          uid={uid}
+          onJob={replace}
+          onOpenReview={onOpenReview}
+        />
+      )}
       <p className="muted upload-note">
         음성은 현재 서버에 비공개 저장됩니다. 학생 녹음은 지원하지 않습니다.
       </p>

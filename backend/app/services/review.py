@@ -19,12 +19,16 @@ class ReviewService:
         project = self.jobs.access(project_id, user, write)
         job = self.jobs.repo.get(project_id, job_id)
         run = self.transcription.repo.get(project_id, job_id, run_id)
-        if run["mode"] != "live" or run["providers"]["cloudflare"]["status"] != "SUCCEEDED":
-            raise HTTPException(409, "완료된 실제 Cloudflare 결과를 선택하세요.")
+        if run["mode"] not in {"live", "mock"} or run["providers"]["cloudflare"]["status"] != "SUCCEEDED":
+            raise HTTPException(409, "완료된 Cloudflare 결과를 선택하세요.")
         result = self.transcription.read_result(run, "cloudflare")
-        if result.get("mode") != "live" or result.get("source_sha256") != run["source_sha256"] or job["sha256"] != run["source_sha256"]:
+        if (result.get("mode") != run["mode"] or job["sha256"] != run["source_sha256"]
+                or run["mode"] == "live" and result.get("source_sha256") != run["source_sha256"]
+                or run["mode"] == "mock" and result.get("audio_processed") is not False):
             raise HTTPException(409, "전사 원본 참조를 확인할 수 없습니다.")
         canonical = ProviderTranscript.model_validate(result["transcript"])
+        if canonical.mode != run["mode"] or canonical.provider != "cloudflare":
+            raise HTTPException(409, "전사 제공자 또는 실행 방식이 다릅니다.")
         segments = [{"id": s.id, "start_ms": s.start_ms, "end_ms": s.end_ms, "timestamp_source": s.timestamp_source,
                      "speaker": "화자 미지정", "original_text": s.text, "text": s.text,
                      "candidates": [{"provider": "Cloudflare Whisper", "text": s.text}], "agreement": "SINGLE_PROVIDER",
@@ -38,7 +42,7 @@ class ReviewService:
         active, _, revisions = self.repo.project(run, segments, metadata, saved)
         source_hash = run["providers"]["cloudflare"]["result_sha256"]
         return {"id": run_id, "project_id": project_id, "job_id": job_id, "run_id": run_id,
-                "mode": "live", "title": job["file_name"], "project_title": project["title"],
+                "mode": run["mode"], "title": job["file_name"], "project_title": project["title"],
                 "writable": project["owner_uid"] == user.uid and user.role in {"admin", "researcher"} and not project["archived"],
                 "source": {"provider": canonical.provider, "model": canonical.model, "source_sha256": run["source_sha256"],
                            "result_sha256": source_hash},

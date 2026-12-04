@@ -943,7 +943,9 @@ export default function TranscriptEditor({
       </div>
       <p className="sample-note">
         {context
-          ? "Cloudflare 실제 전사 · 단일 제공자 · 연구자 검토 필요"
+          ? transcript.mode === "mock"
+            ? "합성 전사문 · 실제 음성 인식 결과 아님 · 시각은 모의 구간"
+            : "Cloudflare 실제 전사 · 단일 제공자 · 연구자 검토 필요"
           : "합성 전사문 · 원본 음성 없음"}
       </p>
       {context && (
@@ -1023,7 +1025,13 @@ export default function TranscriptEditor({
       <div className="editor-toolbar">
         <div>
           <FileText size={18} />
-          <strong>{context ? "실제 전사문" : "샘플 전사문"}</strong>
+          <strong>
+            {context
+              ? transcript.mode === "mock"
+                ? "체험 전사문"
+                : "실제 전사문"
+              : "샘플 전사문"}
+          </strong>
           <span className="muted">{transcript.segments.length}개 구간</span>
         </div>
         <div className="export-controls">

@@ -1,5 +1,7 @@
 # 단계별 구현 계획
 
+0.35에서 파일 없는 안내음/합성 결과 체험을 저장 가능한 프로젝트 편집기와 연결했습니다(`demo-experience.md`). 사용자가 바로 체험 가능한 결과와 GitHub 저장을 우선하도록 요청한 범위입니다.
+
 현재 Phase 2 실제 Firebase, Phase 3 업로드·작업 저장, Phase 4 모의 실행과 Cloudflare 단독 실제 전사·불변 결과 저장을 구현했습니다. Google/OpenRouter 어댑터는 오프라인 검증까지입니다. Spark 유지로 GCS·Cloud Tasks·운영 배포는 유보했습니다. 구체적 검증과 한계는 `implementation-status.md`, `cloudflare-live.md`를 참조합니다.
 
 개발 단위를 나눠 검증하되 단계마다 사용자에게 계속 진행을 요청하지 않고 연결 가능한 구현·테스트·문서·커밋을 이어갑니다.

@@ -52,7 +52,7 @@ export default function RunReview({
           {error}
         </p>
       )}
-      {loading && <p role="status">실제 전사 불러오는 중…</p>}
+      {loading && <p role="status">전사 불러오는 중…</p>}
       {transcript ? (
         <>
           <ComparisonPanel

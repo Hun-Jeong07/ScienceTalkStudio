@@ -86,7 +86,7 @@ class SnapshotService:
         try: self.verify_history(originals, metadata, saved, events, result_hash)
         except (KeyError, TypeError, ValueError): raise HTTPException(409, '보존 대상 이력의 형식을 확인할 수 없습니다.') from None
         snapshot = {'id':sid,'captured_at':captured_at,'owner_uid':user.uid,'read_only':True,'label':payload.label}
-        transcript = {'id':rid,'project_id':pid,'job_id':jid,'run_id':rid,'mode':'live','title':job['file_name'],
+        transcript = {'id':rid,'project_id':pid,'job_id':jid,'run_id':rid,'mode':run['mode'],'title':job['file_name'],
                       'project_title':project['title'],'writable':False,'snapshot':snapshot,'export_scope':'immutable_reviewed_snapshot',
                       'source':{'provider':'cloudflare','model':canonical.model,
                                 'source_sha256':run['source_sha256'],'result_sha256':result_hash},
