@@ -4,6 +4,7 @@ import type { AppUser } from "../../types";
 import ScienceTermsAdmin from "./ScienceTermsAdmin";
 import OperationsPanel from "./OperationsPanel";
 import RetentionAdmin from "./RetentionAdmin";
+import AccessAuditPanel from "../../components/AccessAuditPanel";
 const labels = {
   pending: "승인 대기",
   researcher: "연구자",
@@ -70,6 +71,7 @@ export default function AdminPanel() {
       <ScienceTermsAdmin />
       <OperationsPanel users={users} />
       <RetentionAdmin />
+      <AccessAuditPanel scope="admin" />
       <section className="settings-card user-list">
         {users.map((user) => (
           <div className="user-row" key={user.uid}>

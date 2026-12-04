@@ -37,6 +37,7 @@ import type {
 } from "../types";
 import { getToken } from "./auth-token";
 import type { WorkPage } from "../types/dashboard";
+import type { AccessPage, AuditView } from "../types/access-audit";
 import type {
   StudyCondition,
   TimingSession,
@@ -141,6 +142,16 @@ async function downloadFile(
   return { url, filename };
 }
 export const api = {
+  accessAudit: (
+    scope: "mine" | "admin",
+    view: AuditView,
+    cursor = "",
+    signal?: AbortSignal,
+  ) =>
+    request<AccessPage>(
+      `/api/v1/${scope === "admin" ? "admin/access-audit" : "access-audit/mine"}?view=${view}&cursor=${encodeURIComponent(cursor)}`,
+      { signal },
+    ),
   dashboardWork: (archived: boolean, cursor = "", signal?: AbortSignal) =>
     request<WorkPage>(
       `/api/v1/dashboard/work?archived=${archived}&cursor=${encodeURIComponent(cursor)}`,

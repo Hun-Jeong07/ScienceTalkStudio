@@ -14,7 +14,8 @@ pytestmark=pytest.mark.skipif(os.getenv("RUN_FIREBASE_EMULATOR_TESTS")!="1", rea
 
 
 def test_auth_approval_firestore_projects_and_isolation(tmp_path):
-    settings=Settings(_env_file=None,app_env="test",auth_mode="emulator",firebase_project_id="demo-sciencetalk",firebase_auth_emulator_host="127.0.0.1:9099",firestore_emulator_host="127.0.0.1:8080",local_data_dir=tmp_path)
+    settings=Settings(_env_file=None,app_env="test",auth_mode="emulator",firebase_project_id="demo-sciencetalk",firebase_auth_emulator_host="127.0.0.1:9099",firestore_emulator_host="127.0.0.1:8080",local_data_dir=tmp_path,
+        access_audit_enabled=True,access_audit_key='ef'*32,access_audit_retention_days=7,access_audit_authority='Emulator 합성 접근 기록 검증 전용')
     sdk=firebase_app(settings)
     def identity(label):
         email=f"{label}-{uuid4().hex}@example.invalid"
@@ -599,7 +600,26 @@ def test_auth_approval_firestore_projects_and_isolation(tmp_path):
     assert retention_client.get(review,headers=researcher).json()==before_terms
     assert retention_client.get(review+'/history',headers=researcher).json()==before_term_history
     assert client.get("/api/v1/me",headers={"Authorization":"Bearer mock-admin"}).status_code == 401
+    # 실제 Auth 검증 계정의 접근만 가명으로 연결하고 현재 관리자/본인 범위를 재검사한다.
+    audit_mine='/api/v1/access-audit/mine';audit_admin='/api/v1/admin/access-audit'
+    own=client.get(audit_mine,headers=researcher)
+    assert own.status_code==200,own.text
+    assert own.json()['items'] and own.json()['policy']['auth_mode']=='emulator'
+    actor=client.app.state.access_audit.reference('actor',uid)
+    assert all(row['actor_ref']==actor for row in own.json()['items'])
+    other_audit=client.get(audit_mine,headers=outsider).json()
+    assert all(row['actor_ref']!=actor for row in other_audit['items'])
+    assert client.get(audit_admin,headers=researcher).status_code==403
+    assert client.get(audit_admin,headers=admin).status_code==200
+    cursor=client.get(audit_mine,headers=researcher,params={'limit':1}).json()['next_cursor']
+    assert cursor and client.get(audit_mine,headers=outsider,params={'cursor':cursor}).status_code==409
+    assert TestClient(create_app(settings)).get(audit_mine,headers=researcher,params={'cursor':cursor}).status_code==409
+    assert client.get(audit_mine,headers=researcher,params={'cursor':cursor}).status_code==200
+    audit_bytes=client.app.state.access_audit.repo.path.read_bytes()
+    assert uid.encode() not in audit_bytes and email.encode() not in audit_bytes and researcher['Authorization'].encode() not in audit_bytes
     assert client.patch(f"/api/v1/admin/users/{uid}",json={"role":"pending"},headers=admin).status_code == 200
+    assert client.get(audit_mine,headers=researcher).status_code==403
+    assert client.get(audit_admin,headers=researcher).status_code==403
     assert client.get(f"/api/v1/projects/{pid}",headers=researcher).status_code == 403
     assert client.get(f"{jobs}/{jid}/audio",headers=researcher).status_code == 403
     assert recovered.get(f"{runs}/{rid}/results/cloudflare",headers=researcher).status_code == 403

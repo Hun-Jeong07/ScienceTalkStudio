@@ -1874,3 +1874,9 @@ select {
 .work-dashboard-list li > div { flex: 1 1 200px; min-width: 0; }
 .work-dashboard-list span, .work-dashboard-list time { display: block; color: var(--text-muted, #52655c); font-size: .85rem; }
 .work-dashboard-body > button { margin: .35rem .5rem .35rem 0; }
+.access-audit-panel { margin: 1rem 0; }
+.access-audit-body { padding: 1rem; border: 1px solid var(--border); border-radius: 12px; background: white; }
+.access-audit-controls { display: flex; align-items: end; flex-wrap: wrap; gap: .75rem; }
+.access-audit-list { list-style: none; padding: 0; }
+.access-audit-list li { margin: .75rem 0; padding: .5rem 0; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
+.access-audit-list span { display: block; font-size: .85rem; color: #52655c; }

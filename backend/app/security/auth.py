@@ -38,4 +38,7 @@ def current_user(request: Request, credentials: HTTPAuthorizationCredentials | N
         raise HTTPException(401, "로그인이 만료되었거나 유효하지 않습니다.") from None
     request.app.state.request_limits.before_profile(request, uid)
     profile = request.app.state.repo.ensure_user(claims, initial_role)
-    return User(**profile, mode=settings.auth_mode)
+    user = User(**profile, mode=settings.auth_mode)
+    request.state.audit_identity = {'uid':user.uid,'role':user.role,'approved':user.approved}
+    request.app.state.access_audit.bind(request)
+    return user

@@ -21,6 +21,7 @@ import TranscriptEditor from "./components/TranscriptEditor";
 import UploadJobs from "./features/uploads/UploadJobs";
 import RunReview from "./features/uploads/RunReview";
 import WorkDashboard from "./features/projects/WorkDashboard";
+import AccessAuditPanel from "./components/AccessAuditPanel";
 
 type Page = "projects" | "uploads" | "review" | "system" | "guide" | "admin";
 const roles = {
@@ -499,6 +500,7 @@ function Workspace() {
                       새로고침
                     </button>
                   </div>
+                  <AccessAuditPanel key={`${user.uid}-mine`} />
                   <section className="settings-card">
                     <div className="service-row">
                       <span>API 서버</span>

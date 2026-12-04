@@ -12,7 +12,7 @@ class Settings(BaseSettings):
     """환경변수를 읽되 비밀값이나 전체 설정 객체를 로그에 출력하지 않는다."""
 
     model_config = SettingsConfigDict(
-        env_file=BACKEND_ROOT / ".env", env_file_encoding="utf-8", extra="ignore"
+        env_file=BACKEND_ROOT / ".env", env_file_encoding="utf-8", extra="ignore", hide_input_in_errors=True
     )
     app_env: Literal["local", "test", "production"] = "local"
     asr_mode: Literal["mock", "cloudflare"] = "mock"
@@ -25,6 +25,11 @@ class Settings(BaseSettings):
     bootstrap_admin_uids: list[str] = []
     allowed_origins: list[str] = ["http://localhost:5173", "http://127.0.0.1:5173"]
     local_data_dir: Path = BACKEND_ROOT / ".local"
+    access_audit_enabled: bool = False
+    access_audit_key: SecretStr = SecretStr("")
+    access_audit_retention_days: int | None = Field(default=None, ge=1, le=3650)
+    access_audit_authority: str = Field(default="", max_length=300)
+    access_audit_max_records: int = Field(default=100000, ge=100, le=1000000)
     monthly_budget_krw: int = Field(default=500, ge=0)
     upload_max_bytes: int = Field(default=100 * 1024 * 1024, ge=1, le=1024 * 1024 * 1024)
     upload_max_seconds: int = Field(default=7200, ge=1, le=86400)
@@ -45,6 +50,11 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def prevent_mock_deployment(self):
+        if self.access_audit_enabled:
+            import re
+            if (not re.fullmatch(r"[0-9a-fA-F]{64}", self.access_audit_key.get_secret_value())
+                    or self.access_audit_retention_days is None or not self.access_audit_authority.strip()):
+                raise ValueError("접근 기록 활성화에는 서버 전용 32바이트 키·보존 기간·기관 근거가 필요합니다.")
         if self.app_env == "production":
             raise ValueError("운영 배포 검증 전에는 로컬에서만 실행합니다.")
         if self.asr_mode == "cloudflare":
