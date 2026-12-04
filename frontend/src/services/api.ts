@@ -36,6 +36,13 @@ import type {
   StructureResult,
 } from "../types";
 import { getToken } from "./auth-token";
+import type {
+  EvaluationInput,
+  EvaluationSources,
+  EvaluationResult as ResearchEvaluationResult,
+  EvaluationReport,
+  EvaluationPage,
+} from "../types/research-evaluation";
 import type { WorkPage } from "../types/dashboard";
 import type { AccessPage, AuditView } from "../types/access-audit";
 import type {
@@ -124,6 +131,8 @@ const snapshotsPath = (run: ReviewContext) =>
   reviewPath(run).replace(/\/transcript$/, "/snapshots");
 const timingPath = (run: ReviewContext) =>
   reviewPath(run).replace(/\/transcript$/, "/study-sessions");
+const evaluationPath = (run: ReviewContext) =>
+  reviewPath(run).replace(/\/transcript$/, "/evaluation");
 async function downloadFile(
   path: string,
   filename: string,
@@ -142,6 +151,49 @@ async function downloadFile(
   return { url, filename };
 }
 export const api = {
+  evaluationSources: (run: ReviewContext, signal?: AbortSignal) =>
+    request<EvaluationSources>(`${evaluationPath(run)}/sources`, { signal }),
+  previewEvaluation: (
+    run: ReviewContext,
+    input: EvaluationInput,
+    signal?: AbortSignal,
+  ) =>
+    request<ResearchEvaluationResult>(`${evaluationPath(run)}/preview`, {
+      method: "POST",
+      body: body(input),
+      signal,
+    }),
+  saveEvaluation: (
+    run: ReviewContext,
+    input: EvaluationInput,
+    signal?: AbortSignal,
+  ) =>
+    request<EvaluationReport>(`${evaluationPath(run)}/reports`, {
+      method: "POST",
+      body: body(input),
+      signal,
+    }),
+  evaluationReports: (run: ReviewContext, cursor = "", signal?: AbortSignal) =>
+    request<EvaluationPage>(
+      `${evaluationPath(run)}/reports?cursor=${encodeURIComponent(cursor)}`,
+      { signal },
+    ),
+  evaluationReport: (run: ReviewContext, id: string, signal?: AbortSignal) =>
+    request<EvaluationReport>(
+      `${evaluationPath(run)}/reports/${encodeURIComponent(id)}`,
+      { signal },
+    ),
+  exportEvaluation: (
+    run: ReviewContext,
+    id: string,
+    format: "json" | "csv",
+    signal?: AbortSignal,
+  ) =>
+    downloadFile(
+      `${evaluationPath(run)}/reports/${encodeURIComponent(id)}/export?format=${format}`,
+      `sciencetalk-evaluation-${id}.${format}`,
+      signal,
+    ),
   accessAudit: (
     scope: "mine" | "admin",
     view: AuditView,

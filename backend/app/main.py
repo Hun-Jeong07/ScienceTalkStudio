@@ -34,6 +34,8 @@ from app.services.dashboard import DashboardService
 from app.api.dashboard import router as dashboard_router
 from app.api.access_audit import router as access_audit_router
 from app.services.access_audit import AccessAudit
+from app.services.research_evaluation import ResearchEvaluation
+from app.api.research_evaluation import router as research_evaluation_router
 from starlette.concurrency import run_in_threadpool
 
 
@@ -67,7 +69,7 @@ def create_app(settings: Settings | None = None, repository=None, identity=None)
             transcription.stop()
             jobs.stop()
 
-    api = FastAPI(title="ScienceTalk Studio", version="0.37.0", description="인증·전사·편집·음성 재생 API", lifespan=lifespan)
+    api = FastAPI(title="ScienceTalk Studio", version="0.38.0", description="인증·전사·편집·음성 재생 API", lifespan=lifespan)
     api.state.settings = settings
     api.state.repo = repo
     api.state.identity = identity
@@ -81,6 +83,7 @@ def create_app(settings: Settings | None = None, repository=None, identity=None)
     api.state.study = StudyTiming(repo, jobs, api.state.operations)
     api.state.dashboard = DashboardService(api.state.review, api.state.operations)
     api.state.access_audit = AccessAudit(settings, api.state.operations)
+    api.state.evaluation = ResearchEvaluation(api.state.review,api.state.operations,api.state.study)
     transcription.live.operations = api.state.operations
     api.state.request_limits = RequestLimits(api.state.operations)
 
@@ -103,6 +106,7 @@ def create_app(settings: Settings | None = None, repository=None, identity=None)
     api.include_router(study_router)
     api.include_router(dashboard_router)
     api.include_router(access_audit_router)
+    api.include_router(research_evaluation_router)
 
     @api.middleware("http")
     async def no_sensitive_cache(request, call_next):
@@ -132,7 +136,7 @@ def create_app(settings: Settings | None = None, repository=None, identity=None)
 
     @api.get("/health")
     def health():
-        return {"status": "ok", "service": "sciencetalk-api", "mode": settings.asr_mode, "auth_mode": settings.auth_mode, "version": "0.37.0"}
+        return {"status": "ok", "service": "sciencetalk-api", "mode": settings.asr_mode, "auth_mode": settings.auth_mode, "version": "0.38.0"}
 
     @api.get("/api/v1/system")
     def system(user: User = Depends(approved_user)):

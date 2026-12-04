@@ -112,6 +112,32 @@ def test_auth_approval_firestore_projects_and_isolation(tmp_path):
     assert len(mock_restarted.get(mock_review+'/history',headers=researcher).json()['items'])==1
     assert 'MOCK' in mock_restarted.get(mock_review+'/export?format=txt',headers=researcher).text
     assert mock_restarted.get(f'{runs}/{rid}',headers=researcher).json()['external_asr_calls']==0
+    # Source-bound synthetic evaluation uses real Firestore transactions, no new ASR.
+    evaluation_base=f'{runs}/{rid}/evaluation'
+    evaluation_sources=mock_restarted.get(evaluation_base+'/sources',headers=researcher)
+    assert evaluation_sources.status_code==200,evaluation_sources.text
+    evaluation_capture=evaluation_sources.json()
+    evaluation_input={'request_id':str(uuid4()),'source_fingerprint':evaluation_capture['source_fingerprint'],
+        'label':'Emulator 합성 평가','reference_basis':'독립 합성 기준 · 연구 효과 근거 아님','reference_kind':'synthetic_example',
+        'reference_checked':True,'reference_independent':False,'consent':'authorized_non_student_reference',
+        'units':[{'id':'u1','text':'검증용 독립 합성 발화'}],'assessments':{}}
+    evaluation_preview=mock_restarted.post(evaluation_base+'/preview',headers=researcher,json=evaluation_input)
+    assert evaluation_preview.status_code==200,evaluation_preview.text
+    assert evaluation_preview.json()['conditions']['google']['available'] is False
+    assert evaluation_preview.json()['five_condition_design_complete'] is False
+    assert mock_restarted.post(evaluation_base+'/reports',headers=outsider,json=evaluation_input).status_code==404
+    evaluation_saved=mock_restarted.post(evaluation_base+'/reports',headers=researcher,json=evaluation_input)
+    assert evaluation_saved.status_code==201,evaluation_saved.text
+    evaluation_row=evaluation_saved.json();evaluation_url=evaluation_base+'/reports/'+evaluation_row['id']
+    evaluation_restarted=TestClient(create_app(settings))
+    assert evaluation_restarted.get(evaluation_url,headers=researcher).json()==evaluation_row
+    assert evaluation_restarted.get(evaluation_url,headers=outsider).json()==evaluation_row
+    assert evaluation_restarted.get(evaluation_url,headers=admin).status_code==404
+    assert evaluation_restarted.post(evaluation_base+'/reports',headers=researcher,json=evaluation_input).json()==evaluation_row
+    assert evaluation_restarted.get(evaluation_base+'/reports',headers=researcher).json()['items'][0]['id']==evaluation_row['id']
+    assert evaluation_restarted.get(evaluation_url+'/export?format=csv',headers=outsider).status_code==200
+    assert evaluation_restarted.get(mock_review,headers=researcher).json()==mock_loaded
+    assert evaluation_restarted.get(f'{runs}/{rid}',headers=researcher).json()['external_asr_calls']==0
     # 전체 사용자 컬렉션을 훑지 않고 현재 공유 프로젝트 안의 작업/실행을 페이지로 읽는다.
     dashboard='/api/v1/dashboard/work'
     dashboard_rows=[]; dashboard_cursor=''

@@ -3,6 +3,7 @@ import TranscriptEditor from "../../components/TranscriptEditor";
 import ComparisonPanel from "../../components/ComparisonPanel";
 import SnapshotPanel from "../../components/SnapshotPanel";
 import StudyTimingPanel from "../../components/StudyTimingPanel";
+import ResearchEvaluationPanel from "../../components/ResearchEvaluationPanel";
 import { api } from "../../services/api";
 import type { ReviewContext, Transcript } from "../../types";
 
@@ -47,6 +48,7 @@ export default function RunReview({
   }
   return (
     <>
+      <ResearchEvaluationPanel context={context} />
       {error && (
         <p role="alert" className="error">
           {error}

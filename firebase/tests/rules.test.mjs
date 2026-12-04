@@ -227,6 +227,16 @@ test('보존본 메타데이터는 소유자와 관리자도 브라우저 SDK로
   }
 });
 
+test('연구 평가 보고서는 브라우저 SDK에서 직접 조회하거나 위조하지 못한다',async()=>{
+  for(const uid of ['owner','member','admin','pending']) {
+    const db=env.authenticatedContext(uid).firestore();
+    const path=['projects','p1','jobs','job1','runs','run1','evaluation_reports','report1'];
+    await assertFails(getDoc(doc(db,...path)));
+    await assertFails(setDoc(doc(db,...path),{read_only:true,owner_uid:uid}));
+    await assertFails(getDocs(collection(db,...path.slice(0,-1))));
+  }
+});
+
 test('연구 시간 기록과 자기 활성 포인터도 브라우저 SDK의 직접 접근을 막는다',async()=>{
   for(const uid of ['owner','member','admin','pending']){
     const db=env.authenticatedContext(uid).firestore();
