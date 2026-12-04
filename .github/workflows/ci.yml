@@ -20,6 +20,10 @@ jobs:
       - run: python -m pip install -r requirements.lock
       - run: python -m pip install -e . --no-deps
       - run: python -m pytest -q
+      - name: Verify optional offline audio decoder (no model download)
+        run: |
+          python -m pip install -e '.[local-asr]'
+          python -m pytest -q tests/test_pc_asr.py
       - name: Verify exported API contract
         run: python ../scripts/export-contracts.py --check
       - name: Verify isolated container and restart flow
@@ -39,6 +43,8 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
+      - name: Build PC-only screen
+        run: VITE_LOCAL_ASR=true npm run build -- --outDir ../backend/.local/pc-asr-web
   firebase-emulators:
     runs-on: ubuntu-latest
     steps:

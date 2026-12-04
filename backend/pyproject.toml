@@ -22,6 +22,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest==8.3.5", "httpx==0.28.1"]
+local-asr = ["faster-whisper==1.2.1", "av==18.1.1"]
 
 [tool.setuptools.packages.find]
 include = ["app*"]
