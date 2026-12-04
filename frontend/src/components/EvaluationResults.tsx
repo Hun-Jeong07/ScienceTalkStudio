@@ -34,9 +34,29 @@ export default function EvaluationResults({
           : "연구자 확인 기준문"}
       </p>
       <p className="muted">
-        원문 전체 비교 · 미판정은 0%가 아닙니다. 저장 검토본에는 통합 다단계
-        검증 증거가 없어, 5조건 실험 완료나 성능 개선을 주장할 수 없습니다.
+        {result.capture.validation_report
+          ? "통합 검증 근거를 연결했습니다. 실제 실험 순서나 성능 개선을 증명하지는 않습니다."
+          : "원문 전체 비교 · 미판정은 0%가 아닙니다. 저장 검토본에는 통합 다단계 검증 증거가 없어, 5조건 실험 완료나 성능 개선을 주장할 수 없습니다."}
       </p>
+      {result.capture.validation_report && (
+        <section aria-label="연결된 통합 검증 근거">
+          <p>
+            {result.capture.validation_report.label} ·{" "}
+            {result.capture.validation_report.created_at}
+          </p>
+          <p>
+            동일 저장 버전 · 전체{" "}
+            {result.capture.validation_report.summary.total_units}구간 · 자동
+            후보 {result.capture.validation_report.summary.automatic_candidates}{" "}
+            · 연구자 확인{" "}
+            {result.capture.validation_report.summary.human_confirmed}
+          </p>
+          <p className="muted">
+            저장 시 근거 사본을 함께 보관합니다. 평가 ZIP에 평가·검증 JSON과
+            파일별 SHA-256 목록을 담습니다.
+          </p>
+        </section>
+      )}
       <div style={{ overflowX: "auto" }}>
         <table>
           <caption>조건별 오류·검토·시간</caption>

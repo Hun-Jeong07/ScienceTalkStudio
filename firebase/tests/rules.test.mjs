@@ -241,6 +241,8 @@ test('연구 평가 보고서는 브라우저 SDK에서 직접 조회하거나 �
   for(const uid of ['owner','member','admin','pending']) {
     const db=env.authenticatedContext(uid).firestore();
     const path=['projects','p1','jobs','job1','runs','run1','evaluation_reports','report1'];
+    await assertFails(getDoc(doc(db,...path,'evidence','validation')));
+    await assertFails(setDoc(doc(db,...path,'evidence','validation'),{copy_sha256:'forged'}));
     await assertFails(getDoc(doc(db,...path)));
     await assertFails(setDoc(doc(db,...path),{read_only:true,owner_uid:uid}));
     await assertFails(getDocs(collection(db,...path.slice(0,-1))));

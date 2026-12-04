@@ -4,6 +4,8 @@ from datetime import datetime
 from importlib.metadata import version
 import hashlib
 import json
+import io
+import zipfile
 from uuid import UUID,uuid5,NAMESPACE_URL
 from fastapi import HTTPException
 from rapidfuzz.distance import Levenshtein
@@ -22,6 +24,13 @@ NORMALIZATION='NFC; character: whitespace removed; word: whitespace split; case/
 
 def pack(value): return json.dumps(value,sort_keys=True,ensure_ascii=False,separators=(',',':'),allow_nan=False).encode()
 def sha(value): return hashlib.sha256(pack(value)).hexdigest()
+
+
+def input_value(payload,exclude_request=False):
+    # Preserve the request fingerprints of reports created before evidence linking existed.
+    value=payload.model_dump(mode='json',exclude={'request_id'} if exclude_request else set())
+    if value.get('validation_report_id') is None: value.pop('validation_report_id',None)
+    return value
 
 
 def automatic(reference,hypothesis):
@@ -61,6 +70,7 @@ class ResearchEvaluation:
     def __init__(self,review,operations,study):
         self.review,self.transcription,self.jobs=review,review.transcription,review.jobs
         self.repo=RetentionRepository(self.jobs.projects);self.operations,self.study=operations,study
+        self.pipeline=None
 
     @staticmethod
     def prefix(pid,jid,rid):
@@ -72,7 +82,7 @@ class ResearchEvaluation:
         self.study.authorize(pid,user,write)
         return self.jobs.projects.get_project(user.uid,pid)
 
-    def capture(self,pid,jid,rid,user):
+    def capture(self,pid,jid,rid,user,validation_report_id=None):
         project=self.authorize(pid,user);job=self.jobs.repo.get(pid,jid);run=self.transcription.repo.get(pid,jid,rid)
         if run['status'] in {'QUEUED','RUNNING'}: raise HTTPException(409,'전사 실행이 끝난 뒤 평가하세요.')
         if job['sha256']!=run['source_sha256']: raise HTTPException(409,'녹음과 실행의 원본 참조가 다릅니다.')
@@ -117,10 +127,25 @@ class ResearchEvaluation:
         material={'mode':run['mode'],'source_sha256':run['source_sha256'],'run_revision':run['revision'],
                   'result_hashes':hashes,'review_version':review_version,'conditions':sources,
                   'evaluation_scope':'entire_stored_transcripts','audio_duration_seconds':job.get('audio',{}).get('duration_seconds')}
+        if validation_report_id:
+            linked=self.pipeline.get(pid,jid,rid,str(validation_report_id),user)
+            reference=linked['result']['capture']
+            if (reference['mode']!=material['mode'] or reference['source_sha256']!=material['source_sha256'] or
+                    reference['run_revision']!=material['run_revision'] or reference['result_hashes']!=material['result_hashes'] or
+                    reference['review']!=material['review_version']):
+                raise HTTPException(409,'통합 검증과 현재 녹음·전사·검토 버전이 다릅니다. 같은 버전의 검증 보고서를 선택하세요.')
+            descriptor={key:linked[key] for key in ('id','label','created_at','report_sha256','result_sha256')}
+            descriptor.update(copy_sha256=sha(linked),source_fingerprint=linked['result']['source_fingerprint'],
+                algorithm=linked['result']['algorithm'],mode=linked['result']['mode'],summary=linked['result']['summary'],
+                options=reference['options'],catalog=reference['catalog'],experimental_order_verified=False,
+                official_curriculum_verified=linked['result']['official_curriculum_verified'],full_copy_on_save=True)
+            material['validation_report']=descriptor
+            reviewed.update(multistage_evidence_linked=True)
+            reviewed['evidence']['validation_report']={key:descriptor[key] for key in ('id','report_sha256','copy_sha256')}
         return project,job,run,material
 
-    def sources(self,pid,jid,rid,user):
-        project,_,_,capture=self.capture(pid,jid,rid,user)
+    def sources(self,pid,jid,rid,user,validation_report_id=None):
+        project,_,_,capture=self.capture(pid,jid,rid,user,validation_report_id)
         rows=self.repo.list(f'projects/{pid}/jobs/{jid}/runs/{rid}/study_sessions',limit=100)
         timings=[{key:row.get(key) for key in ('id','revision','condition','state','active_ms','excluded_gap_ms','started_at','finished_at')}
                  for _,row in rows[:100] if row.get('owner_uid')==user.uid and row.get('state')=='COMPLETED']
@@ -151,7 +176,7 @@ class ResearchEvaluation:
                 'preprocessing_measurement':'researcher_declared_interval' if elapsed is not None else None},paths
 
     def build(self,pid,jid,rid,payload,user):
-        _,_,run,capture=self.capture(pid,jid,rid,user)
+        _,_,run,capture=self.capture(pid,jid,rid,user,payload.validation_report_id)
         if sha(capture)!=payload.source_fingerprint: raise HTTPException(409,'전사/검토 버전이 바뀌었습니다. 자료를 다시 불러와 판정을 확인하세요.')
         reference='\n'.join(unit.text for unit in payload.units);conditions={};timing_paths=[]
         for condition in CONDITIONS:
@@ -168,7 +193,8 @@ class ResearchEvaluation:
                 'source_fingerprint':payload.source_fingerprint,'capture':capture,'conditions':conditions,
                 'five_condition_design_complete':False,'improvement_claim_allowed':False,
                 'limitations':['human_metrics_use_explicit_judgments_only','unscored_is_not_zero','full_preprocessing_time_is_manually_declared',
-                               'assisted_review_has_no_integrated_multistage_evidence','one_recording_is_not_a_controlled_experiment']}
+                               'linked_validation_does_not_verify_experimental_order' if payload.validation_report_id else 'assisted_review_has_no_integrated_multistage_evidence',
+                               'one_recording_is_not_a_controlled_experiment']}
         return run,result,timing_paths
 
     def preview(self,pid,jid,rid,payload,user):
@@ -178,15 +204,25 @@ class ResearchEvaluation:
     def create(self,pid,jid,rid,payload,user):
         self.authorize(pid,user,True);prefix=self.prefix(pid,jid,rid)
         identifier=str(uuid5(NAMESPACE_URL,f'evaluation:v1:{pid}:{jid}:{rid}:{user.uid}:{payload.request_id}'));path=prefix+'/'+identifier
-        fingerprint=sha(payload.model_dump(mode='json',exclude={'request_id'}));existing=self.repo.get(path)
+        fingerprint=sha(input_value(payload,True));existing=self.repo.get(path)
         if existing:
             if existing['request_fingerprint']!=fingerprint or existing['owner_uid']!=user.uid: raise HTTPException(409,'같은 보고서 요청의 내용이 다릅니다.')
             return self.get(pid,jid,rid,identifier,user)
         run,result,timing_paths=self.build(pid,jid,rid,payload,user);stamp=now()
+        linked=None;evidence_path=path+'/evidence/validation'
+        if payload.validation_report_id:
+            linked=self.pipeline.get(pid,jid,rid,str(payload.validation_report_id),user)
+            if sha(linked)!=result['capture']['validation_report']['copy_sha256']:
+                raise HTTPException(409,'연결할 검증 근거가 바뀌었습니다. 평가 자료를 다시 불러오세요.')
         row={'id':identifier,'project_id':pid,'job_id':jid,'run_id':rid,'owner_uid':user.uid,'label':payload.label,'created_at':stamp,
-             'revision':1,'request_fingerprint':fingerprint,'input':payload.model_dump(mode='json'),'result':result,'read_only':True}
+             'revision':1,'request_fingerprint':fingerprint,'input':input_value(payload),'result':result,'read_only':True}
+        if linked: row['validation_evidence_sha256']=sha(linked)
         row['report_sha256']=sha({key:value for key,value in row.items() if key!='request_fingerprint'});row['bytes']=len(pack(row))
         if row['bytes']>700000: raise HTTPException(413,'평가 보고서가 너무 큽니다. 기준문/판정 범위를 나누세요.')
+        copied=None
+        if linked:
+            copied={'id':'validation','revision':1,'created_at':stamp,'copy_sha256':sha(linked),'report':linked,'bytes':len(pack(linked))}
+            if len(pack(copied))>750000: raise HTTPException(413,'연결 근거 사본의 저장 한도를 초과했습니다.')
         base=prefix.rsplit('/',1)[0];project='projects/'+pid
         def change(rows):
             StudyTiming.profile(rows['users/'+user.uid],True)
@@ -203,8 +239,12 @@ class ResearchEvaluation:
                 value=rows[timing_path]
                 if not value or value['state']!='COMPLETED' or value['revision']!=expected[UUID(value['id']).hex]:
                     raise HTTPException(409,'선택한 측정 기록이 바뀌었습니다.')
-            return row,[(path,row,True)]
-        self.repo.atomic(['users/'+user.uid,project,base,path,*timing_paths],change)
+            updates=[(path,row,True)]
+            if copied:
+                if rows[evidence_path]: raise HTTPException(409,'검증 근거 저장 경로에 다른 자료가 있습니다.')
+                updates.append((evidence_path,copied,True))
+            return row,updates
+        self.repo.atomic(['users/'+user.uid,project,base,path,*timing_paths,*([evidence_path] if copied else [])],change)
         return self.get(pid,jid,rid,identifier,user)
 
     @staticmethod
@@ -218,11 +258,35 @@ class ResearchEvaluation:
             raise HTTPException(409,'저장 보고서의 무결성을 확인할 수 없습니다.')
         return {key:value for key,value in row.items() if key!='request_fingerprint'}
 
-    def get(self,pid,jid,rid,identifier,user):
+    def stored_evidence(self,row):
+        expected=row.get('validation_evidence_sha256')
+        if not expected: return None
+        path=self.prefix(row['project_id'],row['job_id'],row['run_id'])+'/'+row['id']+'/evidence/validation'
+        value=self.repo.get(path)
+        try:
+            report=value['report']
+            valid=(value['copy_sha256']==expected==sha(report) and
+                   row['result']['capture']['validation_report']['copy_sha256']==expected and
+                   sha({key:item for key,item in report.items() if key not in {'report_sha256','bytes'}})==report['report_sha256'] and
+                   all(report[key]==row[key] for key in ('project_id','job_id','run_id')))
+        except (KeyError,TypeError,ValueError): valid=False
+        if not valid: raise HTTPException(409,'보관한 통합 검증 근거의 무결성을 확인할 수 없습니다.')
+        return report
+
+    def read(self,pid,jid,rid,identifier,user):
         self.authorize(pid,user);prefix=self.prefix(pid,jid,rid)
         row=self.repo.get(prefix+'/'+str(UUID(identifier)))
         if not row: raise HTTPException(404,'평가 보고서를 찾을 수 없습니다.')
-        return self.verified(row)
+        checked=self.verified(row)
+        return checked,self.stored_evidence(checked)
+
+    def get(self,pid,jid,rid,identifier,user):
+        return self.read(pid,jid,rid,identifier,user)[0]
+
+    def evidence(self,pid,jid,rid,identifier,user):
+        value=self.read(pid,jid,rid,identifier,user)[1]
+        if value is None: raise HTTPException(404,'연결해 보관한 검증 근거가 없습니다.')
+        return value
 
     def listing(self,pid,jid,rid,user,cursor=''):
         self.authorize(pid,user);prefix=self.prefix(pid,jid,rid);kind='evaluation-reports:'+prefix
@@ -236,8 +300,22 @@ class ResearchEvaluation:
         return {'items':items,'next_cursor':self.operations.encode_cursor(kind,rows[19][0],user.uid) if len(rows)>20 else None}
 
     def export(self,row,format):
+        if format in {'zip','evidence'}:
+            evidence=self.stored_evidence(row)
+            if format=='evidence':
+                if evidence is None: raise HTTPException(404,'연결해 보관한 검증 근거가 없습니다.')
+                return json.dumps(evidence,ensure_ascii=False,indent=2),'application/json'
+            files={'evaluation.json':json.dumps(row,ensure_ascii=False,indent=2).encode('utf-8')}
+            if evidence is not None: files['validation.json']=json.dumps(evidence,ensure_ascii=False,indent=2).encode('utf-8')
+            manifest={'schema_version':1,'evaluation_report_id':row['id'],'validation_report_id':evidence['id'] if evidence else None,
+                      'hash_algorithm':'SHA-256','files':{name:{'bytes':len(data),'sha256':hashlib.sha256(data).hexdigest()} for name,data in files.items()}}
+            files['manifest.json']=json.dumps(manifest,ensure_ascii=False,indent=2).encode('utf-8')
+            output=io.BytesIO()
+            with zipfile.ZipFile(output,'w',compression=zipfile.ZIP_DEFLATED,compresslevel=6) as archive:
+                for name,data in files.items(): archive.writestr(name,data)
+            return output.getvalue(),'application/zip'
         if format=='json': return json.dumps(row,ensure_ascii=False,indent=2),'application/json'
-        import csv,io
+        import csv
         output=io.StringIO(newline='');writer=csv.writer(output)
         writer.writerow(['report_id','label','mode','reference_kind','condition','metric','numerator','denominator','unscored','rate','measurement'])
         result=row['result']

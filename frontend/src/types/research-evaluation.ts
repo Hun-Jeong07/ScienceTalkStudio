@@ -25,6 +25,7 @@ export interface Assessment {
 }
 export interface EvaluationInput {
   request_id: string;
+  validation_report_id?: string;
   source_fingerprint: string;
   label: string;
   reference_basis: string;
@@ -36,6 +37,20 @@ export interface EvaluationInput {
   assessments: Partial<Record<StudyCondition, Assessment>>;
 }
 export interface EvaluationCapture {
+  validation_report?: {
+    id: string;
+    label: string;
+    created_at: string;
+    report_sha256: string;
+    copy_sha256: string;
+    algorithm: string;
+    experimental_order_verified: false;
+    summary: {
+      total_units: number;
+      human_confirmed: number;
+      automatic_candidates: number;
+    };
+  };
   mode: "mock" | "live";
   source_sha256: string;
   run_revision: number;

@@ -64,7 +64,7 @@ class RetentionRepository:
             if len(sources)>100: complete=False
             for rid, run in sources[:100]:
                 details = {}
-                for kind, fields in [('segments',['revision','active','updated_at']), ('edits',['after_structure_revision','created_at','after.revision']), ('snapshots',['id','state','revision','captured_at','transcript_sha256','history_sha256','transcript_bytes','history_bytes']), ('study_sessions',['state','revision','updated_at']), ('evaluation_reports',['id','revision','created_at','report_sha256','bytes']), ('validation_reports',['id','revision','created_at','report_sha256','bytes'])]:
+                for kind, fields in [('segments',['revision','active','updated_at']), ('edits',['after_structure_revision','created_at','after.revision']), ('snapshots',['id','state','revision','captured_at','transcript_sha256','history_sha256','transcript_bytes','history_bytes']), ('study_sessions',['state','revision','updated_at']), ('evaluation_reports',['id','revision','created_at','report_sha256','bytes','validation_evidence_sha256']), ('validation_reports',['id','revision','created_at','report_sha256','bytes'])]:
                     if budget<=0: complete=False; details[kind]=[]; continue
                     docs = [(d.id,d.to_dict()) for d in runs.document(rid).collection(kind).select(fields).order_by('__name__').limit(budget+1).stream()]
                     if len(docs)>budget: complete=False
@@ -75,6 +75,13 @@ class RetentionRepository:
                     docs=[(sid+'/'+d.id,d.to_dict()) for d in runs.document(rid).collection('study_sessions').document(sid).collection('events').select(['after_revision','created_at']).order_by('__name__').limit(budget+1).stream()]
                     if len(docs)>budget: complete=False
                     details['study_events'].extend(docs[:budget]);budget-=min(len(docs),budget)
+                details['evaluation_evidence']=[]
+                for eid,value in details['evaluation_reports']:
+                    if not value.get('validation_evidence_sha256'): continue
+                    if budget<=0: complete=False; break
+                    docs=[(eid+'/'+d.id,d.to_dict()) for d in runs.document(rid).collection('evaluation_reports').document(eid).collection('evidence').select(['revision','created_at','copy_sha256','bytes']).order_by('__name__').limit(budget+1).stream()]
+                    if len(docs)!=1 or not docs or docs[0][0]!=eid+'/validation' or len(docs)>budget: complete=False
+                    details['evaluation_evidence'].extend(docs[:budget]);budget-=min(len(docs),budget)
                 meta = runs.document(rid).collection('review_metadata').document('structure').get(field_paths=['revision']).to_dict()
                 rows.append({'id':rid,'run':run,**details,'structure':meta})
         else:
@@ -87,7 +94,7 @@ class RetentionRepository:
                         prefix=f'projects/{pid}/jobs/{jid}/runs/{rid}/{kind}'
                         source=sorted((p.rsplit('/',1)[-1],v) for p,v in data.get('retention_documents',{}).items() if p.rsplit('/',1)[0]==prefix) if kind in {'snapshots','study_sessions','evaluation_reports','validation_reports'} else sorted(records.get(kind,{}).items())
                         if len(source)>budget: complete=False
-                        details[kind]=[(k,{f:v[f] for f in ('revision','active','updated_at','created_at','after_structure_revision','id','state','captured_at','transcript_sha256','history_sha256','transcript_bytes','history_bytes','report_sha256','bytes') if f in v}) for k,v in source[:budget]]
+                        details[kind]=[(k,{f:v[f] for f in ('revision','active','updated_at','created_at','after_structure_revision','id','state','captured_at','transcript_sha256','history_sha256','transcript_bytes','history_bytes','report_sha256','bytes','validation_evidence_sha256') if f in v}) for k,v in source[:budget]]
                         budget-=len(details[kind])
                     details['study_events']=[]
                     for sid,_ in details['study_sessions']:
@@ -95,6 +102,13 @@ class RetentionRepository:
                         source=sorted((sid+'/'+p.rsplit('/',1)[-1],v) for p,v in data.get('retention_documents',{}).items() if p.rsplit('/',1)[0]==prefix)
                         if len(source)>budget:complete=False
                         details['study_events'].extend((k,{f:v[f] for f in ('after_revision','created_at') if f in v}) for k,v in source[:budget]);budget-=min(len(source),budget)
+                    details['evaluation_evidence']=[]
+                    for eid,value in details['evaluation_reports']:
+                        if not value.get('validation_evidence_sha256'): continue
+                        prefix=f'projects/{pid}/jobs/{jid}/runs/{rid}/evaluation_reports/{eid}/evidence'
+                        source=sorted((eid+'/'+p.rsplit('/',1)[-1],v) for p,v in data.get('retention_documents',{}).items() if p.rsplit('/',1)[0]==prefix)
+                        if len(source)!=1 or not source or source[0][0]!=eid+'/validation' or len(source)>budget: complete=False
+                        details['evaluation_evidence'].extend((k,{f:v[f] for f in ('revision','created_at','copy_sha256','bytes') if f in v}) for k,v in source[:budget]);budget-=min(len(source),budget)
                     rows.append({'id':rid,'run':{k:run.get(k) for k in ('revision','status','created_at','completed_at','updated_at')},
                                  **details,'structure':{'revision':records['structure']['revision']} if records.get('structure') else None})
         return rows, complete

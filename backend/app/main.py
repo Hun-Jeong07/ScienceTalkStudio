@@ -71,7 +71,7 @@ def create_app(settings: Settings | None = None, repository=None, identity=None)
             transcription.stop()
             jobs.stop()
 
-    api = FastAPI(title="ScienceTalk Studio", version="0.39.0", description="인증·전사·편집·음성 재생 API", lifespan=lifespan)
+    api = FastAPI(title="ScienceTalk Studio", version="0.40.0", description="인증·전사·편집·음성 재생 API", lifespan=lifespan)
     api.state.settings = settings
     api.state.repo = repo
     api.state.identity = identity
@@ -87,6 +87,7 @@ def create_app(settings: Settings | None = None, repository=None, identity=None)
     api.state.access_audit = AccessAudit(settings, api.state.operations)
     api.state.evaluation = ResearchEvaluation(api.state.review,api.state.operations,api.state.study)
     api.state.pipeline = ValidationPipeline(api.state.review, api.state.science_catalog, api.state.operations, api.state.study)
+    api.state.evaluation.pipeline = api.state.pipeline
     transcription.live.operations = api.state.operations
     api.state.request_limits = RequestLimits(api.state.operations)
 
@@ -140,7 +141,7 @@ def create_app(settings: Settings | None = None, repository=None, identity=None)
 
     @api.get("/health")
     def health():
-        return {"status": "ok", "service": "sciencetalk-api", "mode": settings.asr_mode, "auth_mode": settings.auth_mode, "version": "0.39.0"}
+        return {"status": "ok", "service": "sciencetalk-api", "mode": settings.asr_mode, "auth_mode": settings.auth_mode, "version": "0.40.0"}
 
     @api.get("/api/v1/system")
     def system(user: User = Depends(approved_user)):

@@ -17,6 +17,7 @@ import EvaluationResults, {
   evaluationConditions,
   evaluationLabels,
 } from "./EvaluationResults";
+import type { PipelinePage } from "../types/validation-pipeline";
 
 const emptyUnit = (text = ""): GoldUnit => ({
   id: crypto.randomUUID(),
@@ -62,6 +63,10 @@ export default function ResearchEvaluationPanel({
 }
 function ResearchEvaluationForm({ context }: { context: ReviewContext }) {
   const task = useRetentionTask();
+  const [validationPage, setValidationPage] = useState<PipelinePage | null>(
+      null,
+    ),
+    [validationId, setValidationId] = useState("");
   const [sources, setSources] = useState<EvaluationSources | null>(null),
     [page, setPage] = useState<EvaluationPage | null>(null);
   const [label, setLabel] = useState("전사 평가"),
@@ -122,6 +127,9 @@ function ResearchEvaluationForm({ context }: { context: ReviewContext }) {
     if (!sources || !checked)
       throw new Error("평가 자료와 기준문 확인이 필요합니다.");
     const data = {
+      ...(sources.validation_report
+        ? { validation_report_id: sources.validation_report.id }
+        : {}),
       source_fingerprint: sources.source_fingerprint,
       label,
       reference_basis: basis,
@@ -177,6 +185,67 @@ function ResearchEvaluationForm({ context }: { context: ReviewContext }) {
   return (
     <details className="panel">
       <summary>연구 평가 보고서</summary>
+      <button
+        disabled={task.busy}
+        onClick={() =>
+          void task.run(
+            (signal) => api.pipelineReports(context, "", signal),
+            setValidationPage,
+          )
+        }
+      >
+        연결할 검증 보고서 불러오기
+      </button>
+      {validationPage && (
+        <div>
+          <label>
+            연결할 통합 검증
+            <select
+              value={validationId}
+              disabled={task.busy}
+              onChange={(e) => {
+                setValidationId(e.target.value);
+                setSources(null);
+                setAssessments({});
+                invalidate();
+              }}
+            >
+              <option value="">연결 안 함</option>
+              {validationPage.items.map((row) => (
+                <option key={row.id} value={row.id}>
+                  {row.label} · {row.created_at}
+                </option>
+              ))}
+            </select>
+          </label>
+          {validationPage.next_cursor && (
+            <button
+              disabled={task.busy}
+              onClick={() =>
+                void task.run(
+                  (signal) =>
+                    api.pipelineReports(
+                      context,
+                      validationPage.next_cursor!,
+                      signal,
+                    ),
+                  (data) =>
+                    setValidationPage((old) => ({
+                      ...data,
+                      items: [...(old?.items || []), ...data.items],
+                    })),
+                )
+              }
+            >
+              연결할 검증 더 보기
+            </button>
+          )}
+          <p className="muted">
+            선택 후 평가 자료를 불러오세요. 녹음·전사·검토 버전이 같아야
+            연결됩니다.
+          </p>
+        </div>
+      )}
       <p className="muted">
         저장 결과와 별도 기준문을 비교합니다. 원문 수정·새 전사·외부 전송 없이
         계산합니다.
@@ -186,7 +255,10 @@ function ResearchEvaluationForm({ context }: { context: ReviewContext }) {
           disabled={task.busy}
           onClick={() =>
             void task.run(
-              (signal) => api.evaluationSources(context, signal),
+              (signal) =>
+                validationId
+                  ? api.evaluationSources(context, signal, validationId)
+                  : api.evaluationSources(context, signal),
               (data) => {
                 setSources(data);
                 setAssessments({});
@@ -229,7 +301,10 @@ function ResearchEvaluationForm({ context }: { context: ReviewContext }) {
                 {sources.conditions[key].available
                   ? sources.conditions[key].models.join(", ")
                   : "결과 없음"}
-                {key === "assisted_review" && " · 통합 다단계 증거 없음"}
+                {key === "assisted_review" &&
+                  (sources.validation_report
+                    ? " · 통합 검증 근거 연결"
+                    : " · 통합 다단계 증거 없음")}
               </li>
             ))}
           </ul>
@@ -610,7 +685,16 @@ function ResearchEvaluationForm({ context }: { context: ReviewContext }) {
             ))}
           </details>
           <EvaluationResults result={saved.result} />
-          {(["json", "csv"] as const).map((format) => (
+          {(
+            [
+              "json",
+              "csv",
+              "zip",
+              ...(saved.result.capture.validation_report
+                ? ["evidence" as const]
+                : []),
+            ] as const
+          ).map((format) => (
             <button
               key={format}
               disabled={task.busy}
@@ -624,7 +708,9 @@ function ResearchEvaluationForm({ context }: { context: ReviewContext }) {
                 )
               }
             >
-              평가 {format.toUpperCase()}
+              {format === "evidence"
+                ? "검증 근거 JSON"
+                : `평가 ${format.toUpperCase()}`}
             </button>
           ))}
         </section>

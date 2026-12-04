@@ -161,6 +161,15 @@ def test_auth_approval_firestore_projects_and_isolation(tmp_path):
     assert selected_check.json()['result']['units'][0]['stages']['additional']['independent_evidence_added'] is False
     assert pipeline_restarted.get(pipeline_url+'/export?format=csv',headers=outsider).status_code==200
     assert pipeline_restarted.get(mock_review,headers=researcher).json()==mock_loaded
+    linked_sources=pipeline_restarted.get(evaluation_base+'/sources',headers=researcher,params={'validation_report_id':pipeline_row['id']})
+    assert linked_sources.status_code==200,linked_sources.text
+    linked_input={**evaluation_input,'request_id':str(uuid4()),'validation_report_id':pipeline_row['id'],'source_fingerprint':linked_sources.json()['source_fingerprint']}
+    linked_saved=pipeline_restarted.post(evaluation_base+'/reports',headers=researcher,json=linked_input)
+    assert linked_saved.status_code==201,linked_saved.text
+    linked_url=evaluation_base+'/reports/'+linked_saved.json()['id']
+    assert TestClient(create_app(settings)).get(linked_url+'/validation-evidence',headers=outsider).json()==pipeline_row
+    assert pipeline_restarted.get(linked_url+'/export?format=zip',headers=researcher).status_code==200
+    assert pipeline_restarted.post(evaluation_base+'/reports',headers=researcher,json=linked_input).json()==linked_saved.json()
     # 전체 사용자 컬렉션을 훑지 않고 현재 공유 프로젝트 안의 작업/실행을 페이지로 읽는다.
     dashboard='/api/v1/dashboard/work'
     dashboard_rows=[]; dashboard_cursor=''

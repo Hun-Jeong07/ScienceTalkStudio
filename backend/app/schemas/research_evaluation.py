@@ -66,6 +66,7 @@ class ConditionAssessment(StrictModel):
 
 class ResearchEvaluationInput(StrictModel):
     request_id:UUID
+    validation_report_id:UUID|None=None
     source_fingerprint:str=Field(pattern=r'^[a-f0-9]{64}$')
     label:str=Field(min_length=1,max_length=100)
     reference_basis:str=Field(min_length=1,max_length=300)

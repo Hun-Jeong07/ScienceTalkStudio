@@ -201,8 +201,15 @@ export const api = {
       `sciencetalk-validation-${id}.${format}`,
       signal,
     ),
-  evaluationSources: (run: ReviewContext, signal?: AbortSignal) =>
-    request<EvaluationSources>(`${evaluationPath(run)}/sources`, { signal }),
+  evaluationSources: (
+    run: ReviewContext,
+    signal?: AbortSignal,
+    validationId = "",
+  ) =>
+    request<EvaluationSources>(
+      `${evaluationPath(run)}/sources${validationId ? `?validation_report_id=${encodeURIComponent(validationId)}` : ""}`,
+      { signal },
+    ),
   previewEvaluation: (
     run: ReviewContext,
     input: EvaluationInput,
@@ -236,12 +243,12 @@ export const api = {
   exportEvaluation: (
     run: ReviewContext,
     id: string,
-    format: "json" | "csv",
+    format: "json" | "csv" | "zip" | "evidence",
     signal?: AbortSignal,
   ) =>
     downloadFile(
       `${evaluationPath(run)}/reports/${encodeURIComponent(id)}/export?format=${format}`,
-      `sciencetalk-evaluation-${id}.${format}`,
+      `sciencetalk-evaluation-${id}.${format === "evidence" ? "validation.json" : format}`,
       signal,
     ),
   accessAudit: (

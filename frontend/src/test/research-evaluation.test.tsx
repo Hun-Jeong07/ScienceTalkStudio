@@ -18,6 +18,7 @@ import type {
 import { evaluationConditions } from "../components/EvaluationResults";
 vi.mock("../services/api", () => ({
   api: {
+    pipelineReports: vi.fn(),
     evaluationSources: vi.fn(),
     previewEvaluation: vi.fn(),
     saveEvaluation: vi.fn(),
@@ -123,6 +124,77 @@ beforeEach(() => {
   vi.mocked(api.saveEvaluation).mockImplementation(async (_, input) =>
     report(input),
   );
+});
+
+it("통합 근거 선택은 자료를 다시 요구하고 기준문은 유지하며 연결 ID·ZIP을 저장본에 연결한다", async () => {
+  const reference = {
+    id: "validation1",
+    label: "연결 근거",
+    created_at: "2026-12-04T00:00:00Z",
+    report_sha256: "f".repeat(64),
+    copy_sha256: "e".repeat(64),
+    algorithm: "six-evidence-stages-v1",
+    experimental_order_verified: false as const,
+    summary: { total_units: 6, human_confirmed: 0, automatic_candidates: 0 },
+  };
+  vi.mocked(api.pipelineReports).mockResolvedValue({
+    items: [
+      {
+        id: reference.id,
+        label: reference.label,
+        created_at: reference.created_at,
+        report_sha256: reference.report_sha256,
+      },
+    ],
+    next_cursor: null,
+  });
+  render(<ResearchEvaluationPanel context={context} />);
+  await fill();
+  fireEvent.click(screen.getByText("연결할 검증 보고서 불러오기"));
+  await screen.findByLabelText("연결할 통합 검증");
+  fireEvent.change(screen.getByLabelText("연결할 통합 검증"), {
+    target: { value: "validation1" },
+  });
+  expect(screen.queryByLabelText("기준문 1")).not.toBeInTheDocument();
+  vi.mocked(api.evaluationSources).mockResolvedValue({
+    ...sources(),
+    validation_report: reference,
+  });
+  const linkedResult = {
+    ...result(),
+    capture: { ...sources(), validation_report: reference },
+  };
+  vi.mocked(api.previewEvaluation).mockResolvedValue(linkedResult);
+  vi.mocked(api.saveEvaluation).mockImplementation(async (_, input) => ({
+    ...report(input),
+    result: linkedResult,
+  }));
+  await load();
+  expect(api.evaluationSources).toHaveBeenLastCalledWith(
+    context,
+    expect.any(AbortSignal),
+    "validation1",
+  );
+  expect(screen.getByLabelText("기준문 1")).toHaveValue(
+    "같은 높이에서 공을 떨어뜨리면 어떻게 될까?",
+  );
+  fireEvent.click(screen.getByLabelText("합성 예시 기준문임을 확인했습니다"));
+  await preview();
+  expect(
+    vi.mocked(api.previewEvaluation).mock.calls[0][1].validation_report_id,
+  ).toBe("validation1");
+  fireEvent.click(screen.getByText("평가 보고서 저장"));
+  await screen.findByRole("region", { name: "저장 보고서" });
+  fireEvent.click(screen.getByText("평가 ZIP"));
+  await waitFor(() =>
+    expect(api.exportEvaluation).toHaveBeenCalledWith(
+      context,
+      "report1",
+      "zip",
+      expect.any(AbortSignal),
+    ),
+  );
+  expect(screen.getByText("검증 근거 JSON")).toBeInTheDocument();
 });
 async function load() {
   fireEvent.click(screen.getByText("평가 자료 불러오기"));
