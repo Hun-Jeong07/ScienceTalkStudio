@@ -202,6 +202,8 @@ export interface AudioJob {
     | "CANCELLED"
     | "EXPIRED";
   uploaded_bytes: number;
+  storage?: "server_private_disk" | "gcs_private";
+  storage_object?: string | null;
   revision: number;
   created_at: string;
   expires_at: string;

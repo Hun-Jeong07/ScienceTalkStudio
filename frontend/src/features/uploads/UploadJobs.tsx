@@ -242,20 +242,39 @@ export default function UploadJobs({
           participant_count: count,
         }));
       replace(job);
-      for (
-        let offset = job.uploaded_bytes;
-        offset < selected.size;
-        offset = job.uploaded_bytes
-      ) {
-        transfer.signal.throwIfAborted();
-        setMessage(`업로드 ${Math.floor((offset / selected.size) * 100)}%`);
-        job = await api.uploadChunk(
-          job,
-          offset,
-          selected.slice(offset, offset + job.chunk_bytes),
-          transfer.signal,
-        );
-        replace(job);
+      if (job.storage === "gcs_private") {
+        const session = await api.createUploadSession(job, window.location.origin, transfer.signal);
+        let offset = session.uploaded_bytes;
+        while (offset < selected.size) {
+          if (!session.url) throw new Error("GCS 업로드 세션을 다시 발급받으세요.");
+          transfer.signal.throwIfAborted();
+          setMessage(`GCS 업로드 ${Math.floor((offset / selected.size) * 100)}%`);
+          offset = await api.uploadGcsChunk(
+            session.url,
+            selected.slice(offset, offset + session.chunk_bytes),
+            offset,
+            selected.size,
+            transfer.signal,
+          );
+          job = { ...job, uploaded_bytes: offset };
+          replace(job);
+        }
+      } else {
+        for (
+          let offset = job.uploaded_bytes;
+          offset < selected.size;
+          offset = job.uploaded_bytes
+        ) {
+          transfer.signal.throwIfAborted();
+          setMessage(`업로드 ${Math.floor((offset / selected.size) * 100)}%`);
+          job = await api.uploadChunk(
+            job,
+            offset,
+            selected.slice(offset, offset + job.chunk_bytes),
+            transfer.signal,
+          );
+          replace(job);
+        }
       }
       transfer.signal.throwIfAborted();
       replace(await api.completeUpload(job));

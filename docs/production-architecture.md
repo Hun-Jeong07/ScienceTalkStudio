@@ -28,20 +28,29 @@ Firebase 인증 모드의 운영 화면에는 다음 경로만 표시한다.
 | 긴 작업 | Cloud Tasks | 업로드 검증과 3개 ASR 실행 재시도·중복 방지 |
 | 비밀값 | Secret Manager | Cloudflare/OpenRouter 비밀값. Google API는 서비스 계정 ADC 사용 |
 
-## 현재 코드와 배포 차단선
+## 0.41 운영 경계 구현 상태
 
-핵심 편집 UX와 3개 ASR 합의 원본 생성은 구현되어 있다. 다만 현재 Python 저장 계층은 로컬 비공개 디스크를 사용하므로 Cloud Run의 휘발성 파일 시스템에 그대로 배포하면 안 된다. `backend/app/config.py`는 이 실수를 막기 위해 `APP_ENV=production` 기동을 계속 차단한다.
+다음 코드 경계가 구현되어 `APP_ENV=production`은 필수 설정이 모두 있을 때만 기동한다.
 
-정식 배포 전에 아래 저장 계층 작업이 반드시 끝나야 한다.
+- 브라우저에 Origin이 결합된 GCS resumable session URI를 발급하고 8MiB 조각으로 직접 업로드
+- 완성된 비공개 객체의 크기·서버 메타데이터를 확인한 뒤 작업자에서 전체 SHA-256 재검증
+- Cloud Run 임시 디스크에 원본을 내려받고 FFprobe/FFmpeg 처리 후 작업공간 제거
+- 제공자별 원문/조각 응답을 `ifGenerationMatch=0` 조건으로 GCS에 불변 저장
+- 외부 ASR 전송 의도를 GCS에 생성 조건부 기록해 중복 작업 재전송을 보수적으로 차단
+- Cloud Tasks REST 접수, 결정적 작업 이름, 30분 dispatch deadline, 서비스 계정 OIDC 검증
+- Firebase 소유권 확인 후 GCS 원본을 인증 스트림으로 재생
+- production API에서 핵심 프로젝트·업로드·전사·검토·내부 작업자 경로 외 연구용 API 제외
 
-- 브라우저 업로드를 비공개 GCS 객체로 완결하고 SHA-256/크기 검증
-- Cloud Run 작업자가 필요할 때 GCS 원본을 임시 디스크로 내려받아 FFmpeg 처리
-- 제공자별 원문 응답을 생성 조건부 쓰기로 GCS에 불변 저장
-- Cloud Tasks OIDC 요청만 받는 내부 작업 엔드포인트와 멱등 작업 이름
-- 오디오 재생은 소유권 검사 후 범위 응답 또는 짧은 만료의 서명 URL 사용
-- 저장 실패·재시작·중복 작업·사용자 교차 접근 통합 테스트
+실제 배포 전 남은 것은 코드 기능이 아니라 **리소스와 정책 확인**이다.
 
-`deploy/cloud-run/service.template.yaml`은 최종 변수·Secret Manager 연결 형태를 고정한 템플릿일 뿐, 위 차단선이 해제되기 전에는 배포 명령에 사용하지 않는다.
+- 비공개 버킷·CORS·수명주기와 Cloud Tasks 큐 생성
+- API/작업자/Tasks 호출 서비스 계정의 최소 IAM 적용
+- Secret Manager 세 비밀 연결과 Google STT 권한 확인
+- Vercel 환경변수·Firebase 승인 도메인·Cloud Run CORS 확정
+- 합성/비학생 음성으로 실제 GCS → Tasks → 3-ASR → 검토 E2E 수행
+- Cloud Tasks의 최대 30분 요청 안에서 긴 녹음 재시도가 안전한지 부하 시험
+
+세션 URI는 해당 객체에 업로드할 수 있는 비밀 토큰이므로 서버·로그·Firestore에 저장하지 않는다. Cloud Storage 공식 규칙에 따라 조각은 256KiB 배수이며 현재 8MiB를 사용한다. 참고: [resumable uploads](https://docs.cloud.google.com/storage/docs/resumable-uploads), [Cloud Tasks HTTP/OIDC](https://docs.cloud.google.com/tasks/docs/creating-http-target-tasks).
 
 ## Vercel 환경변수
 
@@ -65,3 +74,5 @@ VITE_FIREBASE_APP_ID=...
 - 배포자: Artifact Registry 업로드와 Cloud Run 배포 권한
 
 실제 IAM 역할 부여와 유료 리소스 생성은 별도 승인 후 실행한다.
+
+설정 템플릿은 `deploy/cloud-run/service.template.yaml`, `deploy/gcs-cors.template.json`이며 실제 생성 순서는 `deploy/production-runbook.md`를 따른다.

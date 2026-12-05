@@ -38,6 +38,8 @@ class TranscriptionService:
         return directory
 
     def queue(self, run):
+        if self.storage.kind == "gcs":
+            return self.jobs.dispatcher.enqueue_transcription(run)
         folder = self.folder(run["job_id"], run["id"])
         marker = folder / "queue.json"
         if not marker.exists():
@@ -45,9 +47,9 @@ class TranscriptionService:
             temporary.write_text(json.dumps({key: run[key] for key in ("project_id", "job_id", "id")}), encoding="utf-8")
             temporary.replace(marker)
 
-    def snapshot(self, run):
+    def snapshot(self, run, enqueue=False):
         run = TranscriptionRun.model_validate(run).model_dump()
-        if run["status"] in ACTIVE:
+        if run["status"] in ACTIVE and (self.storage.kind == "local" or enqueue):
             # DB 접수 직후 파일 큐 기록 전 종료도 상태 조회 시 수습한다.
             self.queue(run)
         return run
@@ -64,7 +66,7 @@ class TranscriptionService:
         self.jobs.access(project_id, user, True)
         with self.storage.lock(job_id):
             job = self.jobs.repo.get(project_id, job_id)
-            if job["status"] != "READY" or not (self.storage.folder(job_id) / "original.audio").is_file():
+            if job["status"] != "READY" or not self.storage.has_original(job):
                 raise HTTPException(409, "이 서버에 업로드를 완료한 음성이 필요합니다.")
             run_id = str(uuid5(NAMESPACE_URL, f"asr:{project_id}:{job_id}:{user.uid}:{payload.request_id}"))
             previous = self.repo.list(project_id, job_id)
@@ -99,7 +101,7 @@ class TranscriptionService:
                                    source_sha256=job["sha256"], scenario=payload.scenario,
                                    retry_of=str(payload.retry_of) if payload.retry_of else None,
                                    providers=providers, created_at=timestamp, updated_at=timestamp).model_dump()
-            return self.snapshot(self.repo.create(run))
+            return self.snapshot(self.repo.create(run), enqueue=True)
 
     def cancel(self, project_id, job_id, run_id, user):
         self.jobs.access(project_id, user, True)
@@ -108,7 +110,8 @@ class TranscriptionService:
             return run
         if run["status"] not in ACTIVE:
             raise HTTPException(409, "이미 종료된 실행입니다.")
-        (self.folder(job_id, run_id) / "cancel.request").write_bytes(b"1")
+        if self.storage.kind == "local":
+            (self.folder(job_id, run_id) / "cancel.request").write_bytes(b"1")
         for _ in range(4):
             run = self.repo.get(project_id, job_id, run_id)
             if run["status"] not in ACTIVE:
@@ -165,12 +168,16 @@ class TranscriptionService:
                     temporary.replace(target)
                 finally:
                     temporary.unlink(missing_ok=True)
+        if self.storage.kind == "gcs":
+            self.storage.upload_result(run["job_id"], run["id"], provider, data)
         return hashlib.sha256(data).hexdigest()
 
     def read_result(self, run, provider):
         state = run["providers"][provider]
         source_id = state.get("result_run_id") or run["id"]
         target = self.folder(run["job_id"], source_id) / f"{provider}.json"
+        if self.storage.kind == "gcs" and not target.is_file():
+            target.write_bytes(self.storage.download_result(run["job_id"], source_id, provider))
         if state["status"] != "SUCCEEDED" or not target.is_file():
             raise HTTPException(404, "저장된 제공자 결과가 없습니다.")
         data = target.read_bytes()
@@ -227,6 +234,23 @@ class TranscriptionService:
             self.repo.update(run, status=status, cancel_requested=run["cancel_requested"] or status == "CANCELLED", completed_at=now())
             marker.unlink(missing_ok=True)
 
+    def process_cloud_task(self, project_id, job_id, run_id):
+        if self.storage.kind != "gcs":
+            raise HTTPException(409, "Cloud Tasks 전사 작업자가 활성화되지 않았습니다.")
+        run = self.repo.get(project_id, job_id, run_id)
+        if run["status"] not in ACTIVE:
+            return run
+        job = self.jobs.repo.get(project_id, job_id)
+        self.storage.ensure_local(job)
+        self.storage.prepare_run(job_id, run_id)
+        marker = self.folder(job_id, run_id) / "queue.json"
+        marker.write_text(json.dumps({"project_id": project_id, "job_id": job_id, "id": run_id}), encoding="utf-8")
+        try:
+            self.process_one(marker)
+            return self.repo.get(project_id, job_id, run_id)
+        finally:
+            self.storage.cleanup_workspace(job_id)
+
     def run(self):
         retries = {}
         while not self.stopped.is_set():
@@ -248,6 +272,8 @@ class TranscriptionService:
             self.stopped.wait(1)
 
     def start(self):
+        if self.storage.kind == "gcs":
+            return
         self.worker = threading.Thread(target=self.run, name="transcription", daemon=True)
         self.worker.start()
 

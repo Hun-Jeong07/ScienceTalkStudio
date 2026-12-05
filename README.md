@@ -4,7 +4,7 @@
 
 Firebase 운영 화면은 **음성 업로드 → 3개 ASR 독립 전사 → 발화별 합의 표시 → 구간 듣기·후보 선택·직접 수정 → 화자 일괄 이름 변경 → Enter 발화 분할 → 저장·다운로드**에 집중합니다. 과거의 연구 보조 패널과 모의 실행 도구는 개발·회귀 검증 모드에만 남고 정식 화면에는 나타나지 않습니다.
 
-최종 배포 경계는 Vercel 프런트엔드, Cloud Run Python API, Firebase Auth/Firestore, 비공개 GCS, Cloud Tasks, Secret Manager입니다. 현재 Cloud Run 저장 계층의 남은 차단선은 [정식 서비스 전환 설계](docs/production-architecture.md)에 명시했습니다.
+최종 배포 경계는 Vercel 프런트엔드, Cloud Run Python API, Firebase Auth/Firestore, 비공개 GCS, Cloud Tasks, Secret Manager입니다. 0.41에서 GCS 직접 업로드·임시 작업공간·불변 결과 저장과 OIDC Cloud Tasks 작업자 경계를 구현했습니다. 실제 리소스/IAM 생성과 배포는 아직 수행하지 않았으며 [정식 서비스 전환 설계](docs/production-architecture.md)에 남은 운영 확인을 명시했습니다.
 
 **공개 합성 체험:** [sciencetalk-studio.web.app](https://sciencetalk-studio.web.app/) · [체험 범위와 재배포](docs/public-demo.md). 다른 사람도 접속해 합성 전사문을 수정·저장·내보낼 수 있습니다. 실제 녹음 업로드와 별개입니다.
 
@@ -14,7 +14,7 @@ Firebase 운영 화면은 **음성 업로드 → 3개 ASR 독립 전사 → 발�
 
 ## 지금 체험하기
 
-**현재 로컬 마감 버전: 0.40.** 평가·통합 검증 근거 연결과 독립 사본·ZIP까지 제공합니다. [바로 사용하는 순서와 미완료 범위](docs/usable-release.md)를 참조하세요. 공개 운영 배포는 하지 않았습니다.
+**현재 코드 버전: 0.41.** 핵심 3-ASR 검토 화면과 운영 저장·작업자 경계를 제공합니다. 공개 운영 배포는 아직 하지 않았습니다.
 
 개발/인수 자료: [데이터·상태](docs/data-model.md), [API 계약](docs/api-contract.md), [검증·격리 컨테이너](docs/acceptance.md). API 문서는 실제 소스의 99개 경로와 CI에서 대조합니다.
 

@@ -12,6 +12,8 @@ vi.mock("../services/api", () => ({
     uploadLimits: vi.fn(),
     createUpload: vi.fn(),
     uploadChunk: vi.fn(),
+    createUploadSession: vi.fn(),
+    uploadGcsChunk: vi.fn(),
     completeUpload: vi.fn(),
     cancelUpload: vi.fn(),
   },
@@ -64,6 +66,12 @@ beforeEach(() => {
   });
   vi.mocked(api.createUpload).mockResolvedValue(job);
   vi.mocked(api.uploadChunk).mockResolvedValue({ ...job, uploaded_bytes: 3 });
+  vi.mocked(api.createUploadSession).mockResolvedValue({
+    url: "https://storage.googleapis.test/session-secret",
+    chunk_bytes: 8 * 1024 * 1024,
+    uploaded_bytes: 0,
+  });
+  vi.mocked(api.uploadGcsChunk).mockResolvedValue(3);
   vi.mocked(api.completeUpload).mockResolvedValue({
     ...job,
     uploaded_bytes: 3,
@@ -190,6 +198,24 @@ describe("실제 파일 업로드 UI", () => {
     );
     expect(api.uploadChunk).toHaveBeenCalledTimes(1);
     expect(api.completeUpload).toHaveBeenCalledTimes(1);
+  });
+  it("운영 저장소는 서버를 거치지 않고 GCS 세션으로 업로드한다", async () => {
+    vi.mocked(api.createUpload).mockResolvedValue({ ...job, storage: "gcs_private" });
+    render(<UploadJobs projects={[project]} uid="owner" />);
+    fireEvent.change(screen.getByLabelText("음성 파일"), {
+      target: { files: [fileOf(new TextEncoder().encode("abc"))] },
+    });
+    fireEvent.click(screen.getByRole("checkbox"));
+    fireEvent.click(screen.getByRole("button", { name: /^업로드$/ }));
+    await screen.findByText("전송 완료");
+    expect(api.createUploadSession).toHaveBeenCalledWith(
+      expect.objectContaining({ storage: "gcs_private" }),
+      window.location.origin,
+      expect.any(AbortSignal),
+    );
+    expect(api.uploadGcsChunk).toHaveBeenCalledTimes(1);
+    expect(api.uploadChunk).not.toHaveBeenCalled();
+    expect(api.completeUpload).toHaveBeenCalled();
   });
   it("새로고침한 프로젝트의 저장 작업과 작업 ID를 복원한다", async () => {
     window.history.replaceState(null, "", "#uploads?project=p1");

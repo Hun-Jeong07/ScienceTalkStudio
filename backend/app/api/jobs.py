@@ -2,7 +2,7 @@ import asyncio
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from starlette.concurrency import run_in_threadpool
 from pydantic import Field
 
@@ -19,6 +19,10 @@ class SpeechInput(StrictModel):
     vad_mode: int = Field(default=1, ge=0, le=3, strict=True)
 
 
+class UploadSessionInput(StrictModel):
+    origin: str = Field(min_length=8, max_length=300)
+
+
 @router.post('/{job_id}/speech-analysis')
 def speech_analysis(project_id: str, job_id: UUID, payload: SpeechInput, request: Request, user: User = Depends(approved_user)):
     from app.services.speech_activity import analyze_speech, public_report
@@ -33,7 +37,8 @@ def limits(project_id: str, request: Request, user: User = Depends(approved_user
     service = request.app.state.jobs
     service.access(project_id, user)
     return {"max_bytes": service.settings.upload_max_bytes, "max_seconds": service.settings.upload_max_seconds,
-            "storage": "server_private_disk", "asr_enabled": False}
+            "storage": "gcs_private" if service.storage.kind == "gcs" else "server_private_disk",
+            "asr_enabled": service.settings.asr_mode == "multi"}
 
 
 @router.post("", response_model=UploadJob, status_code=201)
@@ -53,9 +58,17 @@ def detail(project_id: str, job_id: UUID, request: Request, user: User = Depends
     return request.app.state.jobs.get(project_id, str(job_id), user)
 
 
+@router.post("/{job_id}/upload-session")
+def upload_session(project_id: str, job_id: UUID, payload: UploadSessionInput, request: Request,
+                   user: User = Depends(approved_user)):
+    return request.app.state.jobs.upload_session(project_id, str(job_id), user, payload.origin)
+
+
 @router.put("/{job_id}/audio", response_model=UploadJob)
 async def chunk(project_id: str, job_id: UUID, request: Request, offset: int = Query(ge=0), user: User = Depends(approved_user)):
     service = request.app.state.jobs
+    if service.storage.kind == "gcs":
+        raise HTTPException(409, "운영 환경에서는 발급된 GCS 업로드 세션을 사용하세요.")
     job = await run_in_threadpool(service.get, project_id, str(job_id), user, True)
     with service.storage.lock(str(job_id)):
         job = await run_in_threadpool(service.repo.get, project_id, str(job_id))
@@ -85,9 +98,32 @@ def cancel(project_id: str, job_id: UUID, request: Request, user: User = Depends
 def audio(project_id: str, job_id: UUID, request: Request, user: User = Depends(approved_user)):
     service = request.app.state.jobs
     job = service.get(project_id, str(job_id), user)
-    path = service.storage.folder(str(job_id)) / "original.audio"
-    if job["status"] != "READY" or not path.is_file():
+    if job["status"] != "READY" or not service.storage.has_original(job):
         raise HTTPException(404, "이 서버에서 원본 음성을 찾을 수 없습니다.")
+    media = "audio/mpeg" if job["audio"]["format"] == "mp3" else "audio/wav"
+    if service.storage.kind == "gcs":
+        start, end, status = 0, job["size_bytes"] - 1, 200
+        value = request.headers.get("range")
+        if value:
+            try:
+                unit, interval = value.split("=", 1)
+                first, last = interval.split("-", 1)
+                if unit != "bytes" or "," in interval or not first.isascii() or not first.isdigit():
+                    raise ValueError()
+                start = int(first)
+                end = int(last) if last else min(start + 4 * 1024 * 1024 - 1, job["size_bytes"] - 1)
+                if not 0 <= start <= end < job["size_bytes"]:
+                    raise ValueError()
+                status = 206
+            except (ValueError, TypeError):
+                raise HTTPException(416, "지원하지 않는 음성 범위입니다.", headers={"Content-Range": f"bytes */{job['size_bytes']}"}) from None
+        headers = {"Content-Disposition": f'inline; filename="audio.{job["audio"]["format"]}"',
+                   "Content-Length": str(end - start + 1), "Accept-Ranges": "bytes"}
+        if status == 206:
+            headers["Content-Range"] = f"bytes {start}-{end}/{job['size_bytes']}"
+        return StreamingResponse(service.storage.stream_original(job, start, end), status_code=status,
+                                 media_type=media, headers=headers)
+    path = service.storage.folder(str(job_id)) / "original.audio"
     return FileResponse(path, media_type="audio/mpeg" if job["audio"]["format"] == "mp3" else "audio/wav", filename=job["file_name"])
 
 

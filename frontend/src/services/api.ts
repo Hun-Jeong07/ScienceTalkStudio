@@ -806,7 +806,7 @@ export const api = {
       { signal },
     ),
   uploadLimits: (project: string) =>
-    request<{ max_bytes: number; max_seconds: number }>(
+    request<{ max_bytes: number; max_seconds: number; storage?: "server_private_disk" | "gcs_private"; asr_enabled?: boolean }>(
       `/api/v1/projects/${encodeURIComponent(project)}/jobs/limits`,
     ),
   createUpload: (
@@ -841,6 +841,33 @@ export const api = {
         signal,
       },
     ),
+  createUploadSession: (job: AudioJob, origin: string, signal?: AbortSignal) =>
+    request<{ url: string | null; chunk_bytes: number; uploaded_bytes: number }>(
+      `/api/v1/projects/${encodeURIComponent(job.project_id)}/jobs/${job.id}/upload-session`,
+      { method: "POST", body: body({ origin }), signal },
+    ),
+  uploadGcsChunk: async (
+    url: string,
+    data: Blob,
+    offset: number,
+    total: number,
+    signal: AbortSignal,
+  ) => {
+    const response = await fetch(url, {
+      method: "PUT",
+      headers: {
+        "Content-Type": "application/octet-stream",
+        "Content-Range": `bytes ${offset}-${offset + data.size - 1}/${total}`,
+      },
+      body: data,
+      signal,
+      credentials: "omit",
+      redirect: "error",
+    });
+    if (response.status !== 200 && response.status !== 201 && response.status !== 308)
+      throw new Error("GCS 업로드가 중단됐습니다. 파일을 다시 선택해 재시도하세요.");
+    return offset + data.size;
+  },
   completeUpload: (job: AudioJob, signal?: AbortSignal) =>
     request<AudioJob>(
       `/api/v1/projects/${encodeURIComponent(job.project_id)}/jobs/${job.id}/complete`,

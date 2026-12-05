@@ -49,7 +49,8 @@ class UploadJob(BaseModel):
     created_at: str
     updated_at: str
     expires_at: str
-    storage: Literal["server_private_disk"] = "server_private_disk"
+    storage: Literal["server_private_disk", "gcs_private"] = "server_private_disk"
+    storage_object: str | None = Field(default=None, max_length=500)
     audio: AudioInfo | None = None
     error: str | None = None
     chunk_bytes: int = 4 * 1024 * 1024

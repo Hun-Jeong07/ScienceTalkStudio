@@ -39,10 +39,11 @@ from app.services.research_evaluation import ResearchEvaluation
 from app.api.research_evaluation import router as research_evaluation_router
 from app.services.validation_pipeline import ValidationPipeline
 from app.api.validation_pipeline import router as pipeline_router
+from app.api.internal_tasks import router as internal_tasks_router
 from starlette.concurrency import run_in_threadpool
 
 
-def create_app(settings: Settings | None = None, repository=None, identity=None) -> FastAPI:
+def create_app(settings: Settings | None = None, repository=None, identity=None, storage=None, dispatcher=None, task_auth=None) -> FastAPI:
     settings = settings or Settings()
     samples = LocalRepository(settings.local_data_dir)
     if settings.auth_mode == "mock":
@@ -57,7 +58,11 @@ def create_app(settings: Settings | None = None, repository=None, identity=None)
         else:
             repo = repository
 
-    jobs = JobService(repo, settings)
+    if settings.task_backend == "cloud_tasks":
+        from app.services.cloud_tasks import CloudTaskAuthenticator, CloudTaskDispatcher
+        dispatcher = dispatcher or CloudTaskDispatcher(settings)
+        task_auth = task_auth or CloudTaskAuthenticator(settings)
+    jobs = JobService(repo, settings, storage=storage, dispatcher=dispatcher)
     transcription = TranscriptionService(jobs)
 
     @asynccontextmanager
@@ -72,13 +77,14 @@ def create_app(settings: Settings | None = None, repository=None, identity=None)
             transcription.stop()
             jobs.stop()
 
-    api = FastAPI(title="ScienceTalk Studio", version="0.40.0", description="인증·전사·편집·음성 재생 API", lifespan=lifespan,
+    api = FastAPI(title="ScienceTalk Studio", version="0.41.0", description="인증·전사·편집·음성 재생 API", lifespan=lifespan,
                   responses={422:{'description':'입력 형식 오류 · 제출 값과 내부 오류는 반환하지 않음','model':ErrorDetail}})
     api.state.settings = settings
     api.state.repo = repo
     api.state.identity = identity
     api.state.jobs = jobs
     api.state.transcription = transcription
+    api.state.task_auth = task_auth
     api.state.review = ReviewService(transcription)
     api.state.science_catalog = ScienceCatalog(repo)
     api.state.operations = OperationsService(repo, jobs)
@@ -104,16 +110,20 @@ def create_app(settings: Settings | None = None, repository=None, identity=None)
     api.include_router(jobs_router)
     api.include_router(transcription_router)
     api.include_router(review_router)
-    api.include_router(validation_router)
-    api.include_router(science_terms_router)
-    api.include_router(operations_router)
-    api.include_router(retention_router)
-    api.include_router(snapshots_router)
-    api.include_router(study_router)
-    api.include_router(dashboard_router)
-    api.include_router(access_audit_router)
-    api.include_router(research_evaluation_router)
-    api.include_router(pipeline_router)
+    if settings.app_env != "production":
+        # Research/development panels stay available for regression work, not the focused service.
+        api.include_router(validation_router)
+        api.include_router(science_terms_router)
+        api.include_router(operations_router)
+        api.include_router(retention_router)
+        api.include_router(snapshots_router)
+        api.include_router(study_router)
+        api.include_router(dashboard_router)
+        api.include_router(access_audit_router)
+        api.include_router(research_evaluation_router)
+        api.include_router(pipeline_router)
+    if settings.task_backend == "cloud_tasks":
+        api.include_router(internal_tasks_router)
 
     @api.middleware("http")
     async def no_sensitive_cache(request, call_next):
@@ -143,7 +153,7 @@ def create_app(settings: Settings | None = None, repository=None, identity=None)
 
     @api.get("/health")
     def health():
-        return {"status": "ok", "service": "sciencetalk-api", "mode": settings.asr_mode, "auth_mode": settings.auth_mode, "version": "0.40.0"}
+        return {"status": "ok", "service": "sciencetalk-api", "mode": settings.asr_mode, "auth_mode": settings.auth_mode, "version": "0.41.0"}
 
     @api.get("/api/v1/system")
     def system(user: User = Depends(approved_user)):
@@ -151,27 +161,29 @@ def create_app(settings: Settings | None = None, repository=None, identity=None)
         actual = settings.asr_mode in {"cloudflare", "multi"}
         multi = settings.asr_mode == "multi"
         return {"mode": settings.asr_mode, "auth_mode": settings.auth_mode, "external_calls_enabled": actual, "monthly_budget_krw": api.state.operations.cached_limits()['monthly_budget_krw'],
-                "services": [{"name": "Firebase Authentication", "status": status}, {"name": "Cloud Firestore", "status": status}, {"name": "서버 음성 저장소", "status": "connected"},
+                "services": [{"name": "Firebase Authentication", "status": status}, {"name": "Cloud Firestore", "status": status}, {"name": "비공개 GCS" if settings.storage_backend == "gcs" else "서버 음성 저장소", "status": "connected"},
+                             {"name": "Cloud Tasks", "status": "configured" if settings.task_backend == "cloud_tasks" else "not_connected"},
                              {"name": "Cloudflare Whisper", "status": "configured" if actual else "not_connected"},
                              {"name": "Google STT V2", "status": "configured" if multi else "not_connected"},
                              {"name": "OpenRouter Qwen", "status": "configured" if multi else "not_connected"}]}
 
-    @api.post("/api/v1/jobs", status_code=501)
-    def start_job(user: User = Depends(approved_user)):
-        raise HTTPException(501, "음성 전사는 아직 연결되지 않았습니다.")
+    if settings.app_env != "production":
+        @api.post("/api/v1/jobs", status_code=501)
+        def start_job(user: User = Depends(approved_user)):
+            raise HTTPException(501, "음성 전사는 아직 연결되지 않았습니다.")
 
-    @api.get("/api/v1/transcripts/demo")
-    async def transcript(user: User = Depends(approved_user)):
-        return await samples.transcript(user.uid)
+        @api.get("/api/v1/transcripts/demo")
+        async def transcript(user: User = Depends(approved_user)):
+            return await samples.transcript(user.uid)
 
-    @api.patch("/api/v1/transcripts/demo/segments/{segment_id}")
-    def edit(segment_id: str, payload: SegmentEdit, user: User = Depends(approved_user)):
-        return samples.edit(user.uid, segment_id, payload)
+        @api.patch("/api/v1/transcripts/demo/segments/{segment_id}")
+        def edit(segment_id: str, payload: SegmentEdit, user: User = Depends(approved_user)):
+            return samples.edit(user.uid, segment_id, payload)
 
-    @api.get("/api/v1/exports/demo")
-    async def export(format: Literal["txt", "csv", "json"] = "txt", user: User = Depends(approved_user)):
-        content, mime = export_transcript(await samples.transcript(user.uid), format)
-        return Response(content, media_type=mime, headers={"Content-Disposition": f'attachment; filename="sciencetalk-mock.{format}"'})
+        @api.get("/api/v1/exports/demo")
+        async def export(format: Literal["txt", "csv", "json"] = "txt", user: User = Depends(approved_user)):
+            content, mime = export_transcript(await samples.transcript(user.uid), format)
+            return Response(content, media_type=mime, headers={"Content-Disposition": f'attachment; filename="sciencetalk-mock.{format}"'})
 
     if settings.auth_mode != "mock":
         from google.api_core.exceptions import GoogleAPICallError

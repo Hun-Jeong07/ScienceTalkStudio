@@ -30,6 +30,12 @@ spec:
               value: firebase
             - name: ASR_MODE
               value: multi
+            - name: STORAGE_BACKEND
+              value: gcs
+            - name: TASK_BACKEND
+              value: cloud_tasks
+            - name: LOCAL_DATA_DIR
+              value: /tmp/sciencetalk
             - name: FIREBASE_PROJECT_ID
               value: sciencetalk-studio
             - name: GOOGLE_CLOUD_PROJECT

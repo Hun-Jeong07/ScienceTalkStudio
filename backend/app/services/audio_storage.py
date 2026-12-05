@@ -42,6 +42,8 @@ def file_lock(path):
 
 
 class AudioStorage:
+    kind = "local"
+
     def __init__(self, settings):
         self.settings = settings
         namespace = settings.auth_mode + "-" + (settings.firebase_project_id or "local")
@@ -214,3 +216,31 @@ class AudioStorage:
                 path.unlink(missing_ok=True)
         if original:
             (folder / "original.audio").unlink(missing_ok=True)
+
+    def has_original(self, job):
+        return (self.folder(job["id"]) / "original.audio").is_file()
+
+    def ensure_local(self, job):
+        path = self.folder(job["id"]) / "original.audio"
+        if not path.is_file():
+            raise HTTPException(404, "이 서버에서 원본 음성을 찾을 수 없습니다.")
+        return path
+
+    def remove_original(self, job):
+        self.clear_parts(job["id"], original=True)
+
+    def cleanup_workspace(self, job_id):
+        # Local storage is durable; only Cloud Run's GCS workspace is disposable.
+        return None
+
+    def reserve_dispatch(self, job_id, run_id, provider, piece_index):
+        intent = self.folder(job_id) / "runs" / str(UUID(run_id)) / f".dispatch-{provider}-{piece_index:04d}"
+        intent.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        try:
+            with intent.open("xb") as output:
+                output.write(b"reserved")
+                output.flush()
+                os.fsync(output.fileno())
+        except FileExistsError:
+            return False
+        return True

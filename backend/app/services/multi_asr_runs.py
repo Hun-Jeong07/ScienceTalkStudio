@@ -44,8 +44,7 @@ class MultiASRRuns:
             raise HTTPException(503, "세 ASR 실제 전사가 비활성화되어 있습니다.")
         with self.storage.lock(job_id):
             job = self.jobs.repo.get(project_id, job_id)
-            original = self.storage.folder(job_id) / "original.audio"
-            if job["status"] != "READY" or not job.get("audio") or not original.is_file():
+            if job["status"] != "READY" or not job.get("audio") or not self.storage.has_original(job):
                 raise HTTPException(409, "이 서버에 업로드를 완료한 음성이 필요합니다.")
             run_id = str(uuid5(NAMESPACE_URL, f"multi-asr:{project_id}:{job_id}:{user.uid}:{payload.request_id}"))
             try:
@@ -84,7 +83,7 @@ class MultiASRRuns:
                 created_at=timestamp,
                 updated_at=timestamp,
             ).model_dump()
-            return self.service.snapshot(self.repo.create(run))
+            return self.service.snapshot(self.repo.create(run), enqueue=True)
 
     def owner_still_approved(self, run):
         repository = self.jobs.projects
@@ -109,14 +108,7 @@ class MultiASRRuns:
 
     def reserve(self, run, provider, piece):
         """호출 전에 전송 의도를 저장하여 프로세스 재시작 시 중복 전송을 막는다."""
-        intent = self.service.folder(run["job_id"], run["id"]) / f".dispatch-{provider}-{piece.index:04d}"
-        try:
-            with intent.open("xb") as output:
-                output.write(b"reserved")
-                output.flush()
-                import os
-                os.fsync(output.fileno())
-        except FileExistsError:
+        if not self.storage.reserve_dispatch(run["job_id"], run["id"], provider, piece.index):
             raise ProviderFailure("RESULT_UNCONFIRMED", uncertain=True) from None
 
     def google_token(self):
@@ -161,7 +153,8 @@ class MultiASRRuns:
             return adapter.transcribe(audio)
 
     def validate_source(self, run):
-        original = self.storage.folder(run["job_id"]) / "original.audio"
+        job = self.jobs.repo.get(run["project_id"], run["job_id"])
+        original = self.storage.ensure_local(job)
         if not original.is_file():
             raise ProviderFailure("ORIGINAL_HASH_MISMATCH")
         with original.open("rb") as source:

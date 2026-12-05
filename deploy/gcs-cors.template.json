@@ -1,0 +1,8 @@
+[
+  {
+    "origin": ["https://VERCEL_DOMAIN"],
+    "method": ["PUT", "OPTIONS"],
+    "responseHeader": ["Content-Type", "Content-Range", "Range", "x-goog-resumable"],
+    "maxAgeSeconds": 3600
+  }
+]

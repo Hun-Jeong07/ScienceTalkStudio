@@ -1,6 +1,6 @@
 # API 계약과 재현
 
-[api-schema.json](api-schema.json)은 `create_app().openapi()`에서 추출한 0.40의 **99개 경로**입니다. 프로젝트 루트에서 `.venv/Scripts/python.exe scripts/export-contracts.py`로 갱신하고 `--check`로 소스와 비교합니다. 스크립트는 격리한 임시 Mock 디렉터리에서 스키마만 읽으며 작업자·실제 Firebase·ASR을 시작하지 않습니다. CI는 계약이 달라졌는데 파일을 갱신하지 않으면 실패합니다.
+[api-schema.json](api-schema.json)은 `create_app().openapi()`에서 추출한 0.41의 **102개 개발·회귀 경로**입니다. production은 핵심 프로젝트·업로드·전사·검토와 OIDC 내부 작업자만 등록합니다. 프로젝트 루트에서 `.venv/Scripts/python.exe scripts/export-contracts.py`로 갱신하고 `--check`로 소스와 비교합니다. 스크립트는 격리한 임시 Mock 디렉터리에서 스키마만 읽으며 작업자·실제 Firebase·ASR을 시작하지 않습니다. CI는 계약이 달라졌는데 파일을 갱신하지 않으면 실패합니다.
 
 실행 중에는 `/docs`, `/openapi.json`에서 같은 모델을 볼 수 있습니다. 입력/명시적 응답 모델·타입·열거값·한도는 JSON이 기준입니다. 반환 타입을 선언하지 않은 동적 집계/보고서의 응답 스키마는 자동 명세에서 비어 있을 수 있습니다. 이 부분을 전 필드가 정적 타입으로 보장된 계약이라고 주장하지 않으며 아래 서비스 문서/프런트 타입/SDK 테스트를 함께 참조합니다.
 

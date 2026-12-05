@@ -35,6 +35,8 @@ class Settings(BaseSettings):
     upload_max_seconds: int = Field(default=7200, ge=1, le=86400)
     upload_disk_limit_bytes: int = Field(default=1024 * 1024 * 1024, ge=1)
     upload_session_seconds: int = Field(default=3600, ge=60, le=86400)
+    storage_backend: Literal["local", "gcs"] = "local"
+    task_backend: Literal["local", "cloud_tasks"] = "local"
     ffprobe_path: str = "ffprobe"
     firebase_project_id: str = ""
     google_cloud_project: str = ""
@@ -56,7 +58,20 @@ class Settings(BaseSettings):
                     or self.access_audit_retention_days is None or not self.access_audit_authority.strip()):
                 raise ValueError("접근 기록 활성화에는 서버 전용 32바이트 키·보존 기간·기관 근거가 필요합니다.")
         if self.app_env == "production":
-            raise ValueError("운영 배포 검증 전에는 로컬에서만 실행합니다.")
+            if self.auth_mode != "firebase" or self.asr_mode != "multi":
+                raise ValueError("운영 환경은 Firebase 인증과 세 ASR 모드가 필요합니다.")
+            if self.storage_backend != "gcs" or self.task_backend != "cloud_tasks":
+                raise ValueError("운영 환경은 GCS 저장소와 Cloud Tasks 작업자가 필요합니다.")
+            if not all(value.strip() for value in (
+                self.google_cloud_project, self.gcs_bucket, self.cloud_tasks_queue,
+                self.cloud_tasks_location, self.worker_url, self.worker_service_account,
+            )):
+                raise ValueError("운영 GCS·Cloud Tasks 설정을 모두 지정하세요.")
+            worker = urlsplit(self.worker_url)
+            if worker.scheme != "https" or not worker.hostname or worker.query or worker.fragment:
+                raise ValueError("WORKER_URL은 쿼리가 없는 HTTPS Cloud Run 주소여야 합니다.")
+        elif self.storage_backend != "local" or self.task_backend != "local":
+            raise ValueError("GCS·Cloud Tasks는 명시적인 production 환경에서만 활성화합니다.")
         if self.asr_mode == "cloudflare":
             import re
             if self.auth_mode != "firebase" and self.app_env != "test":

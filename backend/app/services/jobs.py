@@ -15,11 +15,18 @@ from app.services.audio_storage import AudioStorage
 
 
 class JobService:
-    def __init__(self, repo, settings):
+    def __init__(self, repo, settings, storage=None, dispatcher=None):
         self.projects = repo
         self.repo = JobRepository(repo)
         self.settings = settings
-        self.storage = AudioStorage(settings)
+        if storage is not None:
+            self.storage = storage
+        elif settings.storage_backend == "gcs":
+            from app.services.gcs_storage import GCSAudioStorage
+            self.storage = GCSAudioStorage(settings)
+        else:
+            self.storage = AudioStorage(settings)
+        self.dispatcher = dispatcher
         self.stopped = threading.Event()
         self.worker = None
 
@@ -39,8 +46,11 @@ class JobService:
                     job = self.repo.get(job["project_id"], job["id"])
                     if job["status"] == "UPLOADING":
                         job = self.repo.update(job, status="EXPIRED", error="업로드 세션이 만료됐습니다. 새 작업을 만드세요.")
-                        self.storage.clear_parts(job["id"], original=True)
-            else:
+                        if self.storage.kind == "local":
+                            self.storage.clear_parts(job["id"], original=True)
+                        else:
+                            self.storage.remove_original(job)
+            elif self.storage.kind == "local":
                 # 파일 조각이 원자적으로 저장된 직후 DB 갱신 실패에도 이어 올릴 수 있다.
                 job = {**job, "uploaded_bytes": self.storage.offset(job["id"])}
         return UploadJob.model_validate(job).model_dump()
@@ -65,22 +75,58 @@ class JobService:
                 raise HTTPException(409, "같은 요청 ID에 다른 파일을 사용할 수 없습니다.")
             if existing.get('participant_count') != payload.participant_count:
                 raise HTTPException(409, '같은 요청 ID의 참여 인원 기록이 다릅니다.')
-            if existing["status"] == "UPLOADING":
+            if existing["status"] == "UPLOADING" and self.storage.kind == "local":
                 self.storage.session(existing)
             return self.snapshot(existing)
         if sum(j["status"] in {"UPLOADING", "VALIDATING"} for j in self.repo.list(project_id)) >= 5:
             raise HTTPException(409, "진행 중인 업로드를 먼저 완료하거나 취소하세요.")
         timestamp = now()
+        storage_object = f"jobs/{job_id}/original.audio" if self.storage.kind == "gcs" else None
         job = UploadJob(id=job_id, project_id=project_id, owner_uid=user.uid,
                         **payload.model_dump(exclude={"request_id"}), status="UPLOADING",
+                        storage="gcs_private" if self.storage.kind == "gcs" else "server_private_disk",
+                        storage_object=storage_object,
                         created_at=timestamp, updated_at=timestamp,
                         expires_at=(datetime.now(timezone.utc) + timedelta(seconds=self.settings.upload_session_seconds)).isoformat()).model_dump()
         result = self.repo.create(job)
-        self.storage.session(result)
+        if self.storage.kind == "local":
+            self.storage.session(result)
         return self.snapshot(result)
+
+    def upload_session(self, project_id, job_id, user, origin):
+        if self.storage.kind != "gcs":
+            raise HTTPException(409, "이 환경은 서버 조각 업로드를 사용합니다.")
+        self.access(project_id, user, True)
+        job = self.repo.get(project_id, job_id)
+        if job["status"] != "UPLOADING":
+            raise HTTPException(409, "업로드할 수 없는 작업 상태입니다.")
+        if origin not in self.settings.allowed_origins:
+            raise HTTPException(403, "허용되지 않은 업로드 출처입니다.")
+        uploaded = self.storage.object_size(job)
+        if uploaded == job["size_bytes"]:
+            return {"url": None, "chunk_bytes": 8 * 1024 * 1024, "uploaded_bytes": uploaded}
+        if uploaded:
+            raise HTTPException(409, "기존 GCS 객체의 크기가 다릅니다. 업로드를 취소하고 다시 시작하세요.")
+        return {"url": self.storage.create_upload_session(job, origin), "chunk_bytes": 8 * 1024 * 1024,
+                "uploaded_bytes": 0}
 
     def finish(self, project_id, job_id, user):
         self.access(project_id, user, True)
+        if self.storage.kind == "gcs":
+            job = self.repo.get(project_id, job_id)
+            if job["status"] == "READY":
+                return job
+            if job["status"] == "VALIDATING":
+                self.dispatcher.enqueue_audio_validation(job)
+                return job
+            if job["status"] != "UPLOADING":
+                raise HTTPException(409, "현재 상태에서는 업로드를 완료할 수 없습니다.")
+            size = self.storage.object_size(job)
+            if size != job["size_bytes"]:
+                raise HTTPException(409, "GCS 파일 전송을 먼저 완료하세요.")
+            job = self.repo.update(job, status="VALIDATING", uploaded_bytes=size)
+            self.dispatcher.enqueue_audio_validation(job)
+            return job
         with self.storage.lock(job_id):
             job = self.repo.get(project_id, job_id)
             if job["status"] == "UPLOADING" and datetime.fromisoformat(job["expires_at"]) < datetime.now(timezone.utc):
@@ -103,8 +149,37 @@ class JobService:
             if job["status"] != "UPLOADING":
                 raise HTTPException(409, "현재 상태에서는 업로드를 취소할 수 없습니다.")
             result = self.repo.update(job, status="CANCELLED")
-            self.storage.clear_parts(job_id, original=True)
+            if self.storage.kind == "local":
+                self.storage.clear_parts(job_id, original=True)
+            else:
+                self.storage.remove_original(job)
             return result
+
+    def process_cloud_validation(self, project_id, job_id):
+        if self.storage.kind != "gcs":
+            raise HTTPException(409, "GCS 작업자가 활성화되지 않았습니다.")
+        job = self.repo.get(project_id, job_id)
+        if job["status"] == "READY":
+            return job
+        if job["status"] != "VALIDATING":
+            raise HTTPException(409, "검증 대기 작업이 아닙니다.")
+        try:
+            original = self.storage.ensure_local(job)
+            audio = self.storage.probe(original, job) if hasattr(self.storage, "probe") else AudioStorage.probe(self.storage, original, job)
+            current = self.repo.get(project_id, job_id)
+            if current["status"] == "READY":
+                return current
+            return self.repo.update(current, status="READY", audio=audio, error=None)
+        except HTTPException as error:
+            if error.status_code in {409, 503, 507}:
+                raise
+            current = self.repo.get(project_id, job_id)
+            if current["status"] == "VALIDATING":
+                self.repo.update(current, status="FAILED", error=error.detail)
+            self.storage.remove_original(job)
+            return self.repo.get(project_id, job_id)
+        finally:
+            self.storage.cleanup_workspace(job_id)
 
     def process_one(self, marker):
         payload = json.loads(marker.read_text(encoding="utf-8"))
@@ -188,6 +263,8 @@ class JobService:
                 continue
 
     def start(self):
+        if self.storage.kind == "gcs":
+            return
         self.worker = threading.Thread(target=self.run, name="audio-validation", daemon=True)
         self.worker.start()
 
