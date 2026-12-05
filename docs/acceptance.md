@@ -25,7 +25,7 @@ Docker가 있는 개발/CI 환경에서 루트 `python scripts/verify-container.
 
 `backend/.dockerignore`는 Dockerfile·잠금 의존성·app만 허용하고 환경 파일/로컬 음성/테스트/가상환경/캐시를 제외합니다. [Docker 공식 빌드 문맥 설명](https://docs.docker.com/build/concepts/context/)에 따라 적용하며, COPY 목록만으로 빌드 문맥 전송이 제한된다고 가정하지 않습니다. context-check 단계의 파일 목록과 합성 환경 표식을 실제로 대조합니다. 표식은 기존 파일을 덮어쓰지 않으며 생성한 내용이 그대로일 때만 정리합니다.
 
-runtime 이미지는 현재 Dockerfile로 빌드합니다. 비 root 사용자를 확인하고 기본 `APP_ENV=production` 기동이 의도한 운영 차단으로 실패하는지 검사합니다. 합성 인수 컨테이너에만 `APP_ENV=test`, `AUTH_MODE=mock`, `ASR_MODE=mock`을 지정합니다. **운영 차단을 기본값에서 제거하지 않습니다.**
+runtime 이미지는 현재 Dockerfile로 빌드합니다. 비 root 사용자를 확인하고 기본 `APP_ENV=production` 기동이 Firebase·GCS·Cloud Tasks·작업자·제공자 필수 설정이 없으면 실패하는지 검사합니다. 합성 인수 컨테이너에만 `APP_ENV=test`, `AUTH_MODE=mock`, `ASR_MODE=mock`을 지정합니다. 운영 기동은 모든 내구 저장·작업자 설정을 명시한 경우에만 허용합니다.
 
 테스트 컨테이너는 외부 네트워크 없음·공개 포트 없음·호스트 폴더 마운트 없음·CPU 1개/메모리 512MiB 제한입니다. 이 값은 인수 실행 상한이며 실제 운영 자원 권고/성능 측정이 아닙니다. 컨테이너 내부 loopback HTTP로 API를 검사하고 같은 컨테이너를 재시작해 쓰기 계층의 Mock 자료 복원을 확인합니다. 컨테이너 삭제 뒤 자료가 남는 운영 영속 저장을 검증한 것은 아닙니다.
 
