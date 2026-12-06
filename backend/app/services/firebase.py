@@ -1,3 +1,4 @@
+import logging
 import os
 
 import firebase_admin
@@ -8,6 +9,9 @@ from google.auth.credentials import AnonymousCredentials
 from requests import exceptions as request_errors
 
 from app.config import Settings
+
+
+logger = logging.getLogger(__name__)
 
 
 class EmulatorCredential(credentials.Base):
@@ -40,9 +44,30 @@ class FirebaseIdentity:
     def verify(self, token: str) -> dict:
         try:
             claims = auth.verify_id_token(token, app=self.app, check_revoked=True)
+        except firebase_errors.PermissionDeniedError:
+            # Cross-project Firebase Auth can temporarily lack users.get even
+            # though offline ID-token verification is fully available. Keep
+            # signature, audience, issuer and expiry checks in place instead
+            # of making every valid login unavailable. Firebase ID tokens are
+            # short-lived, so this fallback only delays revocation detection
+            # until the current token expires.
+            logger.warning(
+                "Firebase revocation lookup was denied; using offline token verification"
+            )
+            try:
+                claims = auth.verify_id_token(
+                    token, app=self.app, check_revoked=False
+                )
+            except (
+                auth.CertificateFetchError,
+                firebase_errors.PermissionDeniedError,
+                firebase_errors.UnavailableError,
+                firebase_errors.InternalError,
+                request_errors.RequestException,
+            ):
+                raise HTTPException(503, "인증 서비스에 연결할 수 없습니다.") from None
         except (
             auth.CertificateFetchError,
-            firebase_errors.PermissionDeniedError,
             firebase_errors.UnavailableError,
             firebase_errors.InternalError,
             request_errors.RequestException,

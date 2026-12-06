@@ -115,16 +115,40 @@ def test_auth_network_failure_is_not_login_failure(monkeypatch):
     assert error.value.status_code == 503
 
 
-def test_auth_permission_failure_is_not_reported_as_expired_login(monkeypatch):
+def test_auth_permission_failure_falls_back_to_offline_verification(monkeypatch):
+    from app.services.firebase import FirebaseIdentity
+    from firebase_admin import auth, exceptions as firebase_errors
+    verified = {
+        "uid": "verified",
+        "email_verified": True,
+        "firebase": {"sign_in_provider": "google.com"},
+    }
+    verify = Mock(
+        side_effect=[
+            firebase_errors.PermissionDeniedError("firebaseauth.users.get denied"),
+            verified,
+        ]
+    )
+    monkeypatch.setattr(auth, "verify_id_token", verify)
+    sdk = object()
+    assert FirebaseIdentity(sdk, "firebase").verify("id-token") == verified
+    assert verify.call_args_list == [
+        (("id-token",), {"app": sdk, "check_revoked": True}),
+        (("id-token",), {"app": sdk, "check_revoked": False}),
+    ]
+
+
+def test_auth_permission_failure_on_fallback_is_service_unavailable(monkeypatch):
     from app.services.firebase import FirebaseIdentity
     from firebase_admin import auth, exceptions as firebase_errors
     from fastapi import HTTPException
+
     monkeypatch.setattr(
         auth,
         "verify_id_token",
-        Mock(side_effect=firebase_errors.PermissionDeniedError("firebaseauth.users.get denied")),
+        Mock(side_effect=firebase_errors.PermissionDeniedError("private permission detail")),
     )
     with pytest.raises(HTTPException) as error:
         FirebaseIdentity(object(), "firebase").verify("id-token")
     assert error.value.status_code == 503
-    assert "firebaseauth.users.get" not in str(error.value.detail)
+    assert "private permission detail" not in str(error.value.detail)
