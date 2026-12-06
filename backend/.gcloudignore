@@ -1,0 +1,13 @@
+# Keep Cloud Build uploads aligned with the reviewed Docker build context.
+**
+!Dockerfile
+!pyproject.toml
+!requirements.lock
+!app/
+!app/**
+**/__pycache__/
+**/*.pyc
+**/*.pyo
+**/.env
+**/.env.*
+**/.local/

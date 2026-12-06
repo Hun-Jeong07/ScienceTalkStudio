@@ -1,0 +1,37 @@
+# 운영 배포 기록
+
+2026-12-06에 0.41.0을 정식 서비스 경계로 배포했다.
+
+## 주소와 프로젝트
+
+- 웹: https://sciencetalk-studio.vercel.app
+- API: https://sciencetalk-api-6685304199.asia-northeast3.run.app
+- Firebase Auth/Firestore: `sciencetalk-studio` · Spark 유지
+- Google Cloud 런타임: `sciencetalk-runtime-516907` · `asia-northeast3`
+
+## 배포된 경계
+
+- Cloud Run `sciencetalk-api`: 2 CPU, 2 GiB, 동시 요청 8, 최소 0·최대 3 인스턴스
+- 비공개 GCS `sciencetalk-runtime-516907-private-audio`: 균일 액세스, 공개 액세스 방지, Vercel 업로드 CORS만 허용
+- Cloud Tasks `sciencetalk-asr`: 동시 2, 초당 1, 최대 5회 재시도
+- Secret Manager: Cloudflare 계정 ID/토큰과 OpenRouter 키. 프런트/Vercel에는 저장하지 않음
+- Cloud Run 연결 서비스 계정은 지정 버킷·큐·Speech-to-Text·Firebase Firestore·지정 Secret에 필요한 권한만 사용
+- Cloud Tasks OIDC 호출 계정은 Cloud Run invoker만 사용
+
+## 확인 결과
+
+- Cloud Run 리비전 `sciencetalk-api-00001-8ps` Ready
+- `/health` 200: `0.41.0`, `firebase`, `multi`
+- Vercel 출처 preflight 200, 다른 임의 출처는 허용하지 않음
+- 인증 없는 `/api/v1/projects` 요청 401
+- Vercel 운영 배포 Ready, 공개 주소 200
+- 운영 JS 번들에 Cloud Run/Firebase 설정 포함, localhost API 주소 없음
+- Firebase Authentication 승인 도메인에 `sciencetalk-studio.vercel.app` 등록
+- 프런트 빌드·399개 테스트, 백엔드 616개 테스트 통과(1개 선택적 테스트 제외)
+
+## 아직 별도 확인할 항목
+
+- 실제 학생 녹음은 배포 인수에 사용하지 않았다.
+- 합성 또는 승인된 비학생 짧은 음성으로 업로드 → Cloud Tasks → 세 ASR → 합의 → 저장·내보내기 전체 운영 흐름을 확인한다.
+- OpenRouter는 키가 있어도 계정 크레딧이 없으면 Qwen 호출이 실패할 수 있다. 크레딧 구매는 배포 작업에 포함하지 않았다.
+- 제공자 사용량과 개인 Google Cloud 결제 비용을 모니터링한다. Firebase 프로젝트는 Spark에서 변경하지 않았다.

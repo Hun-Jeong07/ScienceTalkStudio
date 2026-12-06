@@ -4,17 +4,17 @@
 
 Firebase 운영 화면은 **음성 업로드 → 3개 ASR 독립 전사 → 발화별 합의 표시 → 구간 듣기·후보 선택·직접 수정 → 화자 일괄 이름 변경 → Enter 발화 분할 → 저장·다운로드**에 집중합니다. 과거의 연구 보조 패널과 모의 실행 도구는 개발·회귀 검증 모드에만 남고 정식 화면에는 나타나지 않습니다.
 
-최종 배포 경계는 Vercel 프런트엔드, Cloud Run Python API, Firebase Auth/Firestore, 비공개 GCS, Cloud Tasks, Secret Manager입니다. 0.41에서 GCS 직접 업로드·임시 작업공간·불변 결과 저장과 OIDC Cloud Tasks 작업자 경계를 구현했습니다. 실제 리소스/IAM 생성과 배포는 아직 수행하지 않았으며 [정식 서비스 전환 설계](docs/production-architecture.md)에 남은 운영 확인을 명시했습니다.
+정식 서비스는 [sciencetalk-studio.vercel.app](https://sciencetalk-studio.vercel.app/)에서 실행됩니다. Vercel 프런트엔드, Cloud Run Python API, Firebase Auth/Firestore, 비공개 GCS, Cloud Tasks, Secret Manager를 연결했으며 배포 상태와 남은 실제 자료 검증 범위는 [운영 배포 기록](docs/production-deployment.md)에 구분해 기록합니다.
 
 **공개 합성 체험:** [sciencetalk-studio.web.app](https://sciencetalk-studio.web.app/) · [체험 범위와 재배포](docs/public-demo.md). 다른 사람도 접속해 합성 전사문을 수정·저장·내보낼 수 있습니다. 실제 녹음 업로드와 별개입니다.
 
 **PC 전용 전사:** 외부 전송 없이 녹음을 처리하려면 [로컬 전사 실행 안내](docs/pc-local-asr.md)를 사용하세요. 준비 후 [localhost:5180](http://localhost:5180)에서 직접 시작합니다. 이 모드는 Firebase·외부 ASR·VM에 연결하지 않습니다.
 
-과학 교실 담화 전사·검토 도구. **Cloudflare 실제 전사 → 원본·구간 듣기 → 편집 → Firestore 수정 저장 → TXT·CSV·JSON 내보내기**를 구현했습니다. 인증·작업·수정본·이력은 실제 Firebase, 원본 음성과 제공자 응답은 서버 비공개 디스크에 보존합니다. Firebase Spark와 Cloudflare Workers Free를 유지하며 Google STT·OpenRouter는 미연결입니다.
+과학 교실 담화 전사·검토 도구. **세 ASR 독립 전사 → 발화별 합의·후보 비교 → 원본 구간 듣기 → 편집 → Firestore 저장 → TXT·CSV·JSON 내보내기**를 구현했습니다. 인증·작업·수정본·이력은 Firebase에, 원본 음성과 제공자 원본 응답은 비공개 GCS에 분리해 보존합니다. Firebase는 Spark 요금제를 유지하고 Cloud Run·GCS·Tasks·Google STT는 별도 개인 Google Cloud 런타임 프로젝트에 둡니다.
 
 ## 지금 체험하기
 
-**현재 코드 버전: 0.41.** 핵심 3-ASR 검토 화면과 운영 저장·작업자 경계를 제공합니다. 공개 운영 배포는 아직 하지 않았습니다.
+**현재 코드 버전: 0.41.** 핵심 3-ASR 검토 화면과 운영 저장·작업자 경계를 제공하며 Vercel/Cloud Run 운영 배포가 활성화되어 있습니다. 실제 학생 녹음의 외부 전송·전사는 동의와 기관 승인 범위에서만 수행해야 합니다.
 
 개발/인수 자료: [데이터·상태](docs/data-model.md), [API 계약](docs/api-contract.md), [검증·격리 컨테이너](docs/acceptance.md). API 문서는 실제 소스의 99개 경로와 CI에서 대조합니다.
 
@@ -72,7 +72,7 @@ Firebase 운영 화면은 **음성 업로드 → 3개 ASR 독립 전사 → 발�
 - 재생 속도 0.5~2배·앞뒤 5초 이동, 정답 전사와 CER/WER 비교
 - 합성 전사문 비교·편집·확인·TXT/CSV/JSON 내보내기
 
-GCS·Cloud Tasks·Google STT·OpenRouter 실제 호출·공식 교육과정 DB·비용 정산·운영 배포는 후속 단계입니다. 모의 실행과 편집기의 기존 전사 샘플은 합성 데이터이며 실제 결과와 별개입니다.
+GCS·Cloud Tasks·세 제공자 운영 설정은 연결했습니다. 합성/승인된 비학생 음성으로 세 제공자 전체 처리·장시간 성능·비용을 확인하는 운영 인수는 남아 있습니다. 모의 실행과 편집기의 기존 전사 샘플은 합성 데이터이며 실제 결과와 별개입니다.
 
 발화를 **검토 완료**로 저장한 뒤 편집기의 **용어·화자별 빈도 → 검토 완료본 분석**에서 품사/숫자/제외어 설정으로 Kiwi 통계를 봅니다. 전체·화자별 횟수/포함 발화 수/1,000형태소당 빈도·분모와 분석 CSV/JSON을 제공합니다. 원본과 검토본은 변경하지 않으며 미저장 초안은 분석하지 않습니다. 상세: [Kiwi 통계 안내](docs/term-statistics.md).
 

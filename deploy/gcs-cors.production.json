@@ -1,0 +1,8 @@
+[
+  {
+    "origin": ["https://sciencetalk-studio.vercel.app"],
+    "method": ["PUT", "OPTIONS"],
+    "responseHeader": ["Content-Type", "Content-Range", "Range", "x-goog-resumable"],
+    "maxAgeSeconds": 3600
+  }
+]

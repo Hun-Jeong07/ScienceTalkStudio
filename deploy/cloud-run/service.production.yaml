@@ -1,0 +1,71 @@
+apiVersion: serving.knative.dev/v1
+kind: Service
+metadata:
+  name: sciencetalk-api
+  annotations:
+    run.googleapis.com/ingress: all
+spec:
+  template:
+    metadata:
+      annotations:
+        autoscaling.knative.dev/minScale: "0"
+        autoscaling.knative.dev/maxScale: "3"
+        run.googleapis.com/execution-environment: gen2
+    spec:
+      serviceAccountName: sciencetalk-api@sciencetalk-runtime-516907.iam.gserviceaccount.com
+      containerConcurrency: 8
+      timeoutSeconds: 3600
+      containers:
+        - image: asia-northeast3-docker.pkg.dev/sciencetalk-runtime-516907/sciencetalk/api:38e3cec
+          ports:
+            - containerPort: 8080
+          resources:
+            limits:
+              cpu: "2"
+              memory: 2Gi
+          env:
+            - name: APP_ENV
+              value: production
+            - name: AUTH_MODE
+              value: firebase
+            - name: ASR_MODE
+              value: multi
+            - name: STORAGE_BACKEND
+              value: gcs
+            - name: TASK_BACKEND
+              value: cloud_tasks
+            - name: LOCAL_DATA_DIR
+              value: /tmp/sciencetalk
+            - name: FIREBASE_PROJECT_ID
+              value: sciencetalk-studio
+            - name: GOOGLE_CLOUD_PROJECT
+              value: sciencetalk-runtime-516907
+            - name: GOOGLE_CLOUD_LOCATION
+              value: global
+            - name: GCS_BUCKET
+              value: sciencetalk-runtime-516907-private-audio
+            - name: CLOUD_TASKS_QUEUE
+              value: sciencetalk-asr
+            - name: CLOUD_TASKS_LOCATION
+              value: asia-northeast3
+            - name: WORKER_URL
+              value: https://sciencetalk-api-6685304199.asia-northeast3.run.app
+            - name: WORKER_SERVICE_ACCOUNT
+              value: sciencetalk-tasks@sciencetalk-runtime-516907.iam.gserviceaccount.com
+            - name: ALLOWED_ORIGINS
+              value: '["https://sciencetalk-studio.vercel.app"]'
+            - name: CLOUDFLARE_ACCOUNT_ID
+              valueFrom:
+                secretKeyRef:
+                  key: latest
+                  name: cloudflare-account-id
+            - name: CLOUDFLARE_API_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  key: latest
+                  name: cloudflare-api-token
+            - name: OPENROUTER_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  key: latest
+                  name: openrouter-api-key

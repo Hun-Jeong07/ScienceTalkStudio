@@ -1,6 +1,6 @@
-# 정식 배포 실행 전 점검표
+# 정식 배포 실행·재검증 점검표
 
-이 문서는 실행 순서다. 명령의 `PROJECT_ID`, `REGION`, `PRIVATE_BUCKET_NAME`, `VERCEL_DOMAIN`, 서비스 계정은 검토 후 실제 값으로 바꾼다. 리소스 생성·IAM·배포는 비용과 기존 서비스에 영향을 줄 수 있으므로 별도 승인 후 실행한다.
+이 문서는 최초 실행과 재배포 순서다. 2026-12-06 실제 값은 `deploy/cloud-run/service.production.yaml`, `deploy/gcs-cors.production.json`과 `docs/production-deployment.md`에 기록했다. 템플릿의 자리표시는 새 환경을 만들 때만 검토 후 교체한다.
 
 ## 1. 한 리전에 배치
 

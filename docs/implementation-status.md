@@ -1,5 +1,7 @@
 # 개발 상태
 
+2026-12-06 운영 배포: Vercel `sciencetalk-studio.vercel.app`, Cloud Run `sciencetalk-api`, 비공개 GCS, Cloud Tasks, Secret Manager와 최소 권한 서비스 계정을 개인 런타임 프로젝트 `sciencetalk-runtime-516907`에 만들고 연결했습니다. Cloud Run health·CORS·미인증 401, Vercel 공개 200·운영 번들 설정, Firebase 승인 도메인, 프런트 399개·백엔드 616개 테스트를 확인했습니다(선택적 1개 제외). Firebase `sciencetalk-studio`는 Spark를 유지합니다. 실제 학생 녹음은 사용하지 않았으며 세 제공자 전체 운영 인수·비용 검증은 남습니다. 상세 `production-deployment.md`.
+
 2026-12-04 공개 합성 체험 배포: 사용자가 공개 범위를 ‘합성 자료 체험 공개 + 실제 MP3는 PC’로 선택했습니다. 기존 Firebase Hosting 기본 주소 https://sciencetalk-studio.web.app/ 에 별도 정적 화면 5개 파일만 배포했습니다. 합성 발화 비교·구간 안내음·화자/전사문/검토 상태·브라우저 저장 이력·TXT/CSV/JSON을 제공하며 실제 업로드/ASR/서버 API/Firestore 연결은 없습니다. 공개 경계/저장 실패/원문·내보내기/안내음의 신규 4개와 PC 화면 2개, 빌드·정적 파일 격리 검사를 통과했습니다. 실제 HTTPS 접속에서 검토 완료 저장과 이력 증가를 확인했습니다. VM/방화벽/DNS/IAM/요금제를 바꾸지 않고 production API 차단도 유지합니다. `public-demo.md` 참조. 이전 PC 전용 커밋 0fbb4ab의 동일 SHA CI는 전체 성공했습니다.
 
 2026-12-04 PC 전용 전사: Firebase/클라우드 앱을 가져오지 않는 별도 loopback 5180 서버와 화면을 추가했습니다. 공개 Whisper small 모델의 사전 다운로드 후 네트워크 연결을 차단한 워커가 MP3/WAV를 전사합니다. 공개 합성 MP3 9.82초를 실제 엔진으로 7.2초에 처리해 발화 2개를 저장했고, 수정 저장·TXT/JSON/SRT·원본 음성/ASR 불변을 확인했습니다. 학생 파일의 로컬 전사는 시작하지 않았습니다. PyAV 19 호환 오류는 18.1.1 고정으로 해결했고 집중 서버 6개·화면 2개가 통과했습니다. 전체 CI와 두 종류 빌드를 별도로 확인합니다. 통합 편집기 전체 기능의 이전이나 공개 운영 배포 완료를 뜻하지 않습니다. 실제 VM 외부 전사는 중단하고 개인 시험 ASR 모드를 mock으로 돌렸으며 기존 자료는 보존했습니다. 상세 `pc-local-asr.md`.
