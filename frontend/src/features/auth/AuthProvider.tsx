@@ -16,6 +16,7 @@ interface Session {
   user: AppUser | null;
   loading: boolean;
   error: string;
+  recovery: "" | "login" | "retry";
   mode: AuthMode;
   refresh: () => Promise<void>;
   login: () => Promise<void>;
@@ -23,7 +24,7 @@ interface Session {
   switchMock: (token: string) => void;
 }
 const Context = createContext<Session | null>(null);
-function message(error: unknown) {
+function loginMessage(error: unknown) {
   const code =
     error && typeof error === "object" && "code" in error
       ? String(error.code)
@@ -47,16 +48,44 @@ function message(error: unknown) {
         : "로그인할 수 없습니다.")
   );
 }
+export function classifyAuthFailure(error: unknown): {
+  message: string;
+  recovery: "login" | "retry";
+} {
+  const status =
+    error &&
+    typeof error === "object" &&
+    "status" in error &&
+    typeof error.status === "number"
+      ? error.status
+      : null;
+  if (status === 401)
+    return {
+      message: "로그인 시간이 만료되었습니다.",
+      recovery: "login",
+    };
+  if (
+    (status !== null && status >= 500) ||
+    error instanceof TypeError
+  )
+    return {
+      message: "로그인 서버에 잠시 연결할 수 없습니다.",
+      recovery: "retry",
+    };
+  return { message: loginMessage(error), recovery: "login" };
+}
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<AppUser | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [recovery, setRecovery] = useState<"" | "login" | "retry">("");
   const sdk = useRef<ReturnType<typeof createFirebaseSession> | null>(null);
   const generation = useRef(0);
   async function refresh() {
     const current = ++generation.current;
     setLoading(true);
     setError("");
+    setRecovery("");
     try {
       const health = await api.health();
       if (health.auth_mode !== authMode)
@@ -65,8 +94,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (current === generation.current) setUser(profile);
     } catch (e) {
       if (current === generation.current) {
+        const failure = classifyAuthFailure(e);
         setUser(null);
-        setError(message(e));
+        setError(failure.message);
+        setRecovery(failure.recovery);
       }
     } finally {
       if (current === generation.current) setLoading(false);
@@ -104,6 +135,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         unsubscribe = sdk.current.subscribe((signedIn) => {
           if (!active) return;
           if (signedIn) {
+            setError("");
+            setRecovery("");
             setTokenProvider((refresh) => sdk.current!.token(refresh));
             void refresh();
           } else {
@@ -114,7 +147,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         });
       } catch (e) {
         if (active) {
-          setError(message(e));
+          const failure = classifyAuthFailure(e);
+          setError(failure.message);
+          setRecovery(failure.recovery);
           setLoading(false);
         }
       }
@@ -124,7 +159,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       generation.current++;
       setUser(null);
       setLoading(false);
-      setError("로그인이 만료되었습니다. 다시 로그인하세요.");
+      setError("로그인 시간이 만료되었습니다.");
+      setRecovery("login");
       if (sdk.current) void sdk.current.logout();
     };
     window.addEventListener("sciencetalk:unauthorized", expired);
@@ -137,18 +173,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
   async function login() {
     setError("");
+    setRecovery("");
     try {
       if (authMode === "mock") switchMock("mock-researcher");
       else if (sdk.current) await sdk.current.login();
       else throw new Error("Firebase 설정을 확인하세요.");
     } catch (e) {
-      setError(message(e));
+      const failure = classifyAuthFailure(e);
+      setError(failure.message);
+      setRecovery(failure.recovery);
     }
   }
   async function logout() {
     generation.current++;
     setUser(null);
     setError("");
+    setRecovery("");
     setTokenProvider(async () => null);
     sessionStorage.removeItem("sciencetalk.mock-user");
     if (sdk.current) await sdk.current.logout();
@@ -159,6 +199,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         user,
         loading,
         error,
+        recovery,
         mode: authMode,
         refresh,
         login,

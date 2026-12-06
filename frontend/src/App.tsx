@@ -574,8 +574,19 @@ function SessionScreen() {
             {auth.error}
           </p>
         )}
-        <button className="button primary" onClick={() => void auth.login()}>
-          {auth.mode === "mock" ? "체험 시작" : "Google로 로그인"}
+        <button
+          className="button primary"
+          onClick={() =>
+            void (auth.recovery === "retry" ? auth.refresh() : auth.login())
+          }
+        >
+          {auth.mode === "mock"
+            ? "체험 시작"
+            : auth.recovery === "retry"
+              ? "연결 다시 확인"
+              : auth.recovery === "login"
+                ? "Google로 다시 로그인"
+                : "Google로 로그인"}
         </button>
         {auth.mode !== "firebase" && (
           <small>{auth.mode === "mock" ? "체험 모드" : "로컬 인증"}</small>

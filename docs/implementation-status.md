@@ -1,5 +1,7 @@
 # 개발 상태
 
+2026-12-06 로그인 오류 UX 개선: 토큰 재발급 뒤에도 401일 때만 `Google로 다시 로그인`, Cloud Run/Firebase 5xx와 네트워크 장애는 세션을 지우지 않고 `연결 다시 확인`으로 구분했습니다. 팝업 차단 등 Firebase 오류는 짧은 한국어 문구를 유지합니다. 신규 복구 분기 3개를 포함해 프런트 402개와 프로덕션 빌드가 통과했습니다.
+
 2026-12-06 운영 로그인 수정: Cloud Run의 교차 프로젝트 서비스 계정에 Firebase Authentication Viewer가 없어 토큰 폐기 확인이 401로 처리되는 원인을 확인했습니다. Firebase 프로젝트에 읽기 전용 `roles/firebaseauth.viewer`를 추가하고, 권한·인증 서비스 장애가 다시 발생해도 브라우저 세션 만료로 오인하지 않도록 503 분기와 회귀 테스트를 추가했습니다. 집중 12개를 통과하고 Cloud Run 리비전 `sciencetalk-api-00002-cvg`로 교체했습니다. Firebase Spark 요금제와 사용자 데이터는 변경하지 않았습니다.
 
 2026-12-06 운영 배포: Vercel `sciencetalk-studio.vercel.app`, Cloud Run `sciencetalk-api`, 비공개 GCS, Cloud Tasks, Secret Manager와 최소 권한 서비스 계정을 개인 런타임 프로젝트 `sciencetalk-runtime-516907`에 만들고 연결했습니다. Cloud Run health·CORS·미인증 401, Vercel 공개 200·운영 번들 설정, Firebase 승인 도메인, 프런트 399개·백엔드 616개 테스트를 확인했습니다(선택적 1개 제외). Firebase `sciencetalk-studio`는 Spark를 유지합니다. 실제 학생 녹음은 사용하지 않았으며 세 제공자 전체 운영 인수·비용 검증은 남습니다. 상세 `production-deployment.md`.
