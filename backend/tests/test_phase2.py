@@ -113,3 +113,18 @@ def test_auth_network_failure_is_not_login_failure(monkeypatch):
     with pytest.raises(HTTPException) as error:
         FirebaseIdentity(object(),"firebase").verify("id-token")
     assert error.value.status_code == 503
+
+
+def test_auth_permission_failure_is_not_reported_as_expired_login(monkeypatch):
+    from app.services.firebase import FirebaseIdentity
+    from firebase_admin import auth, exceptions as firebase_errors
+    from fastapi import HTTPException
+    monkeypatch.setattr(
+        auth,
+        "verify_id_token",
+        Mock(side_effect=firebase_errors.PermissionDeniedError("firebaseauth.users.get denied")),
+    )
+    with pytest.raises(HTTPException) as error:
+        FirebaseIdentity(object(), "firebase").verify("id-token")
+    assert error.value.status_code == 503
+    assert "firebaseauth.users.get" not in str(error.value.detail)

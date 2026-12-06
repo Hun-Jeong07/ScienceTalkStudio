@@ -15,7 +15,7 @@
 - 비공개 GCS `sciencetalk-runtime-516907-private-audio`: 균일 액세스, 공개 액세스 방지, Vercel 업로드 CORS만 허용
 - Cloud Tasks `sciencetalk-asr`: 동시 2, 초당 1, 최대 5회 재시도
 - Secret Manager: Cloudflare 계정 ID/토큰과 OpenRouter 키. 프런트/Vercel에는 저장하지 않음
-- Cloud Run 연결 서비스 계정은 지정 버킷·큐·Speech-to-Text·Firebase Firestore·지정 Secret에 필요한 권한만 사용
+- Cloud Run 연결 서비스 계정은 지정 버킷·큐·Speech-to-Text·Firebase Firestore·Authentication Viewer·지정 Secret에 필요한 권한만 사용
 - Cloud Tasks OIDC 호출 계정은 Cloud Run invoker만 사용
 
 ## 확인 결과
@@ -28,6 +28,8 @@
 - 운영 JS 번들에 Cloud Run/Firebase 설정 포함, localhost API 주소 없음
 - Firebase Authentication 승인 도메인에 `sciencetalk-studio.vercel.app` 등록
 - 프런트 빌드·399개 테스트, 백엔드 616개 테스트 통과(1개 선택적 테스트 제외)
+
+2026-12-06 로그인 점검에서 교차 프로젝트 서비스 계정에 `firebaseauth.users.get`이 없어 `check_revoked=True` 검증이 401로 잘못 보이는 문제를 확인했다. Firebase 프로젝트에 읽기 전용 `roles/firebaseauth.viewer`를 추가하고, 권한·인증 서비스 장애는 세션 만료가 아닌 503으로 반환하도록 회귀 방어를 추가했다.
 
 ## 아직 별도 확인할 항목
 

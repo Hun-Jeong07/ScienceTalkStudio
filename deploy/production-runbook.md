@@ -10,7 +10,7 @@
 
 ## 2. 서비스 계정
 
-- `sciencetalk-api`: Firestore, 지정 버킷 객체, 지정 큐 작업 생성, Tasks 호출 계정 `actAs`.
+- `sciencetalk-api`: Firebase 프로젝트의 Firestore 사용자 권한과 Authentication Viewer, 런타임 프로젝트의 지정 버킷 객체·지정 큐 작업 생성·Tasks 호출 계정 `actAs`.
 - `sciencetalk-worker`: Firestore, 지정 버킷 객체, Speech-to-Text, 세 Secret 접근.
 - `sciencetalk-tasks`: 작업자 Cloud Run 서비스의 invoker만 허용.
 - JSON 서비스 계정 키는 만들지 않고 Cloud Run 연결 서비스 계정/ADC를 사용한다.

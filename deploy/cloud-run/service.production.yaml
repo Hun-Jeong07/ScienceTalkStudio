@@ -16,7 +16,7 @@ spec:
       containerConcurrency: 8
       timeoutSeconds: 3600
       containers:
-        - image: asia-northeast3-docker.pkg.dev/sciencetalk-runtime-516907/sciencetalk/api:38e3cec
+        - image: asia-northeast3-docker.pkg.dev/sciencetalk-runtime-516907/sciencetalk/api:0.41.0-authfix1
           ports:
             - containerPort: 8080
           resources:

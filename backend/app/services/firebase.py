@@ -40,7 +40,13 @@ class FirebaseIdentity:
     def verify(self, token: str) -> dict:
         try:
             claims = auth.verify_id_token(token, app=self.app, check_revoked=True)
-        except (auth.CertificateFetchError, firebase_errors.UnavailableError, firebase_errors.InternalError, request_errors.RequestException):
+        except (
+            auth.CertificateFetchError,
+            firebase_errors.PermissionDeniedError,
+            firebase_errors.UnavailableError,
+            firebase_errors.InternalError,
+            request_errors.RequestException,
+        ):
             raise HTTPException(503, "인증 서비스에 연결할 수 없습니다.") from None
         if self.mode == "firebase" and (
             claims.get("firebase", {}).get("sign_in_provider") != "google.com"
