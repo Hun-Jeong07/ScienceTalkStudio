@@ -8,6 +8,7 @@ export const speechJob: AudioJob = {
   size_bytes: 1920044,
   sha256: "audio-hash",
   status: "READY",
+  archived: false,
   uploaded_bytes: 1920044,
   revision: 1,
   created_at: "2026-12-01T00:00:00Z",

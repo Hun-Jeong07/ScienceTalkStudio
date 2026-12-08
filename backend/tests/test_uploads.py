@@ -77,6 +77,63 @@ def test_real_wav_persistence_private_download_and_restart(setup):
     assert not list(app.state.jobs.storage.root.rglob("*.chunk"))
 
 
+def test_job_archive_hides_from_default_list_and_restore_preserves_audio(setup):
+    client, app, path, _ = setup
+    data = wav_bytes()
+    job = create(client, path, data)[0].json()
+    assert put(client, path, job, data).status_code == 200
+    assert client.post(f"{path}/{job['id']}/complete", headers=OWNER).status_code == 202
+    process(app)
+    ready = client.get(f"{path}/{job['id']}", headers=OWNER).json()
+
+    archived = client.post(
+        f"{path}/{job['id']}/archive",
+        headers=OWNER,
+        json={"revision": ready["revision"]},
+    )
+    assert archived.status_code == 200 and archived.json()["archived"] is True
+    assert client.get(path, headers=OWNER).json()["items"] == []
+    archived_list = client.get(f"{path}?archived=true", headers=OWNER).json()["items"]
+    assert [item["id"] for item in archived_list] == [job["id"]]
+    assert client.get(f"{path}/{job['id']}/audio", headers=OWNER).content == data
+    assert app.state.jobs.storage.has_original(ready)
+    assert client.post(
+        f"{path}/{job['id']}/archive",
+        headers=OWNER,
+        json={"revision": ready["revision"]},
+    ).status_code == 409
+    assert client.post(
+        f"{path}/{job['id']}/archive",
+        headers=OTHER,
+        json={"revision": archived.json()["revision"]},
+    ).status_code == 404
+
+    restored = client.post(
+        f"{path}/{job['id']}/restore",
+        headers=OWNER,
+        json={"revision": archived.json()["revision"]},
+    )
+    assert restored.status_code == 200 and restored.json()["archived"] is False
+    assert [item["id"] for item in client.get(path, headers=OWNER).json()["items"]] == [
+        job["id"]
+    ]
+
+
+def test_uploading_job_cannot_be_archived_and_stale_revision_conflicts(setup):
+    client, _, path, _ = setup
+    job = create(client, path, wav_bytes())[0].json()
+    assert client.post(
+        f"{path}/{job['id']}/archive",
+        headers=OWNER,
+        json={"revision": job["revision"]},
+    ).status_code == 409
+    assert client.post(
+        f"{path}/{job['id']}/archive",
+        headers=OWNER,
+        json={"revision": job["revision"] + 1},
+    ).status_code == 409
+
+
 def test_chunks_retries_and_restart_restore_only_complete_chunks(setup):
     client, app, path, settings = setup
     data = b"a" * CHUNK_BYTES + b"b" * 100

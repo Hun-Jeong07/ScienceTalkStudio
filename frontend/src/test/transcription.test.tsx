@@ -193,6 +193,42 @@ describe("모의 전사 실행과 결과", () => {
       screen.queryByRole("button", { name: "실패 제공자만 모의 재시도" }),
     ).not.toBeInTheDocument();
   });
+  it("실제 전사 진행률은 세 제공자의 완료 조각을 전체 100% 기준으로 합산한다", async () => {
+    const progressRun: TranscriptionRun = {
+      ...run,
+      mode: "live",
+      scenario: null,
+      status: "RUNNING",
+      providers: {
+        cloudflare: {
+          ...state,
+          status: "SUCCEEDED",
+          completed_chunks: 2,
+          total_chunks: 2,
+        },
+        google: {
+          ...state,
+          status: "RUNNING",
+          completed_chunks: 1,
+          total_chunks: 2,
+        },
+        openrouter: {
+          ...state,
+          status: "PENDING",
+          completed_chunks: 0,
+          total_chunks: 2,
+        },
+      },
+    };
+    vi.mocked(api.runs).mockResolvedValue({ items: [progressRun] });
+    render(<TranscriptionPanel job={job} writable cloudflareEnabled />);
+    fireEvent.click(screen.getByRole("button", { name: "전사·결과" }));
+
+    expect(
+      await screen.findByRole("progressbar", { name: "전체 전사 진행률" }),
+    ).toHaveAttribute("value", "50");
+    expect(screen.getByText("50% · ASR 조각 3 / 6")).toBeInTheDocument();
+  });
   it("열기 전에는 조회하지 않고 모의 결과임을 명시한다", async () => {
     render(<TranscriptionPanel job={job} writable />);
     expect(api.runs).not.toHaveBeenCalled();

@@ -37,6 +37,35 @@ const runStates = {
 };
 const active = (run?: TranscriptionRun) =>
   !!run && ["QUEUED", "RUNNING"].includes(run.status);
+function overallProgress(run: TranscriptionRun) {
+  const states = keys.map((key) => run.providers[key]);
+  const total = states.reduce(
+    (sum, state) => sum + (state.total_chunks || 0),
+    0,
+  );
+  const completed = states.reduce((sum, state) => {
+    const chunks = state.total_chunks || 0;
+    return (
+      sum +
+      Math.min(
+        chunks,
+        state.status === "SUCCEEDED"
+          ? chunks
+          : state.completed_chunks || 0,
+      )
+    );
+  }, 0);
+  return {
+    completed,
+    total,
+    percent:
+      run.status === "SUCCEEDED"
+        ? 100
+        : total
+          ? Math.floor((completed / total) * 100)
+          : 0,
+  };
+}
 const runLabel = (run: TranscriptionRun) =>
   `${run.mode === "live" ? "실제" : "모의"} · ${run.status === "SUCCEEDED" ? "완료" : runStates[run.status]}`;
 const hashParams = () =>
@@ -97,6 +126,7 @@ function LegacyTranscriptionPanel({
   const run = runs.find((item) => item.id === selected);
   const status = run?.providers[provider].status;
   const inProgress = runs.some(active);
+  const progress = run?.mode === "live" ? overallProgress(run) : null;
   function remember(id: string) {
     const params = new URLSearchParams({
       project: job.project_id,
@@ -422,6 +452,20 @@ function LegacyTranscriptionPanel({
                     )}
                     <small>실행 ID: {run.id}</small>
                   </div>
+                  {progress && (
+                    <div className="transcription-progress">
+                      <progress
+                        aria-label="전체 전사 진행률"
+                        max={100}
+                        value={progress.percent}
+                      />
+                      <span>
+                        {progress.percent}%
+                        {progress.total > 0 &&
+                          ` · ASR 조각 ${progress.completed} / ${progress.total}`}
+                      </span>
+                    </div>
+                  )}
                   <div className="provider-tabs" aria-label="제공자 결과">
                     {keys.map((key) => (
                       <button
@@ -558,6 +602,7 @@ function LiveTranscriptionPanel({
   const requestId = useRef("");
   const run = runs[0];
   const inProgress = active(run);
+  const progress = run ? overallProgress(run) : null;
 
   useEffect(() => {
     let alive = true;
@@ -614,6 +659,20 @@ function LiveTranscriptionPanel({
             ))}
           </div>
           {inProgress && <p role="status">세 모델이 독립적으로 전사 중입니다. 이 화면에서 상태가 갱신됩니다.</p>}
+          {run.mode === "live" && progress && (
+            <div className="transcription-progress">
+              <progress
+                aria-label="전체 전사 진행률"
+                max={100}
+                value={progress.percent}
+              />
+              <span>
+                {progress.percent}%
+                {progress.total > 0 &&
+                  ` · ASR 조각 ${progress.completed} / ${progress.total}`}
+              </span>
+            </div>
+          )}
           {allSucceeded && onOpenReview && (
             <button className="button primary" onClick={() => onOpenReview({
               project_id: job.project_id, job_id: job.id, run_id: run.id,

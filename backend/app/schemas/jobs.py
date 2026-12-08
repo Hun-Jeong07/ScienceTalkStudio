@@ -45,6 +45,7 @@ class UploadJob(BaseModel):
     participant_count: int | None = Field(default=None, ge=1, le=100, strict=True)
     status: Literal["UPLOADING", "VALIDATING", "READY", "FAILED", "CANCELLED", "EXPIRED"]
     uploaded_bytes: int = 0
+    archived: bool = False
     revision: int = 1
     created_at: str
     updated_at: str

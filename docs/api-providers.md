@@ -1,6 +1,6 @@
 # 외부 ASR 공식 문서 검토
 
-확인일: 2026-11-25. **Cloudflare 실제 연결 완료**, Google/OpenRouter는 오프라인 계약 검증까지만 완료했습니다. Workers Free에서 합성 한국어 음성 실제 호출 1회와 결과 저장을 확인했습니다. 요금제 변경·유료 호출은 수행하지 않았습니다. 설정·복구 한계는 `cloudflare-live.md`에 있습니다.
+확인일: 2026-12-08. Cloudflare 단독 경로와 `ASR_MODE=multi`의 Google/OpenRouter 런타임 어댑터가 구현되어 있습니다. Cloudflare는 합성 한국어 음성 실제 호출 1회와 결과 저장을 확인했지만, Google/OpenRouter의 실제 계정 성공은 확인되지 않았습니다. 아래 오프라인 계약 테스트는 실제 제공자 연결을 보증하지 않습니다. 이 문서 갱신 중 외부 ASR 호출·학생 음성 전송·유료 호출은 하지 않았습니다. 단독 Cloudflare 경로의 설정·복구 한계는 `cloudflare-live.md`에 있습니다.
 
 ## Cloudflare Workers AI
 
@@ -12,13 +12,9 @@
 
 ## Google Speech-to-Text V2
 
-[BatchRecognize](https://docs.cloud.google.com/speech-to-text/docs/batch-recognize)는 GCS URI 입력, Operation 반환 후 조회 방식입니다. [제한](https://docs.cloud.google.com/speech-to-text/docs/quotas)에 파일당 최대 8시간이 명시되어 있습니다. 문서의 요청당 파일 수는 변경 예정 경고가 있으므로 한 파일/작업을 기본 설계로 잡습니다.
+현재 다중 제공자 경로는 V2 동기 `recognize` endpoint에 30초 WAV 조각을 전송하고, Cloud Run 서비스 계정의 ADC 토큰을 사용합니다. 설정은 `GOOGLE_CLOUD_PROJECT`와 `GOOGLE_CLOUD_LOCATION`이며 JSON 서비스 계정 키는 사용하지 않습니다. 요청은 `ko-KR`, `long` 모델, 단어 시간과 화자 분리 설정을 포함합니다.
 
-Dynamic Batch를 검토하되 한국어 `ko-KR`, 모델, 리전, 단어 시간, 화자 분리가 모두 함께 지원되는 조합은 아직 확정하지 않았습니다. ADC/연결 서비스 계정을 사용하고 JSON 비밀키는 만들지 않습니다. 작업 완료까지 HTTP 요청을 유지하지 않습니다.
-
-[V2 REST 명세](https://docs.cloud.google.com/speech-to-text/docs/reference/rest/v2/projects.locations.recognizers/batchRecognize)에 따라 단일 GCS 파일·inlineResponseConfig·DYNAMIC_BATCHING 제출과 Operation 조회를 분리했습니다. 모의 응답으로 inlineResult 변환을 검증했습니다. 어댑터는 호출자가 제공하는 토큰을 받으며 실제 ADC 토큰 발급·GCS·실행 작업자에는 연결하지 않았습니다.
-
-**미검증**: 기존 프로젝트 API 활성화·권한·리전, 선택 모델의 Dynamic Batch 기능 조합, 실제 결과 변환·실패 복구.
+운영 성공에는 선택한 프로젝트에서 Speech-to-Text API 활성화, Cloud Run 서비스 계정의 해당 프로젝트 접근 권한, 해당 리전·모델 조합 지원이 필요합니다. **실제 Google 계정의 호출·권한·응답은 검증되지 않았습니다.** 옛 BatchRecognize 설계 설명은 현재 동기 Recognize 런타임의 동작 설명이 아닙니다.
 
 ## OpenRouter Qwen
 
@@ -28,4 +24,8 @@ API는 verbose_json 및 timestamp_granularities 옵션을 설명하지만 모델
 
 요청에 provider.zdr=true, data_collection=deny를 명시했습니다. 실제 계정·라우팅 조합의 적용은 별도 확인이 필요합니다. STT 문서상 order/only/ignore 제한이 있으므로 특정 제공자 고정이 검증됐다고 주장하지 않습니다. 타임아웃과 전송 오류는 미확정으로 표시하고 자동 재호출하지 않습니다.
 
-**미검증**: Qwen 조합의 최대 파일·길이, verbose timestamps 실반환, 제공자별 데이터 처리·보관·지역·라우팅, 오류와 과금. 모델 설명의 타임스탬프 지원을 API 반환 증거로 간주하지 않습니다.
+`ASR_MODE=multi`에서는 서버 Secret Manager 설정의 `OPENROUTER_API_KEY`로 호출합니다. **실제 계정의 인증·크레딧·라우팅·타임스탬프 반환은 검증되지 않았습니다.** 모델 설명의 타임스탬프 지원을 API 반환 증거로 간주하지 않습니다.
+
+## 오류 확인
+
+실행 화면은 각 제공자의 `error_code`를 표시합니다. `GOOGLE_ADC_UNAVAILABLE`은 Google ADC 토큰 확보 실패, `AUTH`는 HTTP 401/403, `RATE_LIMIT`은 429, `REQUEST_REJECTED`는 기타 4xx, `UPSTREAM`은 5xx 응답입니다. 응답 본문·키는 화면에 노출하지 않습니다. `RESULT_UNCONFIRMED`는 접수 여부가 불명확하므로 자동 재호출하지 않습니다.

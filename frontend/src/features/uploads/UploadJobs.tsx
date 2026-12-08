@@ -39,14 +39,16 @@ export async function hashFile(
   return bytesToHex(hash.digest());
 }
 
-async function visibleJobs(projectId: string) {
+async function visibleJobs(projectId: string, archived = false) {
   const params = new URLSearchParams(window.location.hash.split("?")[1]);
-  const result = await api.jobs(projectId);
+  const result = archived
+    ? await api.jobs(projectId, true)
+    : await api.jobs(projectId);
   const targetId =
     params.get("project") === projectId ? params.get("job") : null;
   if (targetId && !result.items.some((job) => job.id === targetId)) {
     const target = await api.uploadJob(projectId, targetId);
-    return { items: [target, ...result.items] };
+    if (!!target.archived === archived) return { items: [target, ...result.items] };
   }
   return result;
 }
@@ -69,6 +71,7 @@ export default function UploadJobs({
       "",
   );
   const [jobs, setJobs] = useState<AudioJob[]>([]);
+  const [showArchived, setShowArchived] = useState(false);
   const [limits, setLimits] = useState({
     max_bytes: 100 * 1024 * 1024,
     max_seconds: 7200,
@@ -134,7 +137,10 @@ export default function UploadJobs({
     setLoading(true);
     setJobs([]);
     setError("");
-    void Promise.all([visibleJobs(projectId), api.uploadLimits(projectId)])
+    void Promise.all([
+      visibleJobs(projectId, showArchived),
+      api.uploadLimits(projectId),
+    ])
       .then(([result, nextLimits]) => {
         if (alive) {
           setJobs(result.items);
@@ -150,7 +156,7 @@ export default function UploadJobs({
     return () => {
       alive = false;
     };
-  }, [projectId]);
+  }, [projectId, showArchived]);
   useEffect(() => {
     if (!projectId || !active || busy) return;
     let alive = true;
@@ -176,14 +182,33 @@ export default function UploadJobs({
   }, [projectId, active, busy]);
 
   function replace(job: AudioJob) {
-    setJobs((previous) => [job, ...previous.filter((j) => j.id !== job.id)]);
+    setJobs((previous) => {
+      const remaining = previous.filter((item) => item.id !== job.id);
+      return !!job.archived === showArchived
+        ? [job, ...remaining]
+        : remaining;
+    });
   }
   async function reload() {
     try {
-      setJobs((await visibleJobs(projectId)).items);
+      setJobs((await visibleJobs(projectId, showArchived)).items);
       setError("");
     } catch (e) {
       setError(e instanceof Error ? e.message : "작업을 불러오지 못했습니다.");
+    }
+  }
+  async function toggleArchived(job: AudioJob) {
+    setBusy(true);
+    setError("");
+    try {
+      const updated = showArchived
+        ? await api.restoreUploadJob(job)
+        : await api.archiveUploadJob(job);
+      replace(updated);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "목록 상태를 변경하지 못했습니다.");
+    } finally {
+      setBusy(false);
     }
   }
   async function upload(selected: File, resume?: AudioJob) {
@@ -311,14 +336,28 @@ export default function UploadJobs({
     <section className="uploads-page">
       <div className="page-heading">
         <h1>음성·작업</h1>
-        <button
-          className="button secondary"
-          disabled={!projectId || busy}
-          onClick={() => void reload()}
-        >
-          새로고침
-        </button>
+        <div className="upload-page-actions">
+          <button
+            className="button secondary"
+            disabled={!projectId || busy}
+            onClick={() => setShowArchived((value) => !value)}
+          >
+            {showArchived ? "일반 작업 보기" : "보관한 작업 보기"}
+          </button>
+          <button
+            className="button secondary"
+            disabled={!projectId || busy}
+            onClick={() => void reload()}
+          >
+            새로고침
+          </button>
+        </div>
       </div>
+      {writable && (
+        <p className="muted">
+          목록에서 숨겨도 원본 음성과 전사 기록은 보존되며 보관한 작업 보기에서 복원할 수 있습니다.
+        </p>
+      )}
       <label className="field upload-project">
         프로젝트
         <select
@@ -418,7 +457,9 @@ export default function UploadJobs({
       )}
       {loading && <p role="status">작업 불러오는 중…</p>}
       {!loading && projectId && !jobs.length && (
-        <p className="muted">업로드한 음성이 없습니다.</p>
+        <p className="muted">
+          {showArchived ? "보관한 작업이 없습니다." : "업로드한 음성이 없습니다."}
+        </p>
       )}
       <div className="upload-jobs">
         {jobs.map((job) => (
@@ -429,6 +470,7 @@ export default function UploadJobs({
           >
             <div className="job-heading">
               <strong>{job.file_name}</strong>
+              {job.archived && <span className="tag">보관됨</span>}
               <span className={`tag job-${job.status.toLowerCase()}`}>
                 {labels[job.status]}
               </span>
@@ -439,6 +481,25 @@ export default function UploadJobs({
                 ` · ${job.audio.duration_seconds.toFixed(1)}초 · ${job.audio.sample_rate.toLocaleString()} Hz · ${job.audio.channels}채널`}
             </p>
             <small>작업 ID: {job.id}</small>
+            {writable && (
+              <button
+                className="button secondary"
+                disabled={
+                  busy ||
+                  (!job.archived &&
+                    ["UPLOADING", "VALIDATING"].includes(job.status))
+                }
+                title={
+                  !job.archived &&
+                  ["UPLOADING", "VALIDATING"].includes(job.status)
+                    ? "업로드 또는 검증 중에는 목록에서 숨길 수 없습니다."
+                    : undefined
+                }
+                onClick={() => void toggleArchived(job)}
+              >
+                {job.archived ? "목록에 복원" : "목록에서 숨기기"}
+              </button>
+            )}
             {job.status === "UPLOADING" && (
               <>
                 <progress

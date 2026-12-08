@@ -16,6 +16,8 @@ vi.mock("../services/api", () => ({
     uploadGcsChunk: vi.fn(),
     completeUpload: vi.fn(),
     cancelUpload: vi.fn(),
+    archiveUploadJob: vi.fn(),
+    restoreUploadJob: vi.fn(),
   },
 }));
 const project: Project = {
@@ -41,6 +43,7 @@ const job: AudioJob = {
   sha256: digest,
   revision: 1,
   status: "UPLOADING",
+  archived: false,
   created_at: "",
   expires_at: "",
   chunk_bytes: 4 * 1024 * 1024,
@@ -77,6 +80,8 @@ beforeEach(() => {
     uploaded_bytes: 3,
     status: "READY",
   });
+  vi.mocked(api.archiveUploadJob).mockResolvedValue({ ...job, archived: true });
+  vi.mocked(api.restoreUploadJob).mockResolvedValue({ ...job, archived: false });
 });
 afterEach(() => window.history.replaceState(null, "", "/"));
 
@@ -244,6 +249,48 @@ describe("실제 파일 업로드 UI", () => {
     render(<UploadJobs projects={[project]} uid="member" />);
     await screen.findByText("업로드한 음성이 없습니다.");
     expect(screen.queryByLabelText("음성 파일")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "목록에서 숨기기" }),
+    ).not.toBeInTheDocument();
+  });
+  it("소유자는 업로드 작업을 목록에서 숨기고 보관함에서 복원한다", async () => {
+    const ready = {
+      ...job,
+      revision: 3,
+      status: "READY" as const,
+      uploaded_bytes: 3,
+      audio: {
+        format: "wav",
+        codec: "pcm_s16le",
+        duration_seconds: 1,
+        sample_rate: 16000,
+        channels: 1,
+      },
+    };
+    const archived = { ...ready, archived: true, revision: 4 };
+    vi.mocked(api.jobs).mockImplementation(async (_projectId, showArchived) => ({
+      items: showArchived ? [archived] : [ready],
+    }));
+    vi.mocked(api.archiveUploadJob).mockResolvedValue(archived);
+    vi.mocked(api.restoreUploadJob).mockResolvedValue({
+      ...ready,
+      archived: false,
+      revision: 5,
+    });
+
+    render(<UploadJobs projects={[project]} uid="owner" />);
+    await screen.findByText("sine.wav");
+    fireEvent.click(
+      screen.getByRole("button", { name: "목록에서 숨기기" }),
+    );
+    await screen.findByText("업로드한 음성이 없습니다.");
+    expect(api.archiveUploadJob).toHaveBeenCalledWith(ready);
+
+    fireEvent.click(screen.getByRole("button", { name: "보관한 작업 보기" }));
+    await screen.findByText("보관됨");
+    fireEvent.click(screen.getByRole("button", { name: "목록에 복원" }));
+    await screen.findByText("보관한 작업이 없습니다.");
+    expect(api.restoreUploadJob).toHaveBeenCalledWith(archived);
   });
   it("다른 원본 파일로 이어 올리면 서버 전송을 차단한다", async () => {
     vi.mocked(api.jobs).mockResolvedValue({ items: [job] });

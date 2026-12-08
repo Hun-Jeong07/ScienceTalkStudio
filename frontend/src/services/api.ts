@@ -796,9 +796,9 @@ export const api = {
       method: "POST",
       body: body({ reference, hypothesis }),
     }),
-  jobs: (project: string) =>
+  jobs: (project: string, archived = false) =>
     request<{ items: AudioJob[] }>(
-      `/api/v1/projects/${encodeURIComponent(project)}/jobs`,
+      `/api/v1/projects/${encodeURIComponent(project)}/jobs?archived=${archived}`,
     ),
   uploadJob: (project: string, jobId: string, signal?: AbortSignal) =>
     request<AudioJob>(
@@ -877,6 +877,16 @@ export const api = {
     request<AudioJob>(
       `/api/v1/projects/${encodeURIComponent(job.project_id)}/jobs/${job.id}/cancel`,
       { method: "POST" },
+    ),
+  archiveUploadJob: (job: AudioJob) =>
+    request<AudioJob>(
+      `/api/v1/projects/${encodeURIComponent(job.project_id)}/jobs/${job.id}/archive`,
+      { method: "POST", body: body({ revision: job.revision }) },
+    ),
+  restoreUploadJob: (job: AudioJob) =>
+    request<AudioJob>(
+      `/api/v1/projects/${encodeURIComponent(job.project_id)}/jobs/${job.id}/restore`,
+      { method: "POST", body: body({ revision: job.revision }) },
     ),
   health: () =>
     request<{ status: string; mode: string; auth_mode: AuthMode }>("/health"),

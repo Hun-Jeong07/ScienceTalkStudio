@@ -155,6 +155,17 @@ class JobService:
                 self.storage.remove_original(job)
             return result
 
+    def set_archived(self, project_id, job_id, revision, user, archived):
+        self.access(project_id, user, True)
+        job = self.repo.get(project_id, job_id)
+        if job["revision"] != revision:
+            raise HTTPException(409, "작업이 변경되었습니다. 새로고침하세요.")
+        if bool(job.get("archived", False)) == archived:
+            return job
+        if archived and job["status"] in {"UPLOADING", "VALIDATING"}:
+            raise HTTPException(409, "업로드 또는 검증 중인 작업은 목록에서 숨길 수 없습니다.")
+        return self.repo.update(job, archived=archived)
+
     def process_cloud_validation(self, project_id, job_id):
         if self.storage.kind != "gcs":
             raise HTTPException(409, "GCS 작업자가 활성화되지 않았습니다.")

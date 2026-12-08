@@ -8,8 +8,7 @@ from pydantic import Field
 
 from app.api.projects import approved_user
 from app.schemas.jobs import UploadInput, UploadJob
-from app.schemas.models import User
-from app.schemas.models import StrictModel
+from app.schemas.models import RevisionInput, StrictModel, User
 from app.services.waveform import waveform
 
 router = APIRouter(prefix="/api/v1/projects/{project_id}/jobs", tags=["audio jobs"])
@@ -47,10 +46,15 @@ def create(project_id: str, payload: UploadInput, request: Request, user: User =
 
 
 @router.get("")
-def listing(project_id: str, request: Request, user: User = Depends(approved_user)):
+def listing(project_id: str, request: Request, archived: bool = False, user: User = Depends(approved_user)):
     service = request.app.state.jobs
     service.access(project_id, user)
-    return {"items": [service.snapshot(j) for j in service.repo.list(project_id)]}
+    items = [
+        service.snapshot(job)
+        for job in service.repo.list(project_id)
+        if bool(job.get("archived", False)) == archived
+    ]
+    return {"items": items}
 
 
 @router.get("/{job_id}", response_model=UploadJob)
@@ -92,6 +96,16 @@ def complete(project_id: str, job_id: UUID, request: Request, user: User = Depen
 @router.post("/{job_id}/cancel", response_model=UploadJob)
 def cancel(project_id: str, job_id: UUID, request: Request, user: User = Depends(approved_user)):
     return request.app.state.jobs.cancel(project_id, str(job_id), user)
+
+
+@router.post("/{job_id}/archive", response_model=UploadJob)
+def archive_job(project_id: str, job_id: UUID, payload: RevisionInput, request: Request, user: User = Depends(approved_user)):
+    return request.app.state.jobs.set_archived(project_id, str(job_id), payload.revision, user, True)
+
+
+@router.post("/{job_id}/restore", response_model=UploadJob)
+def restore_job(project_id: str, job_id: UUID, payload: RevisionInput, request: Request, user: User = Depends(approved_user)):
+    return request.app.state.jobs.set_archived(project_id, str(job_id), payload.revision, user, False)
 
 
 @router.get("/{job_id}/audio")
