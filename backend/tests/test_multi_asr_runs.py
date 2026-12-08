@@ -1,3 +1,4 @@
+import threading
 from uuid import uuid4
 
 import pytest
@@ -40,9 +41,13 @@ def fake(provider, audio):
 def test_uploaded_audio_runs_three_asrs_and_review_is_editable(setup, monkeypatch):
     client, app, path, job = prepare_multi(setup)
     calls = []
+    providers_started_together = threading.Barrier(3)
+
     def record(provider, audio):
         calls.append(provider)
+        providers_started_together.wait(timeout=10)
         return fake(provider, audio)
+
     monkeypatch.setattr(app.state.transcription.multi, "call", record)
     response = client.post(path + "/multi", headers=OWNER, json={
         "request_id": str(uuid4()),
@@ -53,7 +58,7 @@ def test_uploaded_audio_runs_three_asrs_and_review_is_editable(setup, monkeypatc
     app.state.transcription.process_one(next(app.state.jobs.storage.root.glob("*/runs/*/queue.json")))
     saved = client.get(f"{path}/{run['id']}", headers=OWNER).json()
     assert saved["status"] == "SUCCEEDED" and saved["audio_processed"] is True
-    assert saved["external_asr_calls"] == 3 and calls == ["cloudflare", "google", "openrouter"]
+    assert saved["external_asr_calls"] == 3 and set(calls) == {"cloudflare", "google", "openrouter"}
     for provider in calls:
         result = client.get(f"{path}/{run['id']}/results/{provider}", headers=OWNER)
         assert result.status_code == 200 and result.json()["transcript"]["provider"] == provider

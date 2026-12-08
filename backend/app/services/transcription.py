@@ -25,6 +25,7 @@ class TranscriptionService:
         self.jobs = jobs
         self.repo = RunRepository(jobs.projects)
         self.storage = jobs.storage
+        self.storage_lock = threading.Lock()
         self.stopped = threading.Event()
         self.worker = None
         from app.services.cloudflare_runs import CloudflareRuns
@@ -152,22 +153,23 @@ class TranscriptionService:
             raise HTTPException(507, "결과 저장 크기 한도를 초과했습니다.")
         folder = self.folder(run["job_id"], run["id"])
         target = folder / f"{provider}.json"
-        with file_lock(self.storage.root / ".space.lock"):
-            if target.exists():
-                if target.read_bytes() != data:
-                    raise HTTPException(409, "원본 응답은 덮어쓸 수 없습니다.")
-            else:
-                self.storage.check_space(len(data))
-                temporary = folder / (uuid4().hex + ".tmp")
-                try:
-                    with temporary.open("xb") as output:
-                        output.write(data)
-                        output.flush()
-                        import os
-                        os.fsync(output.fileno())
-                    temporary.replace(target)
-                finally:
-                    temporary.unlink(missing_ok=True)
+        with self.storage_lock:
+            with file_lock(self.storage.root / ".space.lock"):
+                if target.exists():
+                    if target.read_bytes() != data:
+                        raise HTTPException(409, "원본 응답은 덮어쓸 수 없습니다.")
+                else:
+                    self.storage.check_space(len(data))
+                    temporary = folder / (uuid4().hex + ".tmp")
+                    try:
+                        with temporary.open("xb") as output:
+                            output.write(data)
+                            output.flush()
+                            import os
+                            os.fsync(output.fileno())
+                        temporary.replace(target)
+                    finally:
+                        temporary.unlink(missing_ok=True)
         if self.storage.kind == "gcs":
             self.storage.upload_result(run["job_id"], run["id"], provider, data)
         return hashlib.sha256(data).hexdigest()
