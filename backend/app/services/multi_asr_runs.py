@@ -3,7 +3,7 @@ import hashlib
 import json
 import math
 import threading
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from uuid import NAMESPACE_URL, uuid5
 
 import httpx
@@ -23,6 +23,7 @@ from app.services.asr_plan import create_plan, request_settings, slices
 from app.services.audio_chunks import extract_chunk, offset_transcript
 
 PROVIDER_KEYS = ("cloudflare", "google", "openrouter")
+CHUNK_CONCURRENCY = 2
 MODELS = {
     "cloudflare": CloudflareAdapter.model,
     "google": GoogleRecognizeAdapter.model,
@@ -36,7 +37,9 @@ class MultiASRRuns:
         self.repo, self.jobs, self.storage = service.repo, service.jobs, service.storage
         self.settings = self.jobs.settings
         self._google_credentials = None
+        self._google_credentials_lock = threading.Lock()
         self.storage_lock = service.storage_lock
+        self.progress_lock = threading.Lock()
 
     def enabled(self):
         return self.settings.asr_mode == "multi"
@@ -99,19 +102,39 @@ class MultiASRRuns:
             raise HTTPException(403, "전사 소유자의 승인을 확인할 수 없습니다.")
         self.jobs.access(run["project_id"], User(**profile, mode=self.settings.auth_mode), True)
 
-    def progress(self, run, *, provider_updates=None, external_asr_calls_delta=0, **changes):
-        for _ in range(4):
-            current = self.repo.get(run["project_id"], run["job_id"], run["id"])
-            updates = {**changes}
-            if provider_updates is not None:
-                updates["providers"] = {**current["providers"], **provider_updates}
-            if external_asr_calls_delta:
-                updates["external_asr_calls"] = current["external_asr_calls"] + external_asr_calls_delta
-            try:
-                return self.repo.update(current, **updates)
-            except HTTPException as error:
-                if error.status_code != 409:
-                    raise
+    def progress(
+        self,
+        run,
+        *,
+        provider_updates=None,
+        provider_max_updates=None,
+        external_asr_calls_delta=0,
+        **changes,
+    ):
+        for _ in range(8):
+            with self.progress_lock:
+                current = self.repo.get(run["project_id"], run["job_id"], run["id"])
+                updates = {**changes}
+                if provider_updates is not None or provider_max_updates is not None:
+                    providers = {key: dict(value) for key, value in current["providers"].items()}
+                    for provider, values in (provider_updates or {}).items():
+                        providers[provider] = {**providers[provider], **values}
+                    for provider, values in (provider_max_updates or {}).items():
+                        providers[provider] = {
+                            **providers[provider],
+                            **{
+                                field: max(providers[provider][field], value)
+                                for field, value in values.items()
+                            },
+                        }
+                    updates["providers"] = providers
+                if external_asr_calls_delta:
+                    updates["external_asr_calls"] = current["external_asr_calls"] + external_asr_calls_delta
+                try:
+                    return self.repo.update(current, **updates)
+                except HTTPException as error:
+                    if error.status_code != 409:
+                        raise
         raise HTTPException(409, "전사 상태 갱신 충돌")
 
     def reserve(self, run, provider, piece):
@@ -123,18 +146,19 @@ class MultiASRRuns:
         try:
             import google.auth
             from google.auth.transport.requests import Request
-            credentials = self._google_credentials
-            if credentials is None:
-                credentials, _ = google.auth.default(
-                    scopes=["https://www.googleapis.com/auth/cloud-platform"],
-                    quota_project_id=self.settings.google_cloud_project,
-                )
-                self._google_credentials = credentials
-            if not credentials.valid:
-                credentials.refresh(Request())
-            if not credentials.token:
-                raise RuntimeError()
-            return credentials.token
+            with self._google_credentials_lock:
+                credentials = self._google_credentials
+                if credentials is None:
+                    credentials, _ = google.auth.default(
+                        scopes=["https://www.googleapis.com/auth/cloud-platform"],
+                        quota_project_id=self.settings.google_cloud_project,
+                    )
+                    self._google_credentials = credentials
+                if not credentials.valid:
+                    credentials.refresh(Request())
+                if not credentials.token:
+                    raise RuntimeError()
+                return credentials.token
         except Exception:
             raise ProviderFailure("GOOGLE_ADC_UNAVAILABLE") from None
 
@@ -169,6 +193,87 @@ class MultiASRRuns:
             if hashlib.file_digest(source, "sha256").hexdigest() != run["source_sha256"]:
                 raise ProviderFailure("ORIGINAL_HASH_MISMATCH")
 
+    def process_provider_chunk(
+        self,
+        run,
+        provider,
+        piece,
+        plan_digest,
+        job,
+        storage_lock,
+        stop_event,
+        completed_indices,
+        completed_lock,
+    ):
+        folder = self.service.folder(run["job_id"], run["id"])
+        if stop_event.is_set():
+            return None
+        current = self.repo.get(run["project_id"], run["job_id"], run["id"])
+        if current["cancel_requested"] or (folder / "cancel.request").exists():
+            raise ProviderFailure("RUN_CANCELLED")
+        self.owner_still_approved(current)
+        target = folder / f"{provider}-chunk-{piece.index:04d}.json"
+        dispatched = False
+        if target.exists():
+            envelope = json.loads(target.read_text(encoding="utf-8"))
+            if (envelope.get("source_sha256") != run["source_sha256"]
+                    or envelope.get("piece") != piece.model_dump()
+                    or envelope.get("plan_sha256") != plan_digest):
+                raise ProviderFailure("RESULT_PROVENANCE_INVALID", uncertain=True)
+        else:
+            if stop_event.is_set():
+                return None
+            with storage_lock:
+                current = self.repo.get(run["project_id"], run["job_id"], run["id"])
+                if current["cancel_requested"] or (folder / "cancel.request").exists():
+                    raise ProviderFailure("RUN_CANCELLED")
+                if stop_event.is_set():
+                    return None
+                audio_path = extract_chunk(self.storage, job, piece, self.settings.ffmpeg_path)
+            try:
+                current = self.repo.get(run["project_id"], run["job_id"], run["id"])
+                if current["cancel_requested"] or (folder / "cancel.request").exists():
+                    raise ProviderFailure("RUN_CANCELLED")
+                if stop_event.is_set():
+                    return None
+                current = self.progress(current, provider_updates={provider: {"status": "RUNNING"}})
+                self.reserve(current, provider, piece)
+                self.progress(
+                    current,
+                    provider_max_updates={provider: {"attempts": piece.index + 1}},
+                    external_asr_calls_delta=1,
+                    audio_processed=True,
+                )
+                dispatched = True
+                raw, transcript = self.call(provider, audio_path.read_bytes())
+                envelope = {
+                    "mode": "live",
+                    "audio_processed": True,
+                    "source_sha256": run["source_sha256"],
+                    "piece": piece.model_dump(),
+                    "plan_sha256": plan_digest,
+                    "raw": raw,
+                    "transcript": offset_transcript(transcript, piece).model_dump(),
+                }
+                self.service.write_result(run, f"{provider}-chunk-{piece.index:04d}", envelope)
+            finally:
+                audio_path.unlink(missing_ok=True)
+
+        transcript = ProviderTranscript.model_validate(envelope["transcript"])
+        with completed_lock:
+            completed_indices.add(piece.index)
+            completed_count = len(completed_indices)
+        self.progress(
+            run,
+            provider_max_updates={provider: {"completed_chunks": completed_count}},
+        )
+        return {
+            "piece": piece,
+            "envelope": envelope,
+            "transcript": transcript,
+            "dispatched": dispatched,
+        }
+
     def process_provider_chunks(self, run, provider, pieces, plan_digest, job, storage_lock):
         folder = self.service.folder(run["job_id"], run["id"])
         final = folder / f"{provider}.json"
@@ -180,51 +285,61 @@ class MultiASRRuns:
                 raise ProviderFailure("RESULT_PROVENANCE_INVALID", uncertain=True)
             return hashlib.sha256(data).hexdigest(), len(pieces), 0
 
-        chunks, segments, texts, dispatched = [], [], [], 0
-        for piece in pieces:
-            current = self.repo.get(run["project_id"], run["job_id"], run["id"])
-            if current["cancel_requested"] or (folder / "cancel.request").exists():
-                raise ProviderFailure("RUN_CANCELLED")
-            self.owner_still_approved(current)
-            target = folder / f"{provider}-chunk-{piece.index:04d}.json"
-            if target.exists():
-                envelope = json.loads(target.read_text(encoding="utf-8"))
-                if (envelope.get("source_sha256") != run["source_sha256"] or envelope.get("piece") != piece.model_dump()
-                        or envelope.get("plan_sha256") != plan_digest):
-                    raise ProviderFailure("RESULT_PROVENANCE_INVALID", uncertain=True)
-            else:
-                with storage_lock:
-                    audio_path = extract_chunk(self.storage, job, piece, self.settings.ffmpeg_path)
+        stop_event = threading.Event()
+        completed_indices = set()
+        completed_lock = threading.Lock()
+        results = {}
+        failure = None
+        with ThreadPoolExecutor(max_workers=min(CHUNK_CONCURRENCY, len(pieces))) as executor:
+            futures = {
+                executor.submit(
+                    self.process_provider_chunk,
+                    run,
+                    provider,
+                    piece,
+                    plan_digest,
+                    job,
+                    storage_lock,
+                    stop_event,
+                    completed_indices,
+                    completed_lock,
+                ): piece
+                for piece in pieces
+            }
+
+            def stop_after_failure(future):
+                if future.exception() is not None:
+                    stop_event.set()
+
+            for future in futures:
+                future.add_done_callback(stop_after_failure)
+
+            for future in as_completed(futures):
+                piece = futures[future]
                 try:
-                    state = {**current["providers"][provider], "status": "RUNNING", "attempts": piece.index + 1}
-                    current = self.progress(current, provider_updates={provider: state})
-                    self.reserve(current, provider, piece)
-                    current = self.progress(
-                        current,
-                        external_asr_calls_delta=1,
-                        audio_processed=True,
-                    )
-                    dispatched += 1
-                    raw, transcript = self.call(provider, audio_path.read_bytes())
-                    envelope = {
-                        "mode": "live",
-                        "audio_processed": True,
-                        "source_sha256": run["source_sha256"],
-                        "piece": piece.model_dump(),
-                        "plan_sha256": plan_digest,
-                        "raw": raw,
-                        "transcript": offset_transcript(transcript, piece).model_dump(),
-                    }
-                    self.service.write_result(run, f"{provider}-chunk-{piece.index:04d}", envelope)
-                finally:
-                    audio_path.unlink(missing_ok=True)
-            transcript = ProviderTranscript.model_validate(envelope["transcript"])
+                    result = future.result()
+                except (ProviderFailure, HTTPException) as error:
+                    stop_event.set()
+                    if failure is None:
+                        failure = error
+                else:
+                    if result is not None:
+                        results[piece.index] = result
+
+        if failure is not None:
+            raise failure
+        if len(results) != len(pieces):
+            raise ProviderFailure("RUN_CANCELLED")
+
+        chunks, segments, texts = [], [], []
+        for piece in pieces:
+            result = results[piece.index]
+            envelope = result["envelope"]
+            transcript = result["transcript"]
             chunks.append({"piece": piece.model_dump(), "response": envelope["raw"]})
             texts.append(transcript.text)
             segments.extend(transcript.segments)
-            current = self.repo.get(run["project_id"], run["job_id"], run["id"])
-            state = {**current["providers"][provider], "completed_chunks": piece.index + 1}
-            self.progress(current, provider_updates={provider: state})
+        dispatched = sum(result["dispatched"] for result in results.values())
 
         combined = ProviderTranscript(
             provider=provider,
@@ -258,7 +373,6 @@ class MultiASRRuns:
             )
             current = self.repo.get(run["project_id"], run["job_id"], run["id"])
             next_state = {
-                **current["providers"][provider],
                 "status": "SUCCEEDED",
                 "error_code": None,
                 "result_run_id": run["id"],
@@ -270,7 +384,6 @@ class MultiASRRuns:
                 return
             current = self.repo.get(run["project_id"], run["job_id"], run["id"])
             next_state = {
-                **current["providers"][provider],
                 "status": "UNKNOWN" if error.uncertain else "FAILED",
                 "error_code": error.code,
             }

@@ -1,4 +1,5 @@
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from uuid import uuid4
 
 import pytest
@@ -6,13 +7,13 @@ from pydantic import SecretStr
 from pydantic import ValidationError
 
 from app.config import Settings
-from app.providers.contracts import normalize
+from app.providers.contracts import ProviderFailure, normalize
 from test_uploads import OWNER, create, process, put, setup, wav_bytes
 
 
-def prepare_multi(setup):
+def prepare_multi(setup, duration=2):
     client, app, path, settings = setup
-    data = wav_bytes(2)
+    data = wav_bytes(duration)
     job = create(client, path, data)[0].json()
     assert put(client, path, job, data).status_code == 200
     client.post(f"{path}/{job['id']}/complete", headers=OWNER)
@@ -83,6 +84,125 @@ def test_uploaded_audio_runs_three_asrs_and_review_is_editable(setup, monkeypatc
     })
     assert edited.status_code == 200 and edited.json()["text"] == "검토자가 수정한 문장"
     assert client.get(review_path, headers=OWNER).json()["segments"][0]["text"] == "검토자가 수정한 문장"
+
+
+def test_multi_asr_processes_two_chunks_per_provider_concurrently_and_saves_in_order(setup, monkeypatch):
+    client, app, path, _ = prepare_multi(setup, duration=65)
+    lock = threading.Lock()
+    providers = ("cloudflare", "google", "openrouter")
+    calls = {provider: 0 for provider in providers}
+    active = {provider: 0 for provider in providers}
+    max_active = {provider: 0 for provider in providers}
+    barriers = {provider: threading.Barrier(2) for provider in providers}
+
+    def record(provider, audio):
+        with lock:
+            calls[provider] += 1
+            call_number = calls[provider]
+            active[provider] += 1
+            max_active[provider] = max(max_active[provider], active[provider])
+        try:
+            if call_number <= 2:
+                barriers[provider].wait(timeout=10)
+            return fake(provider, audio)
+        finally:
+            with lock:
+                active[provider] -= 1
+
+    monkeypatch.setattr(app.state.transcription.multi, "call", record)
+    response = client.post(path + "/multi", headers=OWNER, json={
+        "request_id": str(uuid4()),
+        "consent": "three_asr_authorized_non_student",
+    })
+    assert response.status_code == 202, response.text
+    run = response.json()
+    marker = next(app.state.jobs.storage.root.glob("*/runs/*/queue.json"))
+    app.state.transcription.process_one(marker)
+
+    saved = client.get(f"{path}/{run['id']}", headers=OWNER).json()
+    assert saved["status"] == "SUCCEEDED"
+    assert saved["external_asr_calls"] == 9
+    for provider in providers:
+        assert calls[provider] == 3
+        assert max_active[provider] == 2
+        assert saved["providers"][provider]["completed_chunks"] == 3
+        assert saved["providers"][provider]["attempts"] == 3
+        result = client.get(f"{path}/{run['id']}/results/{provider}", headers=OWNER).json()
+        assert [chunk["piece"]["index"] for chunk in result["raw"]["chunks"]] == [0, 1, 2]
+        assert [segment["start_ms"] for segment in result["transcript"]["segments"]] == [0, 30000, 60000]
+
+
+def test_multi_asr_stops_queued_chunks_after_provider_failure(setup, monkeypatch):
+    client, app, path, _ = prepare_multi(setup, duration=125)
+    cloudflare_barrier = threading.Barrier(2)
+    lock = threading.Lock()
+    calls = {provider: 0 for provider in ("cloudflare", "google", "openrouter")}
+
+    def record(provider, audio):
+        with lock:
+            calls[provider] += 1
+            call_number = calls[provider]
+        if provider == "cloudflare" and call_number <= 2:
+            cloudflare_barrier.wait(timeout=10)
+            if call_number == 1:
+                raise ProviderFailure("REQUEST_REJECTED")
+        return fake(provider, audio)
+
+    monkeypatch.setattr(app.state.transcription.multi, "call", record)
+    response = client.post(path + "/multi", headers=OWNER, json={
+        "request_id": str(uuid4()),
+        "consent": "three_asr_authorized_non_student",
+    })
+    assert response.status_code == 202, response.text
+    run = response.json()
+    marker = next(app.state.jobs.storage.root.glob("*/runs/*/queue.json"))
+    app.state.transcription.process_one(marker)
+
+    saved = client.get(f"{path}/{run['id']}", headers=OWNER).json()
+    assert saved["status"] == "PARTIAL"
+    assert calls["cloudflare"] == 2
+    assert saved["providers"]["cloudflare"]["status"] == "FAILED"
+    assert saved["providers"]["cloudflare"]["error_code"] == "REQUEST_REJECTED"
+    assert saved["providers"]["google"]["status"] == "SUCCEEDED"
+    assert saved["providers"]["openrouter"]["status"] == "SUCCEEDED"
+
+
+def test_google_adc_credentials_are_initialized_and_refreshed_once_concurrently(setup, monkeypatch):
+    _, app, _, _ = prepare_multi(setup)
+    import google.auth
+
+    class Credentials:
+        token = None
+        refresh_count = 0
+
+        @property
+        def valid(self):
+            return self.token is not None
+
+        def refresh(self, _request):
+            self.refresh_count += 1
+            self.token = "test-token"
+
+    credentials = Credentials()
+    default_calls = []
+
+    def default_credentials(**_):
+        default_calls.append(True)
+        return credentials, None
+
+    monkeypatch.setattr(google.auth, "default", default_credentials)
+    barrier = threading.Barrier(2)
+
+    def fetch_token():
+        barrier.wait(timeout=10)
+        return app.state.transcription.multi.google_token()
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        tokens = list(executor.map(lambda _: fetch_token(), range(2)))
+
+    assert tokens == ["test-token", "test-token"]
+    assert len(default_calls) == 1
+    assert credentials.refresh_count == 1
 
 
 def test_multi_endpoint_requires_explicit_three_provider_consent(setup):
