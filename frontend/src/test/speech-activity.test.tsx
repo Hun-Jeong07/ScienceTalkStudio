@@ -36,7 +36,9 @@ beforeEach(() => {
 });
 async function open() {
   const view = render(<SpeechAnalysisPanel job={speechJob} />);
-  fireEvent.click(screen.getByText("원본 듣기·발화 분석"));
+  fireEvent.click(
+    screen.getByText("전사 전처리 도움 · 원본 듣기·발화 분석"),
+  );
   await screen.findByRole("button", { name: "로컬 발화 분석" });
   return view;
 }
@@ -77,7 +79,9 @@ it("닫힌 분석 화면은 요청·재생기를 만들지 않고 수동 분석�
   render(<SpeechAnalysisPanel job={speechJob} />);
   expect(api.speechActivity).not.toHaveBeenCalled();
   expect(player.mounted).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByText("원본 듣기·발화 분석"));
+  fireEvent.click(
+    screen.getByText("전사 전처리 도움 · 원본 듣기·발화 분석"),
+  );
   fireEvent.click(
     await screen.findByRole("button", { name: "로컬 발화 분석" }),
   );

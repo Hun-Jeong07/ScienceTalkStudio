@@ -1,7 +1,7 @@
 import { usageEstimate } from "./operations-fixture";
 import type { ASRPlan } from "../types";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import TranscriptionPanel from "../features/uploads/TranscriptionPanel";
 import { api } from "../services/api";
 import type { AudioJob, RunProviderState, TranscriptionRun } from "../types";
@@ -60,6 +60,7 @@ beforeEach(() => {
     },
   });
 });
+afterEach(() => vi.unstubAllEnvs());
 
 describe("모의 전사 실행과 결과", () => {
   it("최근 20개 이력 밖의 직접 이동 실행을 유지하고 다시 불러온다", async () => {
@@ -357,6 +358,56 @@ async function chooseVAD() {
     target: { value: "webrtc_boundary" },
   });
 }
+it("운영 3-ASR 화면에서 VAD 전처리 계획을 확인하고 실행에 사용한다", async () => {
+  vi.stubEnv("VITE_AUTH_MODE", "firebase");
+  vi.mocked(api.runs).mockResolvedValue({ items: [] });
+  vi.mocked(api.cloudflareEstimate).mockResolvedValue({
+    ...usageEstimate,
+    segmentation_plan: plan,
+  });
+  vi.mocked(api.createMultiRun).mockResolvedValue({
+    ...run,
+    scenario: null,
+    status: "QUEUED",
+    mode: "live",
+    segmentation_plan: plan,
+  });
+  render(
+    <TranscriptionPanel
+      job={{ ...job, sha256: "audio-hash" }}
+      writable
+      cloudflareEnabled
+    />,
+  );
+  expect(screen.getByText("ASR 전처리·분할 계획")).toBeInTheDocument();
+  fireEvent.change(screen.getByRole("combobox", { name: "전사 분할" }), {
+    target: { value: "webrtc_boundary" },
+  });
+  const start = screen.getByRole("button", { name: "3개 ASR 전사 시작" });
+  expect(start).toBeDisabled();
+  fireEvent.click(screen.getByRole("button", { name: "분할안·예상량 확인" }));
+  await screen.findByText(/강제 경계 0개/);
+  expect(api.speechActivity).toHaveBeenCalledWith(
+    { project_id: "p1", job_id: "j1" },
+    1,
+    expect.any(AbortSignal),
+  );
+  fireEvent.click(
+    screen.getByRole("checkbox", { name: /전송할 권한과 동의를 확인/ }),
+  );
+  fireEvent.click(start);
+  await waitFor(() =>
+    expect(api.createMultiRun).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "j1" }),
+      expect.any(String),
+      {
+        segmentation_strategy: "webrtc_boundary",
+        vad_mode: 1,
+        plan_sha256: plan.sha256,
+      },
+    ),
+  );
+});
 it("VAD는 로컬 분석과 예상량 확인 뒤 고정한 계획을 전송한다", async () => {
   vi.mocked(api.runs).mockResolvedValue({ items: [] });
   vi.mocked(api.cloudflareEstimate).mockResolvedValue({

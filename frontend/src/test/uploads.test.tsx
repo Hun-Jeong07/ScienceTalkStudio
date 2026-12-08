@@ -240,9 +240,14 @@ describe("실제 파일 업로드 UI", () => {
         },
       ],
     });
-    render(<UploadJobs projects={[project]} uid="owner" />);
+    render(
+      <UploadJobs projects={[project]} uid="owner" cloudflareEnabled />,
+    );
     expect(await screen.findByText("업로드 완료")).toBeInTheDocument();
     expect(screen.getByText("작업 ID: j1")).toBeInTheDocument();
+    expect(
+      screen.getByText("전사 전처리 도움 · 원본 듣기·발화 분석"),
+    ).toBeInTheDocument();
     expect(api.createUpload).not.toHaveBeenCalled();
   });
   it("공유 사용자는 작업 조회만 할 수 있다", async () => {

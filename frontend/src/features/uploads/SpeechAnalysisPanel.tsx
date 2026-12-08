@@ -94,7 +94,7 @@ export default function SpeechAnalysisPanel({ job }: { job: AudioJob }) {
       className="settings-card"
       onToggle={(e) => setOpen(e.currentTarget.open)}
     >
-      <summary>원본 듣기·발화 분석</summary>
+      <summary>전사 전처리 도움 · 원본 듣기·발화 분석</summary>
       {open && (
         <>
           <div className="coverage-actions">

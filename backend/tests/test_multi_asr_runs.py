@@ -86,14 +86,14 @@ def test_uploaded_audio_runs_three_asrs_and_review_is_editable(setup, monkeypatc
     assert client.get(review_path, headers=OWNER).json()["segments"][0]["text"] == "검토자가 수정한 문장"
 
 
-def test_multi_asr_processes_two_chunks_per_provider_concurrently_and_saves_in_order(setup, monkeypatch):
+def test_multi_asr_processes_three_chunks_per_provider_concurrently_and_saves_in_order(setup, monkeypatch):
     client, app, path, _ = prepare_multi(setup, duration=65)
     lock = threading.Lock()
     providers = ("cloudflare", "google", "openrouter")
     calls = {provider: 0 for provider in providers}
     active = {provider: 0 for provider in providers}
     max_active = {provider: 0 for provider in providers}
-    barriers = {provider: threading.Barrier(2) for provider in providers}
+    barriers = {provider: threading.Barrier(3) for provider in providers}
 
     def record(provider, audio):
         with lock:
@@ -102,7 +102,7 @@ def test_multi_asr_processes_two_chunks_per_provider_concurrently_and_saves_in_o
             active[provider] += 1
             max_active[provider] = max(max_active[provider], active[provider])
         try:
-            if call_number <= 2:
+            if call_number <= 3:
                 barriers[provider].wait(timeout=10)
             return fake(provider, audio)
         finally:
@@ -124,7 +124,7 @@ def test_multi_asr_processes_two_chunks_per_provider_concurrently_and_saves_in_o
     assert saved["external_asr_calls"] == 9
     for provider in providers:
         assert calls[provider] == 3
-        assert max_active[provider] == 2
+        assert max_active[provider] == 3
         assert saved["providers"][provider]["completed_chunks"] == 3
         assert saved["providers"][provider]["attempts"] == 3
         result = client.get(f"{path}/{run['id']}/results/{provider}", headers=OWNER).json()
@@ -134,7 +134,7 @@ def test_multi_asr_processes_two_chunks_per_provider_concurrently_and_saves_in_o
 
 def test_multi_asr_stops_queued_chunks_after_provider_failure(setup, monkeypatch):
     client, app, path, _ = prepare_multi(setup, duration=125)
-    cloudflare_barrier = threading.Barrier(2)
+    cloudflare_barrier = threading.Barrier(3)
     lock = threading.Lock()
     calls = {provider: 0 for provider in ("cloudflare", "google", "openrouter")}
 
@@ -142,7 +142,7 @@ def test_multi_asr_stops_queued_chunks_after_provider_failure(setup, monkeypatch
         with lock:
             calls[provider] += 1
             call_number = calls[provider]
-        if provider == "cloudflare" and call_number <= 2:
+        if provider == "cloudflare" and call_number <= 3:
             cloudflare_barrier.wait(timeout=10)
             if call_number == 1:
                 raise ProviderFailure("REQUEST_REJECTED")
@@ -160,7 +160,7 @@ def test_multi_asr_stops_queued_chunks_after_provider_failure(setup, monkeypatch
 
     saved = client.get(f"{path}/{run['id']}", headers=OWNER).json()
     assert saved["status"] == "PARTIAL"
-    assert calls["cloudflare"] == 2
+    assert calls["cloudflare"] == 3
     assert saved["providers"]["cloudflare"]["status"] == "FAILED"
     assert saved["providers"]["cloudflare"]["error_code"] == "REQUEST_REJECTED"
     assert saved["providers"]["google"]["status"] == "SUCCEEDED"

@@ -23,7 +23,7 @@ from app.services.asr_plan import create_plan, request_settings, slices
 from app.services.audio_chunks import extract_chunk, offset_transcript
 
 PROVIDER_KEYS = ("cloudflare", "google", "openrouter")
-CHUNK_CONCURRENCY = 2
+CHUNK_CONCURRENCY = 3
 MODELS = {
     "cloudflare": CloudflareAdapter.model,
     "google": GoogleRecognizeAdapter.model,

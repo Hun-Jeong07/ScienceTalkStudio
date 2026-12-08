@@ -3,6 +3,7 @@ import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
 import { api } from "../../services/api";
 import type { AudioJob, Project, ReviewContext } from "../../types";
+import SpeechAnalysisPanel from "./SpeechAnalysisPanel";
 import TranscriptionPanel from "./TranscriptionPanel";
 
 const labels: Record<AudioJob["status"], string> = {
@@ -514,12 +515,15 @@ export default function UploadJobs({
             )}
             {job.error && <p className="error">{job.error}</p>}
             {job.status === "READY" && (
-              <TranscriptionPanel
-                job={job}
-                writable={!!writable}
-                cloudflareEnabled={cloudflareEnabled}
-                onOpenReview={onOpenReview}
-              />
+              <>
+                {cloudflareEnabled && <SpeechAnalysisPanel job={job} />}
+                <TranscriptionPanel
+                  job={job}
+                  writable={!!writable}
+                  cloudflareEnabled={cloudflareEnabled}
+                  onOpenReview={onOpenReview}
+                />
+              </>
             )}
             {job.status === "UPLOADING" && writable && (
               <div className="resume-actions">

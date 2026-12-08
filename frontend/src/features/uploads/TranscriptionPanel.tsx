@@ -599,10 +599,20 @@ function LiveTranscriptionPanel({
   const [consent, setConsent] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [strategy, setStrategy] = useState<"fixed30" | "webrtc_boundary">(
+    "fixed30",
+  );
+  const [vadMode, setVadMode] = useState(1);
+  const [selectedPlan, setSelectedPlan] = useState<ASRPlan | null>(null);
   const requestId = useRef("");
   const run = runs[0];
   const inProgress = active(run);
   const progress = run ? overallProgress(run) : null;
+  const selection =
+    strategy === "webrtc_boundary"
+      ? { segmentation_strategy: strategy, vad_mode: vadMode }
+      : undefined;
+  const planReady = !selection || !!selectedPlan;
 
   useEffect(() => {
     let alive = true;
@@ -616,13 +626,25 @@ function LiveTranscriptionPanel({
     return () => { alive = false; window.clearInterval(timer); };
   }, [job.project_id, job.id, run?.status]);
 
+  function clearSelection() {
+    setSelectedPlan(null);
+    setConsent(false);
+    requestId.current = "";
+  }
+
   async function start() {
-    if (!consent || !writable || busy || inProgress) return;
+    if (!consent || !writable || busy || inProgress || !planReady) return;
     setBusy(true);
     setError("");
     if (!requestId.current) requestId.current = crypto.randomUUID();
     try {
-      const next = await api.createMultiRun(job, requestId.current);
+      const next = await api.createMultiRun(
+        job,
+        requestId.current,
+        selection && selectedPlan
+          ? { ...selection, plan_sha256: selectedPlan.sha256 }
+          : undefined,
+      );
       setRuns((previous) => [next, ...previous.filter((item) => item.id !== next.id)]);
       requestId.current = "";
       setConsent(false);
@@ -638,11 +660,63 @@ function LiveTranscriptionPanel({
     <section className="transcription-panel core-transcription">
       {writable && !inProgress && !allSucceeded && (
         <>
+          <div className="live-run-controls">
+            <h3>ASR 전처리·분할 계획</h3>
+            <p className="muted">
+              전처리는 이 서버에서만 분석합니다. 원본과 무음은 제거·수정하지
+              않으며, VAD 경계 선택이 전사 시간 단축을 보장하지는 않습니다.
+            </p>
+            <label className="field">
+              전사 분할
+              <select
+                value={strategy}
+                disabled={busy || inProgress}
+                onChange={(event) => {
+                  clearSelection();
+                  setStrategy(event.target.value as typeof strategy);
+                }}
+              >
+                <option value="fixed30">고정 30초</option>
+                <option value="webrtc_boundary">로컬 VAD 경계</option>
+              </select>
+            </label>
+            {selection && (
+              <label className="field">
+                VAD 모드
+                <select
+                  value={vadMode}
+                  disabled={busy || inProgress}
+                  onChange={(event) => {
+                    clearSelection();
+                    setVadMode(Number(event.target.value));
+                  }}
+                >
+                  {[0, 1, 2, 3].map((mode) => (
+                    <option key={mode} value={mode}>
+                      {mode}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            <CloudflareEstimate
+              key={`${job.project_id}:${job.id}:${strategy}:${vadMode}`}
+              selection={selection}
+              onPrepare={clearSelection}
+              onPlan={(plan) => {
+                requestId.current = "";
+                setConsent(false);
+                setSelectedPlan(plan);
+              }}
+              job={job}
+              disabled={busy || inProgress}
+            />
+          </div>
           <label className="consent-field">
             <input type="checkbox" checked={consent} disabled={busy} onChange={(event) => setConsent(event.target.checked)} />
             이 음성을 Cloudflare·Google·OpenRouter에 전송할 권한과 동의를 확인했습니다.
           </label>
-          <button className="button primary" disabled={!consent || busy} onClick={() => void start()}>
+          <button className="button primary" disabled={!consent || busy || !planReady} onClick={() => void start()}>
             {busy ? "접수 중…" : "3개 ASR 전사 시작"}
           </button>
         </>
