@@ -30,6 +30,7 @@ class ProviderTranscript(BaseModel):
 class ProviderFailure(Exception):
     code: str
     uncertain: bool = False
+    http_status: int | None = None
 
 
 class GuardedHTTP:
@@ -46,7 +47,11 @@ class GuardedHTTP:
             with self.client.stream(method, url, timeout=60, follow_redirects=False, **kwargs) as response:
                 if not 200 <= response.status_code < 300:
                     code = "RATE_LIMIT" if response.status_code == 429 else "AUTH" if response.status_code in {401, 403} else "UPSTREAM" if response.status_code >= 500 else "REQUEST_REJECTED"
-                    raise ProviderFailure(code, uncertain=response.status_code >= 500)
+                    raise ProviderFailure(
+                        code,
+                        uncertain=response.status_code >= 500,
+                        http_status=response.status_code,
+                    )
                 body = bytearray()
                 for chunk in response.iter_bytes(chunk_size=65536):
                     body.extend(chunk)
@@ -193,7 +198,6 @@ class OpenRouterAdapter:
                              json={"model": self.model, "input_audio": {"data": audio_base64(audio), "format": format},
                                    "language": "ko",
                                    "response_format": "verbose_json",
-                                   "timestamp_granularities": ["word"],
                                    "provider": {"zdr": True, "data_collection": "deny"}})
         return raw, normalize("openrouter", self.model, raw)
 
@@ -213,6 +217,7 @@ class GoogleRecognizeAdapter:
         self.url = f"https://{host}/v2/projects/{project}/locations/{location}/recognizers/_:recognize"
 
     def transcribe(self, audio: bytes):
+        # global/ko-KR long does not support diarization.
         raw = self.http.json(
             "POST", self.url,
             headers={"Authorization": f"Bearer {self.token}"},
@@ -224,7 +229,6 @@ class GoogleRecognizeAdapter:
                     "features": {
                         "enableWordTimeOffsets": True,
                         "enableAutomaticPunctuation": True,
-                        "diarizationConfig": {},
                     },
                 },
                 "content": audio_base64(audio),

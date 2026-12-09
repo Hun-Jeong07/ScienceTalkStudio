@@ -32,8 +32,9 @@ def test_openrouter_stt_not_chat_and_no_invented_timestamps():
         assert body["model"] == "qwen/qwen3-asr-1.7b"
         assert body["input_audio"] == {"data": "YWJj", "format": "wav"}
         assert "messages" not in body and "prompt" not in body
+        assert request.headers["Authorization"] == "Bearer test-only-token"
         assert body["response_format"] == "verbose_json"
-        assert body["timestamp_granularities"] == ["word"]
+        assert "timestamp_granularities" not in body
         assert body["provider"] == {"zdr": True, "data_collection": "deny"}
         return httpx.Response(200, json={"text": TEXT})
     _, result = OpenRouterAdapter(guarded(handler), "test-only-token").transcribe(b"abc")
@@ -81,7 +82,8 @@ def test_google_v2_synchronous_recognize_with_inline_wav():
         assert payload["content"] == "YWJj"
         assert payload["config"]["autoDecodingConfig"] == {}
         assert payload["config"]["languageCodes"] == ["ko-KR"]
-        assert payload["config"]["features"]["diarizationConfig"] == {}
+        assert payload["config"]["model"] == "long"
+        assert "diarizationConfig" not in payload["config"]["features"]
         return httpx.Response(200, json={"results": [{"alternatives": [{
             "transcript": TEXT, "confidence": .9,
             "words": [{"word": "어", "startOffset": "0.1s", "endOffset": "0.4s", "speakerLabel": "2"}],
@@ -92,7 +94,15 @@ def test_google_v2_synchronous_recognize_with_inline_wav():
     assert result.segments[0].speaker_id == "2"
 
 
-@pytest.mark.parametrize("status,code,uncertain", [(401, "AUTH", False), (429, "RATE_LIMIT", False), (500, "UPSTREAM", True), (400, "REQUEST_REJECTED", False), (302, "REQUEST_REJECTED", False)])
+@pytest.mark.parametrize("status,code,uncertain", [
+    (401, "AUTH", False),
+    (402, "REQUEST_REJECTED", False),
+    (404, "REQUEST_REJECTED", False),
+    (429, "RATE_LIMIT", False),
+    (500, "UPSTREAM", True),
+    (400, "REQUEST_REJECTED", False),
+    (302, "REQUEST_REJECTED", False),
+])
 def test_sanitized_http_failures_no_automatic_retries(status, code, uncertain):
     calls = []
     def handler(request):
@@ -101,6 +111,7 @@ def test_sanitized_http_failures_no_automatic_retries(status, code, uncertain):
     with pytest.raises(ProviderFailure) as captured:
         OpenRouterAdapter(guarded(handler), "test-only-token").transcribe(b"abc")
     assert captured.value.code == code and captured.value.uncertain == uncertain
+    assert captured.value.http_status == status
     assert "secret-error-body" not in str(captured.value)
     assert len(calls) == 1
 

@@ -1,3 +1,4 @@
+import json
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from uuid import uuid4
@@ -165,6 +166,36 @@ def test_multi_asr_stops_queued_chunks_after_provider_failure(setup, monkeypatch
     assert saved["providers"]["cloudflare"]["error_code"] == "REQUEST_REJECTED"
     assert saved["providers"]["google"]["status"] == "SUCCEEDED"
     assert saved["providers"]["openrouter"]["status"] == "SUCCEEDED"
+
+
+def test_provider_failure_emits_safe_structured_log(setup, monkeypatch, capsys):
+    client, app, path, _ = prepare_multi(setup)
+
+    def record(provider, audio):
+        if provider == "google":
+            raise ProviderFailure("REQUEST_REJECTED", http_status=400)
+        return fake(provider, audio)
+
+    monkeypatch.setattr(app.state.transcription.multi, "call", record)
+    response = client.post(path + "/multi", headers=OWNER, json={
+        "request_id": str(uuid4()),
+        "consent": "three_asr_authorized_non_student",
+    })
+    assert response.status_code == 202, response.text
+    run = response.json()
+    app.state.transcription.process_one(next(app.state.jobs.storage.root.glob("*/runs/*/queue.json")))
+
+    records = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    event = next(record for record in records if record["event"] == "asr_provider_failure")
+    assert event == {
+        "severity": "WARNING",
+        "event": "asr_provider_failure",
+        "provider": "google",
+        "run_id": run["id"],
+        "chunk_index": 0,
+        "error_code": "REQUEST_REJECTED",
+        "http_status": 400,
+    }
 
 
 def test_google_adc_credentials_are_initialized_and_refreshed_once_concurrently(setup, monkeypatch):

@@ -31,6 +31,25 @@ MODELS = {
 }
 
 
+def log_provider_failure(provider, run_id, chunk_index, error):
+    print(
+        json.dumps(
+            {
+                "severity": "WARNING",
+                "event": "asr_provider_failure",
+                "provider": provider,
+                "run_id": run_id,
+                "chunk_index": chunk_index,
+                "error_code": error.code,
+                "http_status": error.http_status,
+            },
+            separators=(",", ":"),
+            allow_nan=False,
+        ),
+        flush=True,
+    )
+
+
 class MultiASRRuns:
     def __init__(self, service):
         self.service = service
@@ -320,6 +339,8 @@ class MultiASRRuns:
                     result = future.result()
                 except (ProviderFailure, HTTPException) as error:
                     stop_event.set()
+                    if isinstance(error, ProviderFailure):
+                        log_provider_failure(provider, run["id"], piece.index, error)
                     if failure is None:
                         failure = error
                 else:
