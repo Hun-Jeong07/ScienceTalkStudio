@@ -249,6 +249,9 @@ export default function ComparisonPanel({
                 · {report.successful_providers.length}개 제공자 · 연구자 확인
                 필요
               </p>
+              <p className="muted">
+                비교 결과는 연구자 판단을 돕는 참고 자료이며 정답이나 자동 합의가 아닙니다.
+              </p>
               {report.glossary.length > 0 && (
                 <p className="muted">
                   적용한 검토 용어: {report.glossary.join(", ")}

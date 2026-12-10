@@ -613,6 +613,11 @@ function LiveTranscriptionPanel({
       ? { segmentation_strategy: strategy, vad_mode: vadMode }
       : undefined;
   const planReady = !selection || !!selectedPlan;
+  const hasEditableResult =
+    !!run && run.providers.cloudflare.status === "SUCCEEDED";
+  const successfulProviderCount = run
+    ? keys.filter((key) => run.providers[key].status === "SUCCEEDED").length
+    : 0;
 
   useEffect(() => {
     let alive = true;
@@ -747,11 +752,27 @@ function LiveTranscriptionPanel({
               </span>
             </div>
           )}
-          {allSucceeded && onOpenReview && (
+          {run.status === "PARTIAL" && hasEditableResult && (
+            <p role="status">
+              일부 제공자만 완료되었습니다. 편집기는 Cloudflare Whisper의 저장 결과를
+              기준으로 엽니다.
+            </p>
+          )}
+          {!inProgress && successfulProviderCount >= 2 && (
+            <ComparisonPanel
+              key={run.id}
+              context={{
+                project_id: job.project_id,
+                job_id: job.id,
+                run_id: run.id,
+              }}
+            />
+          )}
+          {hasEditableResult && onOpenReview && (
             <button className="button primary" onClick={() => onOpenReview({
               project_id: job.project_id, job_id: job.id, run_id: run.id,
             })}>
-              통합 전사 검토
+              성공 결과 편집
             </button>
           )}
           {writable && inProgress && (

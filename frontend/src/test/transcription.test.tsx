@@ -12,6 +12,7 @@ vi.mock("../services/api", () => ({
     runStatus: vi.fn(),
     createRun: vi.fn(),
     runResult: vi.fn(),
+    compareRun: vi.fn(),
     cancelRun: vi.fn(),
     createCloudflareRun: vi.fn(),
     createMultiRun: vi.fn(),
@@ -230,6 +231,129 @@ describe("모의 전사 실행과 결과", () => {
     ).toHaveAttribute("value", "50");
     expect(screen.getByText("50% · ASR 조각 3 / 6")).toBeInTheDocument();
   });
+  it("부분 성공이면 Cloudflare 결과를 편집하고 성공한 제공자 결과를 비교한다", async () => {
+    vi.stubEnv("VITE_AUTH_MODE", "firebase");
+    const partialRun: TranscriptionRun = {
+      ...run,
+      mode: "live",
+      scenario: null,
+      status: "PARTIAL",
+      providers: {
+        cloudflare: { ...state, status: "SUCCEEDED" },
+        google: { ...state, status: "SUCCEEDED" },
+        openrouter: {
+          ...state,
+          status: "FAILED",
+          result_run_id: null,
+          result_sha256: null,
+          error_code: "REQUEST_REJECTED",
+        },
+      },
+    };
+    vi.mocked(api.runs).mockResolvedValue({ items: [partialRun] });
+    const onOpenReview = vi.fn();
+    render(
+      <TranscriptionPanel
+        job={job}
+        writable
+        cloudflareEnabled
+        onOpenReview={onOpenReview}
+      />,
+    );
+
+    expect(await screen.findByText("일부 제공자만 완료되었습니다. 편집기는 Cloudflare Whisper의 저장 결과를 기준으로 엽니다.")).toBeInTheDocument();
+    expect(screen.getByText("OpenRouter Qwen · 실패")).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("button", { name: "성공 결과 편집" }));
+    expect(onOpenReview).toHaveBeenCalledWith({
+      project_id: "p1",
+      job_id: "j1",
+      run_id: "run1",
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "결과 비교" }));
+    await waitFor(() =>
+      expect(api.compareRun).toHaveBeenCalledWith(
+        { project_id: "p1", job_id: "j1", run_id: "run1" },
+        [],
+      ),
+    );
+    expect(api.createMultiRun).not.toHaveBeenCalled();
+  });
+  it.each([
+    {
+      label: "완료",
+      status: "SUCCEEDED",
+      providers: {
+        cloudflare: "SUCCEEDED",
+        google: "SUCCEEDED",
+        openrouter: "SUCCEEDED",
+      },
+      editable: true,
+    },
+    {
+      label: "실패",
+      status: "FAILED",
+      providers: {
+        cloudflare: "FAILED",
+        google: "FAILED",
+        openrouter: "FAILED",
+      },
+      editable: false,
+    },
+    {
+      label: "미확정",
+      status: "PARTIAL",
+      providers: {
+        cloudflare: "UNKNOWN",
+        google: "SUCCEEDED",
+        openrouter: "FAILED",
+      },
+      editable: false,
+    },
+  ] as const)(
+    "$status 상태의 제공자 결과에 맞게 편집 진입을 제한한다",
+    async ({ label, status, providers, editable }) => {
+      vi.stubEnv("VITE_AUTH_MODE", "firebase");
+      const stateFor = (providerStatus: RunProviderState["status"]) => ({
+        ...state,
+        status: providerStatus,
+        result_run_id: providerStatus === "SUCCEEDED" ? "run1" : null,
+        result_sha256: providerStatus === "SUCCEEDED" ? "hash" : null,
+        error_code: providerStatus === "FAILED" ? "REQUEST_REJECTED" : null,
+      });
+      const statusRun: TranscriptionRun = {
+        ...run,
+        mode: "live",
+        scenario: null,
+        status,
+        providers: {
+          cloudflare: stateFor(providers.cloudflare),
+          google: stateFor(providers.google),
+          openrouter: stateFor(providers.openrouter),
+        },
+      };
+      vi.mocked(api.runs).mockResolvedValue({ items: [statusRun] });
+      render(
+        <TranscriptionPanel
+          job={job}
+          writable
+          cloudflareEnabled
+          onOpenReview={vi.fn()}
+        />,
+      );
+
+      expect(await screen.findByText(`Cloudflare Whisper · ${label}`)).toBeInTheDocument();
+      if (editable) {
+        expect(
+          screen.getByRole("button", { name: "성공 결과 편집" }),
+        ).toBeInTheDocument();
+      } else {
+        expect(
+          screen.queryByRole("button", { name: "성공 결과 편집" }),
+        ).not.toBeInTheDocument();
+      }
+    },
+  );
   it("열기 전에는 조회하지 않고 모의 결과임을 명시한다", async () => {
     render(<TranscriptionPanel job={job} writable />);
     expect(api.runs).not.toHaveBeenCalled();

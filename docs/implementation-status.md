@@ -1,5 +1,7 @@
 # 개발 상태
 
+2026-12-10 Firebase 실제 전사 부분 성공 UX: Cloudflare 결과가 성공한 실행은 PARTIAL이어도 `성공 결과 편집`을 제공하고, 편집 기준이 Cloudflare 저장 결과임을 표시합니다. 종료된 실행에서 성공 제공자가 2개 이상이면 기존 비교 패널을 연결해 연구자 참고 자료로만 표시합니다. 기존 결과·권한 검증·저장 구조를 유지하며 실제 ASR과 운영 배포는 수행하지 않았습니다.
+
 Google STT V2 응답 검증 보완: HTTP 상태를 JSON 파싱·응답 구조·전사문·단어 시각 검증 오류까지 보존하고, `languageCode`를 result 단위에서 읽습니다. 생략되거나 null인 반복 필드는 빈 값으로 처리하며 잘못된 필수 구조는 제한된 `failure_stage`로 구분합니다. 제공자 실패 로그는 provider, run_id, chunk_index, error_code, http_status, failure_stage만 기록합니다. 모의 제공자/작업자 회귀 테스트 42개 통과. 실제 ASR·클라우드 변경·커밋·배포는 수행하지 않았습니다.
 
 2026-12-09 3-ASR 요청 호환성·오류 진단: Google V2의 global/ko-KR/long 요청에서 지원되지 않는 diarization 설정을 제거하고, OpenRouter Qwen 요청에서 미확인 word timestamp 옵션을 제거했습니다. `verbose_json`과 ZDR/data-collection 제한은 유지합니다. 제공자 HTTP 실패는 상태 코드만 보존하고, 실행 ID·제공자·조각·오류 코드·HTTP 상태만 포함하는 JSON 로그를 추가했습니다. 모의 제공자/작업자 테스트 24개 통과. 실제 ASR·운영 설정 변경·배포는 수행하지 않았습니다.
