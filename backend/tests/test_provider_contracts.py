@@ -84,14 +84,91 @@ def test_google_v2_synchronous_recognize_with_inline_wav():
         assert payload["config"]["languageCodes"] == ["ko-KR"]
         assert payload["config"]["model"] == "long"
         assert "diarizationConfig" not in payload["config"]["features"]
-        return httpx.Response(200, json={"results": [{"alternatives": [{
+        return httpx.Response(200, json={"results": [{"languageCode": "ko-KR", "alternatives": [{
             "transcript": TEXT, "confidence": .9,
             "words": [{"word": "어", "startOffset": "0.1s", "endOffset": "0.4s", "speakerLabel": "2"}],
-        }]}], "languageCode": "ko-KR"})
+        }]}], "metadata": {"requestId": "mock-request"}})
     _, result = GoogleRecognizeAdapter(guarded(handler), "test-project", "global", "test-only-token").transcribe(b"abc")
     assert result.text == TEXT and result.language == "ko-KR"
     assert result.segments[0].start_ms == 100 and result.segments[0].end_ms == 400
     assert result.segments[0].speaker_id == "2"
+
+
+@pytest.mark.parametrize("body,expected_segments", [
+    ({}, 0),
+    ({"results": None}, 0),
+    ({"results": []}, 0),
+    ({"results": [{}]}, 0),
+    ({"results": [{"alternatives": None}]}, 0),
+    ({"results": [{"alternatives": []}]}, 0),
+    ({"results": [{"alternatives": [{"transcript": ""}]}]}, 1),
+])
+def test_google_recognize_empty_results_succeed(body, expected_segments):
+    adapter = GoogleRecognizeAdapter(
+        guarded(lambda _: httpx.Response(200, json=body)),
+        "test-project", "global", "test-only-token",
+    )
+    _, result = adapter.transcribe(b"mock-audio")
+    assert result.text == ""
+    assert len(result.segments) == expected_segments
+
+
+def test_google_recognize_optional_fields_can_be_omitted():
+    body = {"results": [{"alternatives": [{"transcript": TEXT}]}]}
+    adapter = GoogleRecognizeAdapter(
+        guarded(lambda _: httpx.Response(200, json=body)),
+        "test-project", "global", "test-only-token",
+    )
+    _, result = adapter.transcribe(b"mock-audio")
+    assert result.text == TEXT
+    assert result.language is None
+    assert result.segments[0].start_ms is None
+    assert result.segments[0].end_ms is None
+
+
+def test_google_recognize_invalid_json_preserves_status_and_stage():
+    adapter = GoogleRecognizeAdapter(
+        guarded(lambda _: httpx.Response(200, content=b"{not-json")),
+        "test-project", "global", "test-only-token",
+    )
+    with pytest.raises(ProviderFailure) as captured:
+        adapter.transcribe(b"mock-audio")
+    assert captured.value.code == "INVALID_RESPONSE"
+    assert captured.value.http_status == 200
+    assert captured.value.failure_stage == "response_json"
+
+
+def test_google_recognize_non_object_json_is_staged():
+    adapter = GoogleRecognizeAdapter(
+        guarded(lambda _: httpx.Response(200, json=[])),
+        "test-project", "global", "test-only-token",
+    )
+    with pytest.raises(ProviderFailure) as captured:
+        adapter.transcribe(b"mock-audio")
+    assert captured.value.http_status == 200
+    assert captured.value.failure_stage == "response_json"
+
+
+@pytest.mark.parametrize("body,stage", [
+    ({"results": {}}, "recognition_shape"),
+    ({"results": [None]}, "recognition_shape"),
+    ({"results": [{"languageCode": 7, "alternatives": []}]}, "recognition_shape"),
+    ({"results": [{"alternatives": [{"transcript": None}]}]}, "transcript_field"),
+    ({"results": [{"alternatives": [{}]}]}, "transcript_field"),
+    ({"results": [{"alternatives": [{"transcript": TEXT, "words": "bad"}]}]}, "word_timing"),
+    ({"results": [{"alternatives": [{"transcript": TEXT, "words": [None]}]}]}, "word_timing"),
+    ({"results": [{"alternatives": [{"transcript": TEXT, "words": [{"startOffset": "bad"}]}]}]}, "word_timing"),
+])
+def test_google_recognize_invalid_fields_are_staged(body, stage):
+    adapter = GoogleRecognizeAdapter(
+        guarded(lambda _: httpx.Response(200, json=body)),
+        "test-project", "global", "test-only-token",
+    )
+    with pytest.raises(ProviderFailure) as captured:
+        adapter.transcribe(b"mock-audio")
+    assert captured.value.code == "INVALID_RESPONSE"
+    assert captured.value.http_status == 200
+    assert captured.value.failure_stage == stage
 
 
 @pytest.mark.parametrize("status,code,uncertain", [

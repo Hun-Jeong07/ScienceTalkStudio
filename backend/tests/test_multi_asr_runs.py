@@ -173,7 +173,7 @@ def test_provider_failure_emits_safe_structured_log(setup, monkeypatch, capsys):
 
     def record(provider, audio):
         if provider == "google":
-            raise ProviderFailure("REQUEST_REJECTED", http_status=400)
+            raise ProviderFailure("REQUEST_REJECTED", http_status=400, failure_stage="transcript_field")
         return fake(provider, audio)
 
     monkeypatch.setattr(app.state.transcription.multi, "call", record)
@@ -186,16 +186,14 @@ def test_provider_failure_emits_safe_structured_log(setup, monkeypatch, capsys):
     app.state.transcription.process_one(next(app.state.jobs.storage.root.glob("*/runs/*/queue.json")))
 
     records = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
-    event = next(record for record in records if record["event"] == "asr_provider_failure")
-    assert event == {
-        "severity": "WARNING",
-        "event": "asr_provider_failure",
+    assert records == [{
         "provider": "google",
         "run_id": run["id"],
         "chunk_index": 0,
         "error_code": "REQUEST_REJECTED",
         "http_status": 400,
-    }
+        "failure_stage": "transcript_field",
+    }]
 
 
 def test_google_adc_credentials_are_initialized_and_refreshed_once_concurrently(setup, monkeypatch):

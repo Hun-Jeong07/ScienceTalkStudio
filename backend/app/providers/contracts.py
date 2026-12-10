@@ -13,6 +13,7 @@ from pydantic import BaseModel
 from app.schemas.models import CanonicalSegment
 
 PROVIDERS = {"cloudflare": "Cloudflare Whisper", "google": "Google STT V2", "openrouter": "OpenRouter Qwen"}
+FailureStage = Literal["response_json", "recognition_shape", "transcript_field", "word_timing"]
 
 
 class ProviderTranscript(BaseModel):
@@ -31,6 +32,16 @@ class ProviderFailure(Exception):
     code: str
     uncertain: bool = False
     http_status: int | None = None
+    failure_stage: FailureStage | None = None
+
+
+def invalid_response(stage: FailureStage, http_status: int | None = None):
+    return ProviderFailure(
+        "INVALID_RESPONSE",
+        uncertain=True,
+        http_status=http_status,
+        failure_stage=stage,
+    )
 
 
 class GuardedHTTP:
@@ -41,10 +52,15 @@ class GuardedHTTP:
         self.allow_external = allow_external
 
     def json(self, method, url, **kwargs):
+        return self.json_with_status(method, url, **kwargs)[0]
+
+    def json_with_status(self, method, url, **kwargs):
         if not self.allow_external:
             raise ProviderFailure("EXTERNAL_CALLS_DISABLED")
+        response_status = None
         try:
             with self.client.stream(method, url, timeout=60, follow_redirects=False, **kwargs) as response:
+                response_status = response.status_code
                 if not 200 <= response.status_code < 300:
                     code = "RATE_LIMIT" if response.status_code == 429 else "AUTH" if response.status_code in {401, 403} else "UPSTREAM" if response.status_code >= 500 else "REQUEST_REJECTED"
                     raise ProviderFailure(
@@ -56,21 +72,29 @@ class GuardedHTTP:
                 for chunk in response.iter_bytes(chunk_size=65536):
                     body.extend(chunk)
                     if len(body) > 2 * 1024 * 1024:
-                        raise ProviderFailure("RESPONSE_TOO_LARGE", uncertain=True)
+                        raise ProviderFailure(
+                            "RESPONSE_TOO_LARGE",
+                            uncertain=True,
+                            http_status=response.status_code,
+                            failure_stage="response_json",
+                        )
                 import json
                 def invalid_constant(value):
                     raise ValueError("Non-finite JSON number")
-                result = json.loads(body, parse_constant=invalid_constant)
+                try:
+                    result = json.loads(body, parse_constant=invalid_constant)
+                except (ValueError, TypeError):
+                    raise invalid_response("response_json", response.status_code) from None
                 if not isinstance(result, dict):
-                    raise ValueError()
-                return result
+                    raise invalid_response("response_json", response.status_code)
+                return result, response.status_code
         except ProviderFailure:
             raise
         except (httpx.TimeoutException, httpx.TransportError):
             # 서버가 접수했는지 알 수 없으므로 자동 재호출 근거로 쓰지 않는다.
             raise ProviderFailure("RESULT_UNCONFIRMED", uncertain=True) from None
         except (ValueError, TypeError):
-            raise ProviderFailure("INVALID_RESPONSE", uncertain=True) from None
+            raise invalid_response("response_json", response_status) from None
 
 
 def audio_base64(audio: bytes):
@@ -90,9 +114,9 @@ def milliseconds(value):
         return None
 
 
-def segment(index, text, start=None, end=None, confidence=None, speaker_id=None):
+def segment(index, text, start=None, end=None, confidence=None, speaker_id=None, *, http_status=None):
     if not isinstance(text, str):
-        raise ProviderFailure("INVALID_RESPONSE", uncertain=True)
+        raise invalid_response("transcript_field", http_status)
     start_ms, end_ms = milliseconds(start), milliseconds(end)
     if start_ms is None or end_ms is None or end_ms < start_ms:
         start_ms = end_ms = None
@@ -112,47 +136,99 @@ def speaker_label(words):
     return Counter(labels).most_common(1)[0][0] if labels else None
 
 
+def google_offset(word, field, http_status):
+    value = word.get(field)
+    if value is None:
+        return None
+    if not isinstance(value, str) or not re.fullmatch(r"(?:0|[1-9]\d*)(?:\.\d{1,9})?s", value):
+        raise invalid_response("word_timing", http_status)
+    if milliseconds(value) is None:
+        raise invalid_response("word_timing", http_status)
+    return value
+
+
+def google_recognize_transcript(model, raw, http_status=None):
+    if not isinstance(raw, dict):
+        raise invalid_response("recognition_shape", http_status)
+    # ProtoJSON may omit empty repeated fields or represent an unset field as null.
+    results = raw.get("results", [])
+    if results is None:
+        results = []
+    if not isinstance(results, list):
+        raise invalid_response("recognition_shape", http_status)
+
+    parts, texts = [], []
+    language = None
+    for i, result in enumerate(results):
+        if not isinstance(result, dict):
+            raise invalid_response("recognition_shape", http_status)
+        result_language = result.get("languageCode")
+        if result_language is not None and not isinstance(result_language, str):
+            raise invalid_response("recognition_shape", http_status)
+        if language is None and result_language:
+            language = result_language
+        alternatives = result.get("alternatives", [])
+        if alternatives is None:
+            alternatives = []
+        if not isinstance(alternatives, list):
+            raise invalid_response("recognition_shape", http_status)
+        if not alternatives:
+            continue
+        alternative = alternatives[0]
+        if not isinstance(alternative, dict):
+            raise invalid_response("recognition_shape", http_status)
+        text = alternative.get("transcript")
+        if not isinstance(text, str):
+            raise invalid_response("transcript_field", http_status)
+        words = alternative.get("words", [])
+        if words is None:
+            words = []
+        if not isinstance(words, list) or any(not isinstance(word, dict) for word in words):
+            raise invalid_response("word_timing", http_status)
+        word_offsets = [
+            (
+                google_offset(word, "startOffset", http_status),
+                google_offset(word, "endOffset", http_status),
+            )
+            for word in words
+        ]
+        if any(start is not None and end is not None and milliseconds(end) < milliseconds(start)
+               for start, end in word_offsets):
+            raise invalid_response("word_timing", http_status)
+        parts.append(segment(
+            i,
+            text,
+            word_offsets[0][0] if word_offsets else None,
+            word_offsets[-1][1] if word_offsets else None,
+            alternative.get("confidence"),
+            speaker_label(words),
+            http_status=http_status,
+        ))
+        texts.append(text)
+    # Recognize has no aggregate transcript field; preserve result order and text.
+    return ProviderTranscript(provider="google", model=model, language=language,
+                              text="".join(texts), segments=parts)
+
+
 def normalize(provider, model, raw):
     if provider not in PROVIDERS:
         raise ProviderFailure("UNKNOWN_PROVIDER")
     try:
-        if provider == "google" and isinstance(raw.get("results"), list):
-            parts, texts = [], []
-            for i, result in enumerate(raw["results"]):
-                alternatives = result.get("alternatives", [])
-                if not alternatives:
-                    continue
-                alternative = alternatives[0]
-                text = alternative["transcript"]
-                words = alternative.get("words", [])
-                parts.append(segment(i, text, words[0].get("startOffset") if words else None,
-                                     words[-1].get("endOffset") if words else None, alternative.get("confidence"),
-                                     speaker_label(words)))
-                texts.append(text)
-            return ProviderTranscript(provider=provider, model=model, language=raw.get("languageCode"),
-                                      text="".join(texts), segments=parts)
         if provider == "google":
+            if not isinstance(raw, dict):
+                raise invalid_response("recognition_shape")
+            if "results" not in raw or raw.get("results") is None or isinstance(raw.get("results"), list):
+                return google_recognize_transcript(model, raw)
             files = raw.get("results", {})
             if not isinstance(files, dict) or len(files) != 1:
-                raise ValueError()
+                raise invalid_response("recognition_shape")
             file_result = next(iter(files.values()))
+            if not isinstance(file_result, dict):
+                raise invalid_response("recognition_shape")
             if file_result.get("error"):
                 raise ProviderFailure("FILE_RECOGNITION_FAILED")
             results = file_result["inlineResult"]["transcript"]["results"]
-            parts, texts = [], []
-            for i, result in enumerate(results):
-                alternatives = result.get("alternatives", [])
-                if not alternatives:
-                    continue
-                alternative = alternatives[0]
-                text = alternative["transcript"]
-                words = alternative.get("words", [])
-                parts.append(segment(i, text, words[0].get("startOffset") if words else None,
-                                     words[-1].get("endOffset") if words else None, alternative.get("confidence"),
-                                     speaker_label(words)))
-                texts.append(text)
-            # 원문을 교정하거나 정규화하지 않는다. 별도 full text가 없는 API이므로 단순 연결.
-            return ProviderTranscript(provider=provider, model=model, text="".join(texts), segments=parts)
+            return google_recognize_transcript(model, {"results": results})
         data = raw["result"] if provider == "cloudflare" else raw
         if provider == "cloudflare" and raw.get("success") is False:
             raise ProviderFailure("UPSTREAM_REJECTED")
@@ -166,6 +242,8 @@ def normalize(provider, model, raw):
     except ProviderFailure:
         raise
     except (KeyError, TypeError, ValueError, AttributeError):
+        if provider == "google":
+            raise invalid_response("recognition_shape") from None
         raise ProviderFailure("INVALID_RESPONSE", uncertain=True) from None
 
 
@@ -218,7 +296,7 @@ class GoogleRecognizeAdapter:
 
     def transcribe(self, audio: bytes):
         # global/ko-KR long does not support diarization.
-        raw = self.http.json(
+        raw, http_status = self.http.json_with_status(
             "POST", self.url,
             headers={"Authorization": f"Bearer {self.token}"},
             json={
@@ -234,7 +312,7 @@ class GoogleRecognizeAdapter:
                 "content": audio_base64(audio),
             },
         )
-        return raw, normalize("google", self.model, raw)
+        return raw, google_recognize_transcript(self.model, raw, http_status)
 
 
 class GoogleBatchAdapter:
