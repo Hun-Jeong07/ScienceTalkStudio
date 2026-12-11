@@ -9,10 +9,14 @@ from pathlib import Path
 from uuid import UUID
 
 from fastapi import HTTPException
-from google.api_core.exceptions import NotFound, PreconditionFailed
+from google.api_core.exceptions import GoogleAPICallError, NotFound, PreconditionFailed
 from google.cloud import storage
 
-from app.services.audio_storage import file_lock
+from app.services.audio_storage import (
+    OriginalAudioStreamFailure,
+    file_lock,
+    log_original_audio_failure,
+)
 
 
 class GCSAudioStorage:
@@ -148,16 +152,90 @@ class GCSAudioStorage:
                 blob.download_to_filename(str(folder / name))
         return folder
 
-    def stream_original(self, job, start=0, end=None, chunk_size=1024 * 1024):
+    def stream_original(self, job, start=0, end=None, chunk_size=1024 * 1024, response_status=200):
         blob = self.original_blob(job)
         stop = job["size_bytes"] if end is None else min(end + 1, job["size_bytes"])
-        with blob.open("rb", chunk_size=chunk_size) as source:
+        remaining = stop - start
+        source = None
+        try:
+            source = blob.open("rb", chunk_size=chunk_size)
             source.seek(start)
-            remaining = stop - start
-            while remaining > 0:
-                data = source.read(min(chunk_size, remaining))
-                if not data:
-                    break
-                remaining -= len(data)
-                yield data
+        except Exception as error:
+            if source is not None:
+                try:
+                    source.close()
+                except Exception as close_error:
+                    log_original_audio_failure(
+                        "stream_close", type(close_error).__name__, 500, False
+                    )
+            status = 503 if isinstance(error, GoogleAPICallError) else 500
+            raise OriginalAudioStreamFailure(
+                "stream_open", type(error).__name__, status
+            ) from None
+
+        try:
+            first = source.read(min(chunk_size, remaining))
+        except Exception as error:
+            try:
+                source.close()
+            except Exception as close_error:
+                log_original_audio_failure(
+                    "stream_close", type(close_error).__name__, 500, False
+                )
+            status = 503 if isinstance(error, GoogleAPICallError) else 500
+            raise OriginalAudioStreamFailure(
+                "stream_read", type(error).__name__, status
+            ) from None
+        if not first and remaining:
+            try:
+                source.close()
+            except Exception as error:
+                log_original_audio_failure(
+                    "stream_close", type(error).__name__, 500, False
+                )
+            raise OriginalAudioStreamFailure("stream_read", "UnexpectedEOF", 500)
+
+        def chunks():
+            left = remaining - len(first)
+            failed = False
+            try:
+                if first:
+                    yield first
+                while left > 0:
+                    try:
+                        data = source.read(min(chunk_size, left))
+                    except Exception as error:
+                        log_original_audio_failure(
+                            "stream_read", type(error).__name__, response_status, True
+                        )
+                        failed = True
+                        raise OriginalAudioStreamFailure(
+                            "stream_read", type(error).__name__, response_status
+                        ) from None
+                    if not data:
+                        log_original_audio_failure(
+                            "stream_read", "UnexpectedEOF", response_status, True
+                        )
+                        failed = True
+                        raise OriginalAudioStreamFailure(
+                            "stream_read", "UnexpectedEOF", response_status
+                        )
+                    left -= len(data)
+                    yield data
+            except OriginalAudioStreamFailure:
+                failed = True
+                raise
+            finally:
+                try:
+                    source.close()
+                except Exception as error:
+                    log_original_audio_failure(
+                        "stream_close", type(error).__name__, response_status, True
+                    )
+                    if not failed:
+                        raise OriginalAudioStreamFailure(
+                            "stream_close", type(error).__name__, response_status
+                        ) from None
+
+        return chunks()
 

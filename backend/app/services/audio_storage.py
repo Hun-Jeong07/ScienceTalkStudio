@@ -1,5 +1,6 @@
 import hashlib
 import json
+import logging
 import math
 import os
 import shutil
@@ -11,6 +12,25 @@ from uuid import UUID, uuid4
 from fastapi import HTTPException
 
 CHUNK_BYTES = 4 * 1024 * 1024
+logger = logging.getLogger(__name__)
+
+
+class OriginalAudioStreamFailure(RuntimeError):
+    def __init__(self, stage, exception_type, http_status):
+        super().__init__("원본 음성 스트림을 읽지 못했습니다.")
+        self.stage = stage
+        self.exception_type = exception_type
+        self.http_status = http_status
+
+
+def log_original_audio_failure(stage, exception_type, http_status, response_started):
+    logger.error(
+        "original_audio_failure stage=%s exception_type=%s http_status=%s response_started=%s",
+        stage,
+        exception_type,
+        http_status,
+        str(response_started).lower(),
+    )
 
 
 @contextmanager

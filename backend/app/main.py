@@ -43,6 +43,20 @@ from app.api.internal_tasks import router as internal_tasks_router
 from starlette.concurrency import run_in_threadpool
 
 
+class CORSFastAPI(FastAPI):
+    def build_middleware_stack(self):
+        app = super().build_middleware_stack()
+        settings = self.state.settings
+        return CORSMiddleware(
+            app,
+            allow_origins=settings.allowed_origins,
+            allow_credentials=False,
+            allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+            allow_headers=["Authorization", "Content-Type"],
+            expose_headers=["Retry-After"],
+        )
+
+
 def create_app(settings: Settings | None = None, repository=None, identity=None, storage=None, dispatcher=None, task_auth=None) -> FastAPI:
     settings = settings or Settings()
     samples = LocalRepository(settings.local_data_dir)
@@ -77,8 +91,8 @@ def create_app(settings: Settings | None = None, repository=None, identity=None,
             transcription.stop()
             jobs.stop()
 
-    api = FastAPI(title="ScienceTalk Studio", version="0.41.0", description="인증·전사·편집·음성 재생 API", lifespan=lifespan,
-                  responses={422:{'description':'입력 형식 오류 · 제출 값과 내부 오류는 반환하지 않음','model':ErrorDetail}})
+    api = CORSFastAPI(title="ScienceTalk Studio", version="0.41.0", description="인증·전사·편집·음성 재생 API", lifespan=lifespan,
+                      responses={422:{'description':'입력 형식 오류 · 제출 값과 내부 오류는 반환하지 않음','model':ErrorDetail}})
     api.state.settings = settings
     api.state.repo = repo
     api.state.identity = identity
@@ -145,11 +159,6 @@ def create_app(settings: Settings | None = None, repository=None, identity=None,
         response.headers["Cache-Control"] = "no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
         return response
-
-    # Keep pre-authentication 429 responses readable by the allowed frontend.
-    api.add_middleware(CORSMiddleware, allow_origins=settings.allowed_origins,
-                       allow_credentials=False, allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
-                       allow_headers=["Authorization", "Content-Type"], expose_headers=["Retry-After"])
 
     @api.get("/health")
     def health():
