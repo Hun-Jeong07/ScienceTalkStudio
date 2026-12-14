@@ -95,7 +95,8 @@ def test_waveform_failure_is_bounded_and_original_still_available(setup, monkeyp
     finally:
         if failure == 'busy': module._generation.release()
     assert not list(app.state.jobs.storage.root.rglob('*.waveform.pcm'))
-    assert client.get(f"{path}/{job['id']}/audio",headers=OWNER).status_code == 200
+    expected_audio_status = 409 if failure == 'hash' else 200
+    assert client.get(f"{path}/{job['id']}/audio",headers=OWNER).status_code == expected_audio_status
 
 
 def test_waveform_not_ready_and_invalid_cache_rebuilt(setup):

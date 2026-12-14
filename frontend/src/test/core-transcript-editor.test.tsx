@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import CoreTranscriptEditor from "../components/CoreTranscriptEditor";
 import { api } from "../services/api";
@@ -51,7 +51,10 @@ function Harness() {
 }
 
 beforeEach(() => {
+  vi.restoreAllMocks();
   vi.resetAllMocks();
+  vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+  vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => {});
   vi.mocked(api.saveRunSegment).mockImplementation(async (_run, id, draft) => ({
     ...original.segments.find((segment) => segment.id === id)!, ...draft, revision: draft.revision + 1,
   }));
@@ -62,6 +65,51 @@ it("shows consensus labels and selects one provider candidate", () => {
   expect(screen.getByText("2개 모델 일치")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: /Google STT V2/ }));
   expect(screen.getByLabelText("최종 발화문")).toHaveValue("나는 과학을 잘해. 응 그래.");
+});
+
+it("plays utterances through the authenticated same-origin Range URL", async () => {
+  const audioUrl = "/__private_audio/p/j";
+  vi.mocked(api.originalAudio).mockResolvedValue(audioUrl);
+  const play = vi
+    .spyOn(HTMLMediaElement.prototype, "play")
+    .mockResolvedValue();
+  render(<Harness />);
+  fireEvent.click(
+    within(screen.getByRole("list", { name: "통합 전사 발화" })).getByRole(
+      "button",
+      { name: /나는 과학을 잘해 응 그래/ },
+    ),
+  );
+  await waitFor(() =>
+    expect(document.querySelector("audio")?.getAttribute("src")).toBe(audioUrl),
+  );
+  expect(api.originalAudio).toHaveBeenCalledWith(
+    context,
+    expect.any(AbortSignal),
+  );
+  expect(play).toHaveBeenCalled();
+});
+
+it("stops media and releases its source when the editor unmounts", async () => {
+  vi.mocked(api.originalAudio).mockResolvedValue("/__private_audio/p/j");
+  vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue();
+  const pause = vi.mocked(HTMLMediaElement.prototype.pause);
+  const load = vi.mocked(HTMLMediaElement.prototype.load);
+  const view = render(<Harness />);
+  fireEvent.click(
+    within(screen.getByRole("list", { name: "통합 전사 발화" })).getByRole(
+      "button",
+      { name: /나는 과학을 잘해 응 그래/ },
+    ),
+  );
+  const element = document.querySelector("audio")!;
+  await waitFor(() => expect(element.getAttribute("src")).toBe("/__private_audio/p/j"));
+
+  view.unmount();
+
+  expect(pause).toHaveBeenCalled();
+  expect(load).toHaveBeenCalled();
+  expect(element.getAttribute("src")).toBeNull();
 });
 
 it("renames every utterance with the same speaker label", async () => {

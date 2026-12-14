@@ -17,7 +17,6 @@ import {
   type PlaybackCursor,
 } from "../services/transcript-timeline";
 import {
-  readOriginalAudio,
   segmentRange,
   validateAudioInfo,
 } from "../services/original-audio";
@@ -180,7 +179,6 @@ export default forwardRef<
       element?.pause();
       element?.removeAttribute("src");
       element?.load();
-      if (url.current) URL.revokeObjectURL(url.current);
       url.current = null;
     };
   }, []);
@@ -286,18 +284,11 @@ export default forwardRef<
     setBusy(true);
     setMessage("원본 음성 불러오는 중…");
     const promise = (async () => {
-      const response = await api.originalAudio(context, transfer.signal);
-      const blob = await readOriginalAudio(
-        response,
-        info,
-        sourceHash,
-        transfer.signal,
-      );
+      const audioUrl = await api.originalAudio(context, transfer.signal);
       if (!alive.current || transfer.signal.aborted) return;
-      const blobUrl = URL.createObjectURL(blob);
-      url.current = blobUrl;
+      url.current = audioUrl;
       if (audio.current) {
-        audio.current.src = blobUrl;
+        audio.current.src = audioUrl;
         audio.current.load();
       }
     })();
@@ -353,7 +344,6 @@ export default forwardRef<
     audio.current?.pause();
     publishPlayback();
     setReady(false);
-    if (url.current) URL.revokeObjectURL(url.current);
     url.current = null;
     audio.current?.removeAttribute("src");
     setMessage("원본 음성 재생 대기");

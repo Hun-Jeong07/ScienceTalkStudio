@@ -68,8 +68,7 @@ let current = 0,
   ready = 0;
 let play: ReturnType<typeof vi.spyOn>;
 let restorePointer: (() => void) | undefined;
-const response = () =>
-  new Response(bytes, { headers: { "Content-Type": "audio/wav" } });
+const response = () => "/__private_audio/p1/j1";
 function open(writable = true, data = transcript) {
   return render(
     <TranscriptEditor
@@ -583,7 +582,7 @@ describe("원본과 구간 재생", () => {
   });
   it("로딩 중 경계를 잡았다 취소하면 이전 A/B가 보존되고 완료 후 재생하지 않는다", async () => {
     restorePointer = pointerFixture();
-    let resolve!: (response: Response) => void;
+    let resolve!: (response: string) => void;
     vi.mocked(api.originalAudio).mockImplementationOnce(
       () =>
         new Promise((done) => {
@@ -738,7 +737,7 @@ describe("원본과 구간 재생", () => {
     expect(current).toBe(0);
   });
   it("로딩 중 A/B를 지우면 완료 후에도 이전 범위를 재생하지 않는다", async () => {
-    let resolve!: (value: Response) => void;
+    let resolve!: (value: string) => void;
     vi.mocked(api.originalAudio).mockImplementationOnce(
       () =>
         new Promise((done) => {
@@ -972,6 +971,8 @@ describe("원본과 구간 재생", () => {
     await clickRow("첫째 발화");
     expect(current).toBe(1);
     expect(paused).toBe(false);
+    expect(element().getAttribute("src")).toBe("/__private_audio/p1/j1");
+    expect(URL.createObjectURL).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: /첫째 발화/ })).toHaveAttribute(
       "aria-current",
       "true",
@@ -988,7 +989,7 @@ describe("원본과 구간 재생", () => {
     expect(api.originalAudio).toHaveBeenCalledTimes(1);
   });
   it("음성을 받는 중 다른 발화를 누르면 마지막 선택만 재생한다", async () => {
-    let resolve!: (value: Response) => void;
+    let resolve!: (value: string) => void;
     vi.mocked(api.originalAudio).mockImplementationOnce(
       () =>
         new Promise((done) => {
@@ -1040,27 +1041,26 @@ describe("원본과 구간 재생", () => {
     expect(play).not.toHaveBeenCalled();
     await clickRow("첫째 발화");
     expect(api.originalAudio).toHaveBeenCalledTimes(2);
-    expect(element().getAttribute("src")).toBe("blob:original-test");
+    expect(element().getAttribute("src")).toBe("/__private_audio/p1/j1");
   });
-  it("잘못된 원본 해시는 재생하지 않는다", async () => {
-    vi.mocked(api.originalAudio).mockResolvedValueOnce(
-      new Response(new Uint8Array(4), {
-        headers: { "Content-Type": "audio/wav" },
-      }),
-    );
-    open();
+  it("잘못된 원본 해시 메타데이터는 인증된 재생 URL을 요청하지 않는다", async () => {
+    open(true, {
+      ...transcript,
+      source: { ...transcript.source!, source_sha256: "invalid" },
+    });
     fireEvent.click(screen.getByRole("button", { name: /첫째 발화/ }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("해시");
+    expect(await screen.findByRole("alert")).toHaveTextContent("SHA-256");
     expect(play).not.toHaveBeenCalled();
+    expect(api.originalAudio).not.toHaveBeenCalled();
     expect(URL.createObjectURL).not.toHaveBeenCalled();
   });
-  it("닫을 때 재생과 Blob을 정리하며 받는 중인 요청도 중단한다", async () => {
+  it("닫을 때 재생을 정리하고 URL 준비 중인 요청을 중단한다", async () => {
     const view = open();
     await clickRow("첫째 발화");
     view.unmount();
     expect(paused).toBe(true);
-    expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:original-test");
-    let resolve!: (value: Response) => void;
+    expect(URL.revokeObjectURL).not.toHaveBeenCalled();
+    let resolve!: (value: string) => void;
     vi.mocked(api.originalAudio).mockImplementationOnce(
       () =>
         new Promise((done) => {
@@ -1071,7 +1071,7 @@ describe("원본과 구간 재생", () => {
     fireEvent.click(screen.getByRole("button", { name: /첫째 발화/ }));
     const signal = vi.mocked(api.originalAudio).mock.calls.at(-1)![1];
     next.unmount();
-    expect(signal.aborted).toBe(true);
+    expect(signal?.aborted).toBe(true);
     await act(async () => {
       resolve(response());
     });
@@ -1087,12 +1087,12 @@ describe("원본과 구간 재생", () => {
     await clickRow("첫째 발화");
     expect(api.originalAudio).toHaveBeenCalledTimes(1);
   });
-  it("디코딩 오류 뒤 다시 요청할 수 있고 이전 Blob을 해제한다", async () => {
+  it("미디어 오류 뒤 다시 인증 URL을 요청할 수 있다", async () => {
     open();
     await clickRow("첫째 발화");
     fireEvent.error(element());
     expect(screen.getByRole("alert")).toHaveTextContent("읽을 수 없습니다");
-    expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:original-test");
+    expect(URL.revokeObjectURL).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: /둘째 발화/ }));
     await waitFor(() => expect(api.originalAudio).toHaveBeenCalledTimes(2));
   });

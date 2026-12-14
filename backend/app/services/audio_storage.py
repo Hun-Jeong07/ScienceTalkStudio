@@ -12,6 +12,8 @@ from uuid import UUID, uuid4
 from fastapi import HTTPException
 
 CHUNK_BYTES = 4 * 1024 * 1024
+AUDIO_RANGE_MAX_BYTES = CHUNK_BYTES
+STREAM_CHUNK_BYTES = 1024 * 1024
 logger = logging.getLogger(__name__)
 
 
@@ -31,6 +33,147 @@ def log_original_audio_failure(stage, exception_type, http_status, response_star
         http_status,
         str(response_started).lower(),
     )
+
+
+def parse_audio_range(value, total_size):
+    if type(total_size) is not int or total_size <= 0:
+        raise HTTPException(404, "원본 음성을 찾을 수 없습니다.")
+    if value is None:
+        if total_size > AUDIO_RANGE_MAX_BYTES:
+            raise HTTPException(
+                400,
+                "대용량 원본 음성은 Range 요청이 필요합니다.",
+                headers={"Accept-Ranges": "bytes"},
+            )
+        return 0, total_size - 1, 200
+    try:
+        unit, interval = value.strip().split("=", 1)
+        if unit.strip().lower() != "bytes" or "," in interval:
+            raise ValueError()
+        first, last = interval.strip().split("-", 1)
+        if not first:
+            if not last.isascii() or not last.isdigit():
+                raise ValueError()
+            suffix = int(last)
+            if suffix <= 0:
+                raise ValueError()
+            length = min(suffix, total_size, AUDIO_RANGE_MAX_BYTES)
+            start = total_size - length
+            end = total_size - 1
+        else:
+            if not first.isascii() or not first.isdigit():
+                raise ValueError()
+            if last and (not last.isascii() or not last.isdigit()):
+                raise ValueError()
+            start = int(first)
+            if start >= total_size:
+                raise ValueError()
+            requested_end = int(last) if last else total_size - 1
+            if requested_end < start:
+                raise ValueError()
+            end = min(
+                requested_end,
+                start + AUDIO_RANGE_MAX_BYTES - 1,
+                total_size - 1,
+            )
+        return start, end, 206
+    except (ValueError, TypeError):
+        raise HTTPException(
+            416,
+            "지원하지 않는 음성 범위입니다.",
+            headers={
+                "Accept-Ranges": "bytes",
+                "Content-Range": f"bytes */{total_size}",
+            },
+        ) from None
+
+
+def stream_audio_reader(
+    source,
+    start,
+    end,
+    chunk_size=STREAM_CHUNK_BYTES,
+    response_status=200,
+    is_retryable=None,
+):
+    remaining = end - start + 1
+    if remaining <= 0:
+        source.close()
+        raise ValueError("Invalid audio range")
+
+    def close_source(response_started, http_status):
+        try:
+            source.close()
+        except Exception as error:
+            log_original_audio_failure(
+                "stream_close", type(error).__name__, http_status, response_started
+            )
+
+    def fail(stage, error, response_started, http_status):
+        close_source(response_started, http_status)
+        status = 503 if is_retryable and is_retryable(error) else 500
+        raise OriginalAudioStreamFailure(
+            stage, type(error).__name__, status if not response_started else http_status
+        ) from None
+
+    try:
+        source.seek(start)
+    except Exception as error:
+        fail("stream_open", error, False, 500)
+    try:
+        first = source.read(min(chunk_size, remaining))
+    except Exception as error:
+        fail("stream_read", error, False, 500)
+    if not first:
+        close_source(False, 500)
+        raise OriginalAudioStreamFailure("stream_read", "UnexpectedEOF", 500)
+    if len(first) > remaining:
+        first = first[:remaining]
+
+    def chunks():
+        left = remaining - len(first)
+        failed = False
+        try:
+            yield first
+            while left > 0:
+                try:
+                    data = source.read(min(chunk_size, left))
+                except Exception as error:
+                    log_original_audio_failure(
+                        "stream_read", type(error).__name__, response_status, True
+                    )
+                    failed = True
+                    raise OriginalAudioStreamFailure(
+                        "stream_read", type(error).__name__, response_status
+                    ) from None
+                if not data:
+                    log_original_audio_failure(
+                        "stream_read", "UnexpectedEOF", response_status, True
+                    )
+                    failed = True
+                    raise OriginalAudioStreamFailure(
+                        "stream_read", "UnexpectedEOF", response_status
+                    )
+                if len(data) > left:
+                    data = data[:left]
+                left -= len(data)
+                yield data
+        except OriginalAudioStreamFailure:
+            failed = True
+            raise
+        finally:
+            try:
+                source.close()
+            except Exception as error:
+                log_original_audio_failure(
+                    "stream_close", type(error).__name__, response_status, True
+                )
+                if not failed:
+                    raise OriginalAudioStreamFailure(
+                        "stream_close", type(error).__name__, response_status
+                    ) from None
+
+    return chunks()
 
 
 @contextmanager
@@ -66,6 +209,7 @@ class AudioStorage:
 
     def __init__(self, settings):
         self.settings = settings
+        self._validated_originals = {}
         namespace = settings.auth_mode + "-" + (settings.firebase_project_id or "local")
         # 프로젝트 ID는 경로가 아니라 해시로만 사용한다.
         namespace = hashlib.sha256(namespace.encode()).hexdigest()[:20]
@@ -231,6 +375,8 @@ class AudioStorage:
 
     def clear_parts(self, job_id, original=False):
         folder = self.folder(job_id)
+        if original:
+            self._validated_originals.pop(job_id, None)
         for pattern in ("*.chunk", "*.part", "*.pending", "queue.json", "queue.tmp", "session.json", "session.tmp"):
             for path in folder.glob(pattern):
                 path.unlink(missing_ok=True)
@@ -245,6 +391,72 @@ class AudioStorage:
         if not path.is_file():
             raise HTTPException(404, "이 서버에서 원본 음성을 찾을 수 없습니다.")
         return path
+
+    def stream_original(self, job, start=0, end=None, chunk_size=STREAM_CHUNK_BYTES, response_status=200):
+        path = self.ensure_local(job)
+        total_size = job["size_bytes"]
+        end = total_size - 1 if end is None else min(end, total_size - 1)
+        source = None
+        try:
+            source = path.open("rb")
+            before = os.fstat(source.fileno())
+            fingerprint = (
+                before.st_size,
+                before.st_mtime_ns,
+                before.st_ino,
+            )
+            if before.st_size != total_size:
+                source.close()
+                raise HTTPException(409, "원본 음성의 크기가 작업 정보와 일치하지 않습니다.")
+            if self._validated_originals.get(job["id"]) != (
+                fingerprint,
+                job["sha256"],
+            ):
+                digest = hashlib.file_digest(source, "sha256").hexdigest()
+                after = os.fstat(source.fileno())
+                current = path.stat()
+                after_fingerprint = (
+                    after.st_size,
+                    after.st_mtime_ns,
+                    after.st_ino,
+                )
+                current_fingerprint = (
+                    current.st_size,
+                    current.st_mtime_ns,
+                    current.st_ino,
+                )
+                if (
+                    after_fingerprint != fingerprint
+                    or current_fingerprint != fingerprint
+                    or digest != job["sha256"]
+                ):
+                    source.close()
+                    raise HTTPException(409, "원본 음성의 크기 또는 SHA-256이 일치하지 않습니다.")
+                self._validated_originals[job["id"]] = (
+                    fingerprint,
+                    job["sha256"],
+                )
+            source.seek(0)
+        except HTTPException:
+            raise
+        except OSError as error:
+            if source is not None:
+                try:
+                    source.close()
+                except OSError as close_error:
+                    log_original_audio_failure(
+                        "stream_close", type(close_error).__name__, 500, False
+                    )
+            raise OriginalAudioStreamFailure(
+                "integrity_check", type(error).__name__, 500
+            ) from None
+        return stream_audio_reader(
+            source,
+            start,
+            end,
+            chunk_size=chunk_size,
+            response_status=response_status,
+        )
 
     def remove_original(self, job):
         self.clear_parts(job["id"], original=True)

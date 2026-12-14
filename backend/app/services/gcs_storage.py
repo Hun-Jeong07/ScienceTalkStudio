@@ -15,7 +15,7 @@ from google.cloud import storage
 from app.services.audio_storage import (
     OriginalAudioStreamFailure,
     file_lock,
-    log_original_audio_failure,
+    stream_audio_reader,
 )
 
 
@@ -154,88 +154,49 @@ class GCSAudioStorage:
 
     def stream_original(self, job, start=0, end=None, chunk_size=1024 * 1024, response_status=200):
         blob = self.original_blob(job)
-        stop = job["size_bytes"] if end is None else min(end + 1, job["size_bytes"])
-        remaining = stop - start
-        source = None
         try:
-            source = blob.open("rb", chunk_size=chunk_size)
-            source.seek(start)
+            blob.reload()
+        except NotFound:
+            raise HTTPException(404, "GCS에서 원본 음성을 찾을 수 없습니다.") from None
         except Exception as error:
-            if source is not None:
-                try:
-                    source.close()
-                except Exception as close_error:
-                    log_original_audio_failure(
-                        "stream_close", type(close_error).__name__, 500, False
-                    )
+            status = 503 if isinstance(error, GoogleAPICallError) else 500
+            raise OriginalAudioStreamFailure(
+                "gcs_metadata", type(error).__name__, status
+            ) from None
+        metadata = blob.metadata or {}
+        if not isinstance(metadata, dict):
+            raise HTTPException(409, "GCS 원본의 출처를 확인할 수 없습니다.")
+        expected_project_hash = hashlib.sha256(job["project_id"].encode()).hexdigest()
+        try:
+            object_size = int(blob.size or 0)
+        except (TypeError, ValueError):
+            raise HTTPException(409, "GCS 원본의 크기를 확인할 수 없습니다.") from None
+        if (
+            metadata.get("sha256") != job["sha256"]
+            or metadata.get("job_id") != job["id"]
+            or metadata.get("project_id_sha256") != expected_project_hash
+            or object_size != job["size_bytes"]
+        ):
+            raise HTTPException(409, "GCS 원본의 출처 또는 크기를 확인할 수 없습니다.")
+        generation = blob.generation
+        if generation is None:
+            raise OriginalAudioStreamFailure(
+                "gcs_metadata", "MissingGeneration", 503
+            )
+        pinned_blob = self.bucket.blob(self.object_name(job), generation=generation)
+        try:
+            source = pinned_blob.open("rb", chunk_size=chunk_size)
+        except Exception as error:
             status = 503 if isinstance(error, GoogleAPICallError) else 500
             raise OriginalAudioStreamFailure(
                 "stream_open", type(error).__name__, status
             ) from None
-
-        try:
-            first = source.read(min(chunk_size, remaining))
-        except Exception as error:
-            try:
-                source.close()
-            except Exception as close_error:
-                log_original_audio_failure(
-                    "stream_close", type(close_error).__name__, 500, False
-                )
-            status = 503 if isinstance(error, GoogleAPICallError) else 500
-            raise OriginalAudioStreamFailure(
-                "stream_read", type(error).__name__, status
-            ) from None
-        if not first and remaining:
-            try:
-                source.close()
-            except Exception as error:
-                log_original_audio_failure(
-                    "stream_close", type(error).__name__, 500, False
-                )
-            raise OriginalAudioStreamFailure("stream_read", "UnexpectedEOF", 500)
-
-        def chunks():
-            left = remaining - len(first)
-            failed = False
-            try:
-                if first:
-                    yield first
-                while left > 0:
-                    try:
-                        data = source.read(min(chunk_size, left))
-                    except Exception as error:
-                        log_original_audio_failure(
-                            "stream_read", type(error).__name__, response_status, True
-                        )
-                        failed = True
-                        raise OriginalAudioStreamFailure(
-                            "stream_read", type(error).__name__, response_status
-                        ) from None
-                    if not data:
-                        log_original_audio_failure(
-                            "stream_read", "UnexpectedEOF", response_status, True
-                        )
-                        failed = True
-                        raise OriginalAudioStreamFailure(
-                            "stream_read", "UnexpectedEOF", response_status
-                        )
-                    left -= len(data)
-                    yield data
-            except OriginalAudioStreamFailure:
-                failed = True
-                raise
-            finally:
-                try:
-                    source.close()
-                except Exception as error:
-                    log_original_audio_failure(
-                        "stream_close", type(error).__name__, response_status, True
-                    )
-                    if not failed:
-                        raise OriginalAudioStreamFailure(
-                            "stream_close", type(error).__name__, response_status
-                        ) from None
-
-        return chunks()
+        return stream_audio_reader(
+            source,
+            start,
+            end,
+            chunk_size=chunk_size,
+            response_status=response_status,
+            is_retryable=lambda error: isinstance(error, GoogleAPICallError),
+        )
 

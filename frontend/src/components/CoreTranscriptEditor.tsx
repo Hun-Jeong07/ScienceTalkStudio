@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../services/api";
-import { readOriginalAudio, segmentRange } from "../services/original-audio";
+import { segmentRange, validateAudioInfo } from "../services/original-audio";
 import type { ReviewContext, Segment, SegmentDraft, Transcript } from "../types";
 
 const agreementLabel: Record<Segment["agreement"], string> = {
@@ -39,7 +39,22 @@ export default function CoreTranscriptEditor({
   const [audioUrl, setAudioUrl] = useState("");
   const audioRef = useRef<HTMLAudioElement>(null);
   const audioLoad = useRef<Promise<string> | null>(null);
+  const audioLoadController = useRef<AbortController | null>(null);
   const stopAt = useRef<number | null>(null);
+
+  useEffect(() => {
+    const element = audioRef.current;
+    return () => {
+      audioLoadController.current?.abort();
+      audioLoadController.current = null;
+      audioLoad.current = null;
+      stopAt.current = null;
+      if (!element) return;
+      element.pause();
+      element.removeAttribute("src");
+      element.load();
+    };
+  }, []);
 
   useEffect(() => {
     if (!selected) {
@@ -56,32 +71,33 @@ export default function CoreTranscriptEditor({
     setSpeakerEdit(false);
   }, [selected?.id, selected?.revision]);
 
-  useEffect(() => () => {
-    if (audioUrl) URL.revokeObjectURL(audioUrl);
-  }, [audioUrl]);
-
   async function ensureAudio() {
     if (audioUrl) return audioUrl;
     if (!transcript.audio || !transcript.source)
       throw new Error("원본 음성 정보를 확인할 수 없습니다.");
+    validateAudioInfo(
+      transcript.audio,
+      transcript.source.source_sha256,
+    );
     if (!audioLoad.current) {
       const controller = new AbortController();
-      audioLoad.current = api.originalAudio(context, controller.signal)
-        .then((response) => readOriginalAudio(
-          response,
-          transcript.audio!,
-          transcript.source!.source_sha256,
-          controller.signal,
-        ))
-        .then((blob) => {
-          const url = URL.createObjectURL(blob);
+      audioLoadController.current = controller;
+      const loading = api
+        .originalAudio(context, controller.signal)
+        .then((url) => {
+          controller.signal.throwIfAborted();
           setAudioUrl(url);
           return url;
         })
         .catch((cause) => {
           audioLoad.current = null;
           throw cause;
+        })
+        .finally(() => {
+          if (audioLoadController.current === controller)
+            audioLoadController.current = null;
         });
+      audioLoad.current = loading;
     }
     return audioLoad.current;
   }

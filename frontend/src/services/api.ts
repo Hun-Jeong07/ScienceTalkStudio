@@ -36,6 +36,7 @@ import type {
   StructureResult,
 } from "../types";
 import { getToken } from "./auth-token";
+import { originalAudioUrl } from "./audio-range";
 import type {
   PipelineOptions,
   PipelinePreview,
@@ -565,11 +566,8 @@ export const api = {
       `/api/v1/projects/${encodeURIComponent(run.project_id)}/jobs/${encodeURIComponent(run.job_id)}/waveform`,
       { signal },
     ),
-  originalAudio: (run: AudioContext, signal: AbortSignal) =>
-    response(
-      `/api/v1/projects/${encodeURIComponent(run.project_id)}/jobs/${encodeURIComponent(run.job_id)}/audio`,
-      { signal },
-    ),
+  originalAudio: (run: AudioContext, signal?: AbortSignal) =>
+    originalAudioUrl(run.project_id, run.job_id, base, signal),
   runTranscript: (run: ReviewContext) => request<Transcript>(reviewPath(run)),
   saveRunSegment: (
     run: ReviewContext,

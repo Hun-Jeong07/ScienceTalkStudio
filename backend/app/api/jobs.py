@@ -2,7 +2,7 @@ import asyncio
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from google.api_core.exceptions import GoogleAPICallError
 from starlette.concurrency import run_in_threadpool
 from pydantic import Field
@@ -13,6 +13,7 @@ from app.schemas.models import RevisionInput, StrictModel, User
 from app.services.audio_storage import (
     OriginalAudioStreamFailure,
     log_original_audio_failure,
+    parse_audio_range,
 )
 from app.services.waveform import waveform
 
@@ -120,40 +121,28 @@ def audio(project_id: str, job_id: UUID, request: Request, user: User = Depends(
         service = request.app.state.jobs
         job = service.get(project_id, str(job_id), user)
         stage = "gcs_metadata" if service.storage.kind == "gcs" else "local_file"
-        if job["status"] != "READY" or not service.storage.has_original(job):
+        if job["status"] != "READY":
             raise HTTPException(404, "이 서버에서 원본 음성을 찾을 수 없습니다.")
         stage = "response_headers"
         media = "audio/mpeg" if job["audio"]["format"] == "mp3" else "audio/wav"
-        if service.storage.kind == "gcs":
-            start, end, status = 0, job["size_bytes"] - 1, 200
-            value = request.headers.get("range")
-            if value:
-                stage = "range_validation"
-                try:
-                    unit, interval = value.split("=", 1)
-                    first, last = interval.split("-", 1)
-                    if unit != "bytes" or "," in interval or not first.isascii() or not first.isdigit():
-                        raise ValueError()
-                    start = int(first)
-                    end = int(last) if last else min(start + 4 * 1024 * 1024 - 1, job["size_bytes"] - 1)
-                    if not 0 <= start <= end < job["size_bytes"]:
-                        raise ValueError()
-                    status = 206
-                except (ValueError, TypeError):
-                    raise HTTPException(416, "지원하지 않는 음성 범위입니다.", headers={"Content-Range": f"bytes */{job['size_bytes']}"}) from None
-            stage = "response_headers"
-            headers = {"Content-Disposition": f'inline; filename="audio.{job["audio"]["format"]}"',
-                       "Content-Length": str(end - start + 1), "Accept-Ranges": "bytes"}
-            if status == 206:
-                headers["Content-Range"] = f"bytes {start}-{end}/{job['size_bytes']}"
-            stage = "stream_open"
-            stream = service.storage.stream_original(
-                job, start, end, response_status=status
-            )
-            return StreamingResponse(stream, status_code=status, media_type=media, headers=headers)
-        path = service.storage.folder(str(job_id)) / "original.audio"
+        start, end, status = parse_audio_range(
+            request.headers.get("range"), job["size_bytes"]
+        )
         stage = "response_headers"
-        return FileResponse(path, media_type=media, filename=job["file_name"])
+        headers = {
+            "Content-Disposition": f'inline; filename="audio.{job["audio"]["format"]}"',
+            "Content-Length": str(end - start + 1),
+            "Accept-Ranges": "bytes",
+        }
+        if status == 206:
+            headers["Content-Range"] = f"bytes {start}-{end}/{job['size_bytes']}"
+        stage = "stream_open"
+        stream = service.storage.stream_original(
+            job, start, end, response_status=status
+        )
+        return StreamingResponse(
+            stream, status_code=status, media_type=media, headers=headers
+        )
     except HTTPException:
         raise
     except OriginalAudioStreamFailure as error:
