@@ -148,6 +148,7 @@ def test_authenticated_preview_confirm_raw_preservation_and_four_result_review(s
     )
     assert pipeline.status_code == 200, pipeline.text
     assert "clova" in pipeline.json()["result"]["capture"]["result_hashes"]
+    assert "boundary_reconstruction" in pipeline.json()["result"]["capture"]
     assert any(
         candidate["provider"] == "clova"
         for unit in pipeline.json()["result"]["units"]

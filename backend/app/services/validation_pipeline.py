@@ -235,6 +235,7 @@ class ValidationPipeline:
         review=self.review.get(pid,jid,rid,user) if successful_providers(run) else None
         capture={'source_sha256':run['source_sha256'],'result_hashes':comparison['result_hashes'],'run_revision':run['revision'],'mode':run['mode'],
             'catalog':{key:catalog.get(key) for key in ('revision','version_id','content_sha256','source','term_count')},
+            'boundary_reconstruction': comparison.get('boundary_reconstruction'),
             'review':({'structure_revision':review['structure_revision'],'segment_revisions':review['all_segment_revisions'],
                        'content_sha256':sha(review['segments'])} if review else None),
             'options':{'glossary':payload.glossary,'perform_vad':payload.perform_vad,'vad_mode':payload.vad_mode}}
@@ -242,7 +243,8 @@ class ValidationPipeline:
 
     def build(self,pid,jid,rid,payload,user):
         project,job,run,catalog,comparison,review,capture=self.capture(pid,jid,rid,payload,user)
-        fingerprint=sha(capture);vad=None;reason='VAD_NOT_REQUESTED';vad_evidence=None
+        fingerprint=sha(capture)
+        vad=None;reason='VAD_NOT_REQUESTED';vad_evidence=None
         if payload.parent_report_id:
             parent=self.get(pid,jid,rid,str(payload.parent_report_id),user)
             if parent['result']['source_fingerprint']!=fingerprint: raise HTTPException(409,'전사/검토/용어/검사 설정이 바뀌었습니다. 전체 검증을 새로 실행하세요.')
@@ -258,7 +260,16 @@ class ValidationPipeline:
                 if vad is not None:
                     reason=None;vad_evidence={'sha256':sha(vad),'engine':vad['engine'],'mode':vad['mode'],'duration_ms':vad['duration_ms'],
                                               'interval_count':len(vad['intervals']),'intervals':vad['intervals'],'classified_voiced_ms':vad['classified_voiced_ms']}
+                    # Rebuild only the evidence layer with observed VAD
+                    # boundaries. Provider originals and saved review remain
+                    # immutable; the second pass is local and deterministic.
+                    comparison=analyze_run(
+                        self.transcription, pid, jid, rid, user, comparison.get('glossary', list(payload.glossary)),
+                        vad_intervals=vad['intervals'],
+                    )
+                    capture['boundary_reconstruction']=comparison.get('boundary_reconstruction')
             rows=classify(comparison,review,catalog,vad,reason)
+            fingerprint=sha(capture)
         summary=summarize(rows)
         result={'schema_version':1,'algorithm':'six-evidence-stages-v1','stage_schema_version':2,
                 'stage_definitions': list(EIGHT_STAGES), 'source_fingerprint':fingerprint,'capture':capture,

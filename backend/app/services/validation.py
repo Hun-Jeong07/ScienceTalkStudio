@@ -11,6 +11,7 @@ import unicodedata
 from fastapi import HTTPException
 
 from app.providers.contracts import RESULT_PROVIDERS, ProviderTranscript
+from app.services.boundary_reconstruction import reconstruct_boundaries
 
 
 class AlignmentLimit(Exception):
@@ -133,7 +134,7 @@ def risk_flags(texts, terms):
     return flags
 
 
-def compare(transcripts, provider_states, terms=()):
+def compare(transcripts, provider_states, terms=(), *, duration_ms=None, vad_intervals=()):
     ordered = [key for key in RESULT_PROVIDERS if key in transcripts]
     entries = [(key, s) for key in ordered for s in transcripts[key].segments if s.text.strip()]
     if len(entries) > 5000 or sum(len(s.text) for _, s in entries) > 150_000:
@@ -229,6 +230,9 @@ def compare(transcripts, provider_states, terms=()):
     passed_duration = sum(row["end_ms"] - row["start_ms"] for row in rows if row["auto_pass"] and row["start_ms"] is not None)
     return {"algorithm": "time-overlap-progressive-equal-vote-v2", "provider_states": provider_states,
             "successful_providers": ordered, "glossary": list(terms), "segments": rows,
+            "boundary_reconstruction": reconstruct_boundaries(
+                transcripts, duration_ms=duration_ms, vad_intervals=vad_intervals,
+            ),
             "summary": {"total_units": total, "comparable_units": comparable, "auto_pass_units": agreed,
                         "review_units": total - agreed, "auto_pass_rate": agreed / total if total else None,
                         "comparable_pass_rate": agreed / comparable if comparable else None,
@@ -239,7 +243,7 @@ def compare(transcripts, provider_states, terms=()):
             "not_run": ["VAD", "curriculum_database", "diarization", "additional_asr", "human_review"]}
 
 
-def analyze_run(service, project_id, job_id, run_id, user, terms):
+def analyze_run(service, project_id, job_id, run_id, user, terms, *, vad_intervals=()):
     service.jobs.access(project_id, user)
     run = service.repo.get(project_id, job_id, run_id)
     job = service.jobs.repo.get(project_id, job_id)
@@ -258,5 +262,12 @@ def analyze_run(service, project_id, job_id, run_id, user, terms):
             raise HTTPException(409, "제공자 결과의 출처를 확인할 수 없습니다.")
         transcripts[provider] = transcript
         hashes[provider] = state["result_sha256"]
-    return {**compare(transcripts, {p: s["status"] for p, s in run["providers"].items()}, terms),
+    duration_ms = int(job["audio"]["duration_seconds"] * 1000)
+    return {**compare(
+                transcripts,
+                {p: s["status"] for p, s in run["providers"].items()},
+                terms,
+                duration_ms=duration_ms,
+                vad_intervals=vad_intervals,
+            ),
             "mode": run["mode"], "run_id": run_id, "source_sha256": run["source_sha256"], "result_hashes": hashes}

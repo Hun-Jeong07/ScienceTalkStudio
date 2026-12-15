@@ -35,6 +35,15 @@ const reasons: Record<string, string> = {
   ALIGNMENT_LIMIT: "비교 크기 한도",
   START_ONLY_TIMESTAMPS: "시작 시각만 제공",
 };
+const boundaryReasons: Record<string, string> = {
+  provider_timestamps: "제공자 타임스탬프",
+  clova_start_only: "CLOVA 시작 시각",
+  vad_candidate: "VAD 후보 경계",
+  observed: "관측된 종료",
+  next_observed_start: "다음 시작 시각으로 추정",
+  coarse_segment_end: "거친 ASR 조각 종료로 추정",
+  recording_duration: "원본 길이로 추정",
+};
 const percent = (value: number | null) =>
   value === null ? "—" : `${(value * 100).toFixed(1)}%`;
 const clock = (ms: number | null) =>
@@ -281,6 +290,47 @@ export default function ComparisonPanel({
                   가능
                 </p>
               </div>
+              {report.boundary_reconstruction && (
+                <details className="boundary-candidates" open={report.boundary_reconstruction.candidates.length > 0}>
+                  <summary>
+                    발화 경계 후보 {report.boundary_reconstruction.candidates.length}개 · 자동 분할하지 않음
+                  </summary>
+                  <p className="muted">
+                    관측된 제공자·CLOVA 시작 시각을 이용한 검토 후보입니다. 텍스트는 자동으로 잘라 저장하지 않으며,
+                    기존 수정본은 그대로 보존됩니다.
+                  </p>
+                  {report.boundary_reconstruction.limitations.map((item) => (
+                    <p className="muted" key={item}>{item}</p>
+                  ))}
+                  <div className="comparison-units">
+                    {report.boundary_reconstruction.candidates.slice(0, 100).map((candidate) => (
+                      <article className="comparison-unit" key={candidate.id}>
+                        <div className="panel-heading">
+                          <strong>{clock(candidate.start_ms)}–{clock(candidate.end_ms)}</strong>
+                          <span>{candidate.boundary_confidence === "HIGH" ? "근거 높음" : candidate.boundary_confidence === "MEDIUM" ? "확인 권장" : "불확실"}</span>
+                        </div>
+                        <p className="muted">
+                          {boundaryReasons[candidate.boundary_source] || candidate.boundary_source} · 종료 {boundaryReasons[candidate.end_source] || candidate.end_source}
+                          {candidate.split_required ? " · 연구자 분할 필요" : " · 원본 구간과 일치"}
+                        </p>
+                        <p className="muted">
+                          제공자 대응 {Object.entries(candidate.provider_mappings).map(([provider, ids]) => `${providers[provider] || provider} ${ids.length}개`).join(" · ") || "없음"}
+                          {candidate.speaker_status === "UNCERTAIN" && " · 복수 화자 후보"}
+                        </p>
+                        {candidate.speaker_candidates.length > 0 && (
+                          <p className="muted">
+                            화자 후보 {candidate.speaker_candidates.map((speaker) => speaker.evidence[0]?.label || speaker.speaker_id).join(" · ")}
+                            {candidate.speaker_status !== "CANDIDATE" && " · 연구자 확인 필요"}
+                          </p>
+                        )}
+                      </article>
+                    ))}
+                  </div>
+                  {report.boundary_reconstruction.candidates.length > 100 && (
+                    <p className="muted">화면에는 처음 100개만 표시합니다. 전체 후보는 비교 JSON에 포함됩니다.</p>
+                  )}
+                </details>
+              )}
               <details>
                 <summary>계산 기준</summary>
                 <p>

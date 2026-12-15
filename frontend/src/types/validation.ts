@@ -40,6 +40,22 @@ export interface ComparisonUnit {
     majority_is_not_ground_truth: true;
   };
 }
+export interface BoundaryCandidate {
+  id: string;
+  start_ms: number;
+  end_ms: number | null;
+  end_observed: boolean;
+  end_source: "observed" | "next_observed_start" | "coarse_segment_end" | "recording_duration";
+  boundary_source: "provider_timestamps" | "clova_start_only" | "vad_candidate";
+  boundary_confidence: "HIGH" | "MEDIUM" | "LOW";
+  split_required: boolean;
+  text_status: "EXACT_SOURCE_TEXT" | "TEXT_SPLIT_REQUIRED";
+  source_segment_ids: string[];
+  provider_mappings: Record<string, string[]>;
+  relations: Record<string, "1_TO_1" | "1_TO_N" | "N_TO_1">;
+  speaker_status: "CANDIDATE" | "UNCERTAIN" | "UNASSIGNED";
+  speaker_candidates: { speaker_id: string; evidence: { provider: string; label?: string | null; segment_id: string }[] }[];
+}
 export interface ComparisonReport {
   mode: "mock" | "live";
   run_id: string;
@@ -62,6 +78,20 @@ export interface ComparisonReport {
     status_counts: Record<string, number>;
   };
   not_run: string[];
+  boundary_reconstruction?: {
+    algorithm: string;
+    candidates: BoundaryCandidate[];
+    observations: {
+      provider: string;
+      segment_id: string;
+      start_ms: number;
+      end_ms: number | null;
+      timestamp_source: string;
+      kind: "precise" | "start_only";
+    }[];
+    truncated: boolean;
+    limitations: string[];
+  };
 }
 export interface ErrorRate {
   errors: number;
