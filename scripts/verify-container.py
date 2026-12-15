@@ -37,7 +37,7 @@ def main():
         logs=subprocess.run(['docker','logs',names[1]],check=True,capture_output=True,timeout=20)
         # The image defaults to production, but cannot start without explicit Firebase,
         # GCS, Cloud Tasks, worker URL, service account, and provider configuration.
-        assert '운영 환경은 Firebase 인증과 세 ASR 모드가 필요합니다.'.encode() in logs.stdout+logs.stderr
+        assert '운영 환경은 Firebase 인증과 Cloudflare·Google 전사 모드가 필요합니다.'.encode() in logs.stdout+logs.stderr
         print('Production required-configuration guard and non-root image user verified',flush=True)
         subprocess.run(['docker','create','--name',names[2],'--network','none','--memory','512m','--cpus','1',
             '-e','APP_ENV=test','-e','AUTH_MODE=mock','-e','ASR_MODE=mock','-e','PYTHONDONTWRITEBYTECODE=1',runtime],check=True,stdout=subprocess.DEVNULL,timeout=20);created.append(names[2])
