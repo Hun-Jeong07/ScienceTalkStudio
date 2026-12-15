@@ -1972,6 +1972,20 @@
             "title": "Segment Revisions",
             "type": "object"
           },
+          "speaker_id": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9:_-]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Speaker Id"
+          },
           "to_speaker": {
             "maxLength": 30,
             "minLength": 1,
@@ -2331,7 +2345,8 @@
               "enum": [
                 "cloudflare",
                 "google",
-                "openrouter"
+                "openrouter",
+                "clova"
               ]
             },
             "title": "Providers",
@@ -6292,6 +6307,202 @@
         ]
       }
     },
+    "/api/v1/projects/{project_id}/jobs/{job_id}/runs/{run_id}/clova-import/confirm": {
+      "post": {
+        "operationId": "confirm_api_v1_projects__project_id__jobs__job_id__runs__run_id__clova_import_confirm_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Job Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "sheet",
+            "required": true,
+            "schema": {
+              "maxLength": 100,
+              "minLength": 1,
+              "title": "Sheet",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-ScienceTalk-Workbook-SHA256",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-f]{64}$",
+              "title": "X-Sciencetalk-Workbook-Sha256",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-ScienceTalk-Source-SHA256",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-f]{64}$",
+              "title": "X-Sciencetalk-Source-Sha256",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-ScienceTalk-Same-Recording",
+            "required": true,
+            "schema": {
+              "title": "X-Sciencetalk-Same-Recording",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {
+              "schema": {
+                "contentMediaType": "application/octet-stream",
+                "title": "Workbook",
+                "type": "string"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TranscriptionRun"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "입력 형식 오류 · 제출 값과 내부 오류는 반환하지 않음"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Confirm",
+        "tags": [
+          "clova import"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/jobs/{job_id}/runs/{run_id}/clova-import/preview": {
+      "post": {
+        "operationId": "preview_api_v1_projects__project_id__jobs__job_id__runs__run_id__clova_import_preview_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Job Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {
+              "schema": {
+                "contentMediaType": "application/octet-stream",
+                "title": "Workbook",
+                "type": "string"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "입력 형식 오류 · 제출 값과 내부 오류는 반환하지 않음"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Preview",
+        "tags": [
+          "clova import"
+        ]
+      }
+    },
     "/api/v1/projects/{project_id}/jobs/{job_id}/runs/{run_id}/comparison": {
       "post": {
         "operationId": "comparison_api_v1_projects__project_id__jobs__job_id__runs__run_id__comparison_post",
@@ -6962,7 +7173,8 @@
               "enum": [
                 "cloudflare",
                 "google",
-                "openrouter"
+                "openrouter",
+                "clova"
               ],
               "title": "Provider",
               "type": "string"
