@@ -19,9 +19,9 @@ def cloudflare(project_id: str, job_id: UUID, payload: LiveRunInput, request: Re
 
 @router.post("/multi", response_model=TranscriptionRun, status_code=202)
 def multi(project_id: str, job_id: UUID, payload: LiveRunInput, request: Request, user: User = Depends(approved_user)):
-    if payload.consent != "three_asr_authorized_non_student":
+    if payload.consent not in {"two_asr_authorized_non_student", "three_asr_authorized_non_student"}:
         from fastapi import HTTPException
-        raise HTTPException(422, "세 ASR 외부 전송 동의가 필요합니다.")
+        raise HTTPException(422, "Cloudflare·Google 외부 전송 동의가 필요합니다.")
     return request.app.state.transcription.multi.create(project_id, str(job_id), payload, user)
 
 

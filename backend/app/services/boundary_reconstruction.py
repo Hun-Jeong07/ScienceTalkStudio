@@ -73,7 +73,13 @@ def reconstruct_boundaries(transcripts, *, duration_ms=None, vad_intervals=()):
     starts = []
     ends = []
     for provider, segment in entries:
-        kind = "precise" if _precise(segment) else "start_only"
+        if _valid_start(segment) and segment.end_ms == segment.start_ms:
+            # Keep provider-reported zero-length observations visible. They are
+            # not playable intervals and must be reviewed rather than silently
+            # turning into a fabricated utterance.
+            kind = "zero_duration"
+        else:
+            kind = "precise" if _precise(segment) else "start_only"
         observations.append({
             "provider": provider,
             "segment_id": segment.id,
@@ -272,6 +278,8 @@ def reconstruct_boundaries(transcripts, *, duration_ms=None, vad_intervals=()):
     limitations = ["TEXT_SPLIT_REQUIRES_RESEARCHER_REVIEW"]
     if any(item["kind"] == "start_only" for item in observations):
         limitations.append("CLOVA_END_TIMES_INFERRED")
+    if any(item["kind"] == "zero_duration" for item in observations):
+        limitations.append("ZERO_DURATION_REQUIRES_REVIEW")
     if vad:
         limitations.append("VAD_IS_A_BOUNDARY_CANDIDATE_NOT_SPEECH_TRUTH")
     return {

@@ -842,6 +842,7 @@
           "consent": {
             "enum": [
               "cloudflare_authorized_non_student",
+              "two_asr_authorized_non_student",
               "three_asr_authorized_non_student"
             ],
             "title": "Consent",

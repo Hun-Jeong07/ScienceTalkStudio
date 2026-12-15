@@ -141,12 +141,12 @@ describe("모의 전사 실행과 결과", () => {
     render(<TranscriptionPanel job={job} writable cloudflareEnabled />);
     fireEvent.click(screen.getByRole("button", { name: "전사·결과" }));
     const button = await screen.findByRole("button", {
-      name: "3개 ASR 실제 전사",
+      name: "2개 AI 실제 전사",
     });
     expect(button).toBeDisabled();
     fireEvent.click(
       screen.getByRole("checkbox", {
-        name: "학생 녹음이 아닌 이 음성을 Cloudflare·Google·OpenRouter로 보내 전사합니다.",
+        name: "학생 녹음이 아닌 이 음성을 Cloudflare·Google로 보내 전사합니다.",
       }),
     );
     fireEvent.click(button);
@@ -507,7 +507,7 @@ it("운영 3-ASR 화면에서 VAD 전처리 계획을 확인하고 실행에 사
   fireEvent.change(screen.getByRole("combobox", { name: "전사 분할" }), {
     target: { value: "webrtc_boundary" },
   });
-  const start = screen.getByRole("button", { name: "3개 ASR 전사 시작" });
+  const start = screen.getByRole("button", { name: "2개 AI 전사 시작" });
   expect(start).toBeDisabled();
   fireEvent.click(screen.getByRole("button", { name: "분할안·예상량 확인" }));
   await screen.findByText(/강제 경계 0개/);
@@ -552,7 +552,7 @@ it("VAD는 로컬 분석과 예상량 확인 뒤 고정한 계획을 전송한�
     />,
   );
   await chooseVAD();
-  const start = screen.getByRole("button", { name: "3개 ASR 실제 전사" });
+  const start = screen.getByRole("button", { name: "2개 AI 실제 전사" });
   const consent = screen.getByRole("checkbox", { name: /학생 녹음이 아닌/ });
   fireEvent.click(consent);
   expect(start).toBeDisabled();
@@ -600,7 +600,7 @@ it("모드를 바꾸면 이전 계획과 전송 확인을 비운다", async () =
     target: { value: "2" },
   });
   expect(
-    screen.getByRole("button", { name: "3개 ASR 실제 전사" }),
+    screen.getByRole("button", { name: "2개 AI 실제 전사" }),
   ).toBeDisabled();
   expect(
     screen.getByRole("checkbox", { name: /학생 녹음이 아닌/ }),
@@ -625,7 +625,7 @@ it("다른 원본의 계획과 분석 실패는 실제 전사를 열지 않는�
   await screen.findByText("분할 계획의 출처가 다릅니다.");
   fireEvent.click(screen.getByRole("checkbox", { name: /학생 녹음이 아닌/ }));
   expect(
-    screen.getByRole("button", { name: "3개 ASR 실제 전사" }),
+    screen.getByRole("button", { name: "2개 AI 실제 전사" }),
   ).toBeDisabled();
   vi.mocked(api.speechActivity).mockRejectedValue(new Error("로컬 분석 실패"));
   fireEvent.click(screen.getByRole("button", { name: "분할안·예상량 확인" }));
@@ -686,7 +686,7 @@ it("확인한 계획을 새로 계산하다 실패하면 이전 계획으로 접
   fireEvent.click(screen.getByRole("button", { name: "분할안·예상량 확인" }));
   await screen.findByText("로컬 준비 실패");
   expect(
-    screen.getByRole("button", { name: "3개 ASR 실제 전사" }),
+    screen.getByRole("button", { name: "2개 AI 실제 전사" }),
   ).toBeDisabled();
   expect(
     screen.getByRole("checkbox", { name: /학생 녹음이 아닌/ }),

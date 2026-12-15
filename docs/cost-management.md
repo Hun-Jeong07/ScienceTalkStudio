@@ -12,7 +12,7 @@ Phase 3은 파일당 100MiB, 로컬 음성 저장 총 1GiB 기본 한도를 적�
 
 - Cloudflare: [가격표](https://developers.cloudflare.com/workers-ai/platform/pricing/)의 일일 무료 10,000 Neurons와 turbo 46.63 Neurons/음성 분. 표의 $0.0005/분과 모델 페이지의 $0.000513/분 표시 차이를 발견해 미확정으로 기록했습니다. Free에서 한도 초과 오류, 유료 플랜 자동 전환 금지.
 - Google: [STT 가격](https://cloud.google.com/speech-to-text/pricing)의 V2 표준 Dynamic Batch 목록 기본 단가는 $0.003/분. V1 무료 60분과 혼용하지 않습니다. 선택 모델·채널·소비 약정별 적용을 재확인해야 합니다.
-- OpenRouter: [Qwen 모델](https://openrouter.ai/qwen/qwen3-asr-1.7b) 표시 가격 $0.000008/초. 실제 라우팅 제공자·사용량 응답·실패 과금 검증은 대기 중입니다.
+- OpenRouter: [Qwen 모델](https://openrouter.ai/qwen/qwen3-asr-1.7b) 표시 가격은 과거 실행 참고값으로만 보존합니다. 신규 실행은 호출하지 않으므로 이번 경로의 예상 비용에 포함하지 않습니다.
 
 Cloud Run·Tasks·GCS·Firestore·이미지 레지스트리·네트워크·로그 비용을 추가로 고려합니다. 현재 인프라 추정은 계산하지 않았습니다.
 

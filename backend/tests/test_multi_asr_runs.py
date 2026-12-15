@@ -40,10 +40,10 @@ def fake(provider, audio):
     return raw, normalize(provider, "test-model", raw)
 
 
-def test_uploaded_audio_runs_three_asrs_and_review_is_editable(setup, monkeypatch):
+def test_uploaded_audio_runs_two_asrs_and_skips_openrouter(setup, monkeypatch):
     client, app, path, job = prepare_multi(setup)
     calls = []
-    providers_started_together = threading.Barrier(3)
+    providers_started_together = threading.Barrier(2)
 
     def record(provider, audio):
         calls.append(provider)
@@ -53,14 +53,15 @@ def test_uploaded_audio_runs_three_asrs_and_review_is_editable(setup, monkeypatc
     monkeypatch.setattr(app.state.transcription.multi, "call", record)
     response = client.post(path + "/multi", headers=OWNER, json={
         "request_id": str(uuid4()),
-        "consent": "three_asr_authorized_non_student",
+        "consent": "two_asr_authorized_non_student",
     })
     assert response.status_code == 202, response.text
     run = response.json()
     app.state.transcription.process_one(next(app.state.jobs.storage.root.glob("*/runs/*/queue.json")))
     saved = client.get(f"{path}/{run['id']}", headers=OWNER).json()
     assert saved["status"] == "SUCCEEDED" and saved["audio_processed"] is True
-    assert saved["external_asr_calls"] == 3 and set(calls) == {"cloudflare", "google", "openrouter"}
+    assert saved["external_asr_calls"] == 2 and set(calls) == {"cloudflare", "google"}
+    assert saved["providers"]["openrouter"]["status"] == "SKIPPED"
     for provider in calls:
         result = client.get(f"{path}/{run['id']}/results/{provider}", headers=OWNER)
         assert result.status_code == 200 and result.json()["transcript"]["provider"] == provider
@@ -69,7 +70,7 @@ def test_uploaded_audio_runs_three_asrs_and_review_is_editable(setup, monkeypatc
     transcript = client.get(review_path, headers=OWNER).json()
     segment = transcript["segments"][0]
     assert transcript["source"]["provider"] == "consensus"
-    assert len(segment["candidates"]) == 3 and segment["agreement"] == "DISAGREEMENT"
+    assert len(segment["candidates"]) == 2 and segment["agreement"] == "DISAGREEMENT"
     assert segment["speaker"] == "발화자 1"
     rename_payload = {
         "request_id": str(uuid4()), "from_speaker": "발화자 1", "to_speaker": "교사",
@@ -90,7 +91,7 @@ def test_uploaded_audio_runs_three_asrs_and_review_is_editable(setup, monkeypatc
 def test_multi_asr_processes_three_chunks_per_provider_concurrently_and_saves_in_order(setup, monkeypatch):
     client, app, path, _ = prepare_multi(setup, duration=65)
     lock = threading.Lock()
-    providers = ("cloudflare", "google", "openrouter")
+    providers = ("cloudflare", "google")
     calls = {provider: 0 for provider in providers}
     active = {provider: 0 for provider in providers}
     max_active = {provider: 0 for provider in providers}
@@ -113,7 +114,7 @@ def test_multi_asr_processes_three_chunks_per_provider_concurrently_and_saves_in
     monkeypatch.setattr(app.state.transcription.multi, "call", record)
     response = client.post(path + "/multi", headers=OWNER, json={
         "request_id": str(uuid4()),
-        "consent": "three_asr_authorized_non_student",
+        "consent": "two_asr_authorized_non_student",
     })
     assert response.status_code == 202, response.text
     run = response.json()
@@ -122,7 +123,7 @@ def test_multi_asr_processes_three_chunks_per_provider_concurrently_and_saves_in
 
     saved = client.get(f"{path}/{run['id']}", headers=OWNER).json()
     assert saved["status"] == "SUCCEEDED"
-    assert saved["external_asr_calls"] == 9
+    assert saved["external_asr_calls"] == 6
     for provider in providers:
         assert calls[provider] == 3
         assert max_active[provider] == 3
@@ -131,13 +132,14 @@ def test_multi_asr_processes_three_chunks_per_provider_concurrently_and_saves_in
         result = client.get(f"{path}/{run['id']}/results/{provider}", headers=OWNER).json()
         assert [chunk["piece"]["index"] for chunk in result["raw"]["chunks"]] == [0, 1, 2]
         assert [segment["start_ms"] for segment in result["transcript"]["segments"]] == [0, 30000, 60000]
+    assert saved["providers"]["openrouter"]["status"] == "SKIPPED"
 
 
 def test_multi_asr_stops_queued_chunks_after_provider_failure(setup, monkeypatch):
     client, app, path, _ = prepare_multi(setup, duration=125)
     cloudflare_barrier = threading.Barrier(3)
     lock = threading.Lock()
-    calls = {provider: 0 for provider in ("cloudflare", "google", "openrouter")}
+    calls = {provider: 0 for provider in ("cloudflare", "google")}
 
     def record(provider, audio):
         with lock:
@@ -152,7 +154,7 @@ def test_multi_asr_stops_queued_chunks_after_provider_failure(setup, monkeypatch
     monkeypatch.setattr(app.state.transcription.multi, "call", record)
     response = client.post(path + "/multi", headers=OWNER, json={
         "request_id": str(uuid4()),
-        "consent": "three_asr_authorized_non_student",
+        "consent": "two_asr_authorized_non_student",
     })
     assert response.status_code == 202, response.text
     run = response.json()
@@ -165,7 +167,7 @@ def test_multi_asr_stops_queued_chunks_after_provider_failure(setup, monkeypatch
     assert saved["providers"]["cloudflare"]["status"] == "FAILED"
     assert saved["providers"]["cloudflare"]["error_code"] == "REQUEST_REJECTED"
     assert saved["providers"]["google"]["status"] == "SUCCEEDED"
-    assert saved["providers"]["openrouter"]["status"] == "SUCCEEDED"
+    assert saved["providers"]["openrouter"]["status"] == "SKIPPED"
 
 
 def test_provider_failure_emits_safe_structured_log(setup, monkeypatch, capsys):
@@ -179,7 +181,7 @@ def test_provider_failure_emits_safe_structured_log(setup, monkeypatch, capsys):
     monkeypatch.setattr(app.state.transcription.multi, "call", record)
     response = client.post(path + "/multi", headers=OWNER, json={
         "request_id": str(uuid4()),
-        "consent": "three_asr_authorized_non_student",
+        "consent": "two_asr_authorized_non_student",
     })
     assert response.status_code == 202, response.text
     run = response.json()
@@ -234,7 +236,7 @@ def test_google_adc_credentials_are_initialized_and_refreshed_once_concurrently(
     assert credentials.refresh_count == 1
 
 
-def test_multi_endpoint_requires_explicit_three_provider_consent(setup):
+def test_multi_endpoint_requires_explicit_two_provider_consent(setup):
     client, _, path, _ = prepare_multi(setup)
     response = client.post(path + "/multi", headers=OWNER, json={
         "request_id": str(uuid4()), "consent": "cloudflare_authorized_non_student",
@@ -242,7 +244,15 @@ def test_multi_endpoint_requires_explicit_three_provider_consent(setup):
     assert response.status_code == 422
 
 
-def test_multi_configuration_requires_all_three_providers():
+def test_new_live_openrouter_dispatch_is_hard_disabled(setup, monkeypatch):
+    _, app, _, _ = prepare_multi(setup)
+    monkeypatch.setattr(app.state.transcription.multi.settings, "app_env", "production")
+    with pytest.raises(ProviderFailure) as error:
+        app.state.transcription.multi.call("openrouter", b"RIFF")
+    assert error.value.code == "PROVIDER_DISABLED"
+
+
+def test_multi_configuration_requires_cloudflare_and_google_only():
     with pytest.raises(ValidationError):
         Settings(_env_file=None, app_env="test", asr_mode="multi")
     configured = Settings(
@@ -253,6 +263,5 @@ def test_multi_configuration_requires_all_three_providers():
         cloudflare_api_token="test-cloudflare",
         google_cloud_project="test-project",
         google_cloud_location="global",
-        openrouter_api_key="test-openrouter",
     )
     assert configured.asr_mode == "multi" and "test-openrouter" not in repr(configured)

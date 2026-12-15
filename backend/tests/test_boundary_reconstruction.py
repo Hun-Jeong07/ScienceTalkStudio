@@ -95,3 +95,15 @@ def test_vad_boundaries_are_candidates_not_observed_provider_ends():
     assert [item["end_observed"] for item in result["candidates"]] == [False, False, True]
     assert result["candidates"][-1]["end_source"] == "observed"
     assert "VAD_IS_A_BOUNDARY_CANDIDATE_NOT_SPEECH_TRUTH" in result["limitations"]
+
+
+def test_zero_duration_observation_is_preserved_for_researcher_review():
+    result = reconstruct_boundaries(
+        {"google": provider("google", [segment("zero", 2_000, 2_000, "짧은 관측")])},
+        duration_ms=4_000,
+    )
+    assert result["observations"][0]["kind"] == "zero_duration"
+    assert result["candidates"]
+    assert result["candidates"][0]["start_ms"] == 2_000
+    assert result["candidates"][0]["end_ms"] == 4_000
+    assert "ZERO_DURATION_REQUIRES_REVIEW" in result["limitations"]

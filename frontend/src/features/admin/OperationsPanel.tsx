@@ -650,7 +650,7 @@ export default function OperationsPanel({
             {dashboard.connections.cloudflare === "configured"
               ? "키 설정됨 · 실제 연결/요금제 미확인"
               : "비활성"}{" "}
-            · Google STT/OpenRouter 미연결
+            · Google STT는 신규 2개 AI 실행에 사용 · OpenRouter 신규 실행 비활성화
           </p>
           <details>
             <summary>원장·무료 한도 기준</summary>

@@ -191,7 +191,7 @@ def create_app(settings: Settings | None = None, repository=None, identity=None,
                              {"name": "Cloud Tasks", "status": "configured" if settings.task_backend == "cloud_tasks" else "not_connected"},
                              {"name": "Cloudflare Whisper", "status": "configured" if actual else "not_connected"},
                              {"name": "Google STT V2", "status": "configured" if multi else "not_connected"},
-                             {"name": "OpenRouter Qwen", "status": "configured" if multi else "not_connected"}]}
+                             {"name": "OpenRouter Qwen", "status": "disabled_new_runs" if multi else "legacy_only"}]}
 
     if settings.app_env != "production":
         @api.post("/api/v1/jobs", status_code=501)

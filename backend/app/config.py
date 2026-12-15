@@ -59,7 +59,7 @@ class Settings(BaseSettings):
                 raise ValueError("접근 기록 활성화에는 서버 전용 32바이트 키·보존 기간·기관 근거가 필요합니다.")
         if self.app_env == "production":
             if self.auth_mode != "firebase" or self.asr_mode != "multi":
-                raise ValueError("운영 환경은 Firebase 인증과 세 ASR 모드가 필요합니다.")
+                raise ValueError("운영 환경은 Firebase 인증과 Cloudflare·Google 전사 모드가 필요합니다.")
             if self.storage_backend != "gcs" or self.task_backend != "cloud_tasks":
                 raise ValueError("운영 환경은 GCS 저장소와 Cloud Tasks 작업자가 필요합니다.")
             if not all(value.strip() for value in (
@@ -81,13 +81,11 @@ class Settings(BaseSettings):
         if self.asr_mode == "multi":
             import re
             if self.auth_mode != "firebase" and self.app_env != "test":
-                raise ValueError("실제 세 ASR 전사는 Firebase 인증 모드에서만 실행합니다.")
+                raise ValueError("실제 Cloudflare·Google 전사는 Firebase 인증 모드에서만 실행합니다.")
             if not re.fullmatch(r"[a-fA-F0-9]{32}", self.cloudflare_account_id) or not self.cloudflare_api_token.get_secret_value().strip():
                 raise ValueError("Cloudflare 계정 ID와 서버 토큰을 설정하세요.")
             if not self.google_cloud_project.strip() or not self.google_cloud_location.strip():
                 raise ValueError("Google Cloud 프로젝트와 위치를 설정하세요.")
-            if not self.openrouter_api_key.get_secret_value().strip():
-                raise ValueError("OpenRouter 서버 API 키를 설정하세요.")
         if "*" in self.allowed_origins:
             raise ValueError("CORS에는 명시적인 로컬 출처를 지정하세요.")
         if self.auth_mode == "firebase":

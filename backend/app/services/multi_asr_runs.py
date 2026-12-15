@@ -1,4 +1,9 @@
-"""한 업로드를 세 ASR에 독립 전송하고 제공자별 불변 결과를 저장한다."""
+"""Cloudflare·Google에 독립 전송하고 제공자별 원문을 불변 저장한다.
+
+OpenRouter remains readable as a legacy ProviderKey, but is explicitly skipped
+for newly-created live runs so a 402 cannot turn the new two-provider run into
+an artificial PARTIAL result.
+"""
 import hashlib
 import json
 import math
@@ -22,7 +27,7 @@ from app.schemas.transcription import ProviderState, TranscriptionRun
 from app.services.asr_plan import create_plan, request_settings, slices
 from app.services.audio_chunks import extract_chunk, offset_transcript
 
-PROVIDER_KEYS = ("cloudflare", "google", "openrouter")
+ACTIVE_PROVIDER_KEYS = ("cloudflare", "google")
 CHUNK_CONCURRENCY = 3
 MODELS = {
     "cloudflare": CloudflareAdapter.model,
@@ -65,7 +70,7 @@ class MultiASRRuns:
     def create(self, project_id, job_id, payload, user):
         self.jobs.access(project_id, user, True)
         if not self.enabled():
-            raise HTTPException(503, "세 ASR 실제 전사가 비활성화되어 있습니다.")
+            raise HTTPException(503, "Cloudflare·Google 실제 전사가 비활성화되어 있습니다.")
         with self.storage.lock(job_id):
             job = self.jobs.repo.get(project_id, job_id)
             if job["status"] != "READY" or not job.get("audio") or not self.storage.has_original(job):
@@ -89,7 +94,12 @@ class MultiASRRuns:
             seconds = sum(math.ceil((piece.end_ms - piece.start_ms) / 1000) for piece in pieces)
             if len(pieces) > self.settings.cloudflare_daily_call_limit or seconds > self.settings.cloudflare_daily_audio_seconds:
                 raise HTTPException(413, "설정된 제공자별 처리 한도보다 긴 음성입니다.")
-            providers = {key: ProviderState(total_chunks=len(pieces)).model_dump() for key in PROVIDER_KEYS}
+            providers = {key: ProviderState(total_chunks=len(pieces)).model_dump() for key in ACTIVE_PROVIDER_KEYS}
+            # Keep the legacy shape for existing clients/reports. SKIPPED is
+            # not a failure and is excluded from completion status calculation.
+            providers["openrouter"] = ProviderState(
+                status="SKIPPED", error_code="PROVIDER_DISABLED", total_chunks=len(pieces)
+            ).model_dump()
             timestamp = now()
             run = TranscriptionRun(
                 id=run_id,
@@ -199,7 +209,9 @@ class MultiASRRuns:
                     self.google_token(),
                 )
             else:
-                adapter = OpenRouterAdapter(guarded, self.settings.openrouter_api_key.get_secret_value())
+                # Retain the adapter import for old result/contract support,
+                # but never dispatch a new live OpenRouter request.
+                raise ProviderFailure("PROVIDER_DISABLED")
             return adapter.transcribe(audio)
 
     def validate_source(self, run):
@@ -422,10 +434,10 @@ class MultiASRRuns:
             run = self.progress(run, status="RUNNING", error_code=None)
             pending = [
                 provider
-                for provider in PROVIDER_KEYS
+                for provider in ACTIVE_PROVIDER_KEYS
                 if run["providers"][provider]["status"] in {"PENDING", "RUNNING"}
             ]
-            with ThreadPoolExecutor(max_workers=len(PROVIDER_KEYS)) as executor:
+            with ThreadPoolExecutor(max_workers=len(ACTIVE_PROVIDER_KEYS)) as executor:
                 futures = [
                     executor.submit(
                         self.process_one_provider,
@@ -443,13 +455,23 @@ class MultiASRRuns:
 
             current = self.repo.get(run["project_id"], run["job_id"], run["id"])
             cancelled = current["cancel_requested"] or (folder / "cancel.request").exists()
-            providers = current["providers"]
+            providers = {key: dict(value) for key, value in current["providers"].items()}
+            legacy_openrouter = providers.get("openrouter")
+            if legacy_openrouter and legacy_openrouter["status"] in {"PENDING", "RUNNING"}:
+                # A pre-change queued run must not wake up an OpenRouter call
+                # after restart. Preserve completed historical states; only an
+                # unfinished legacy dispatch is explicitly skipped.
+                providers["openrouter"] = {
+                    **legacy_openrouter,
+                    "status": "SKIPPED",
+                    "error_code": "PROVIDER_DISABLED",
+                }
             if cancelled:
                 providers = {key: ({**value, "status": "CANCELLED"} if value["status"] in {"PENDING", "RUNNING"} else value)
                              for key, value in providers.items()}
                 status = "CANCELLED"
             else:
-                states = [value["status"] for value in providers.values()]
+                states = [providers[key]["status"] for key in ACTIVE_PROVIDER_KEYS]
                 status = "SUCCEEDED" if all(value == "SUCCEEDED" for value in states) else "PARTIAL" if "SUCCEEDED" in states else "FAILED"
             self.progress(current, status=status, providers=providers, cancel_requested=cancelled, completed_at=now())
             marker.unlink(missing_ok=True)

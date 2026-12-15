@@ -1,6 +1,6 @@
 # Phase 4: 전사 실행 기반
 
-이 문서는 먼저 구현한 모의 실행 경계와 현재 실제 실행 경로를 설명합니다. Cloudflare 단독 경로와 `ASR_MODE=multi` 세 제공자 실행 경로가 코드에 연결되어 있습니다. Cloudflare 합성 음성 성공은 확인했지만 Google/OpenRouter 실제 계정의 성공은 검증되지 않았으며, 각 제공자의 오류 코드는 실행 결과에 구분해 남습니다. 학생 음성의 외부 전송이나 실제 제공자 재호출은 이 문서 갱신 중 수행하지 않았습니다. 단독 Cloudflare 경로의 설정·복구 한계는 `cloudflare-live.md`를 참조하세요.
+이 문서는 먼저 구현한 모의 실행 경계와 현재 실제 실행 경로를 설명합니다. Cloudflare 단독 경로와 `ASR_MODE=multi`의 Cloudflare·Google 두 제공자 실행 경로가 코드에 연결되어 있습니다. OpenRouter는 402 실패를 신규 실행에 전파하지 않도록 비활성화했으며 ProviderKey와 과거 결과 읽기 호환만 유지합니다. Cloudflare 합성 음성 성공은 확인했지만 Google 실제 계정의 성공은 검증되지 않았으며, 각 제공자의 오류 코드는 실행 결과에 구분해 남습니다. 학생 음성의 외부 전송이나 실제 제공자 재호출은 이 문서 갱신 중 수행하지 않았습니다. 단독 Cloudflare 경로의 설정·복구 한계는 `cloudflare-live.md`를 참조하세요.
 
 모의 실행의 메타데이터는 설정된 인증 모드의 저장소(Firebase 모드에서는 실제 Firestore)에 저장하지만, 업로드 음성을 읽거나 제공자에게 보내지 않습니다. 모든 모의 실행에는 `mode=mock`, `audio_processed=false`, `external_asr_calls=0`, `provider_charge_krw=0`을 기록합니다. 0원은 모의 제공자 호출 비용이며 Firestore 사용량까지 무료라고 보장하는 값이 아닙니다.
 
@@ -19,7 +19,7 @@
 
 ## 실제 연결 준비 코드
 
-`providers/contracts.py`는 Cloudflare Whisper REST, OpenRouter 전용 STT, Google V2 BatchRecognize 제출/Operation 조회를 각각 분리합니다. 기본 HTTP 게이트는 닫혀 있고 런타임 팩토리에 연결하지 않았습니다. 오프라인 MockTransport 테스트로 요청 형식·응답 변환·오류 처리를 확인했으며 실제 제공자 성공을 검증한 것은 아닙니다.
+`providers/contracts.py`는 Cloudflare Whisper REST, OpenRouter 전용 STT, Google V2 BatchRecognize 제출/Operation 조회를 각각 분리합니다. 기본 HTTP 게이트는 닫혀 있고 OpenRouter는 신규 live worker에서 명시적으로 차단됩니다. 오프라인 MockTransport 테스트로 요청 형식·응답 변환·오류 처리를 확인했으며 실제 제공자 성공을 검증한 것은 아닙니다.
 
 Cloudflare/OpenRouter는 내부 조각 한도 2MiB, 응답은 2MiB, 60초 timeout, redirect 차단, 자동 네트워크 재호출 없음. Google은 GCS URI 1개와 명시한 recognizer·모델을 받고 Operation을 별도로 조회합니다. 현재 GCS·API 권한·한국어 모델/리전·데이터 정책·실제 과금은 확인 전입니다. OpenRouter는 ZDR·데이터 수집 거부를 요청하지만 실제 계정에서 지원되는 조합은 미검증입니다.
 

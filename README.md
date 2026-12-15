@@ -2,7 +2,7 @@
 
 ## 정식 서비스 핵심 경로
 
-Firebase 운영 화면은 **음성 업로드 → 3개 ASR 독립 전사 → 같은 MP3의 클로바노트 엑셀을 선택적으로 네 번째 결과로 추가 → 발화별 합의 근거 표시 → 구간 듣기·후보 선택·직접 수정 → 내부 화자 ID 기반 일괄 이름 변경 → Enter 발화 분할 → 저장·다운로드**에 집중합니다. 과거의 연구 보조 패널과 모의 실행 도구는 개발·회귀 검증 모드에만 남고 정식 화면에는 나타나지 않습니다. 엑셀 형식과 확인 절차는 [클로바노트 가져오기](docs/clova-import.md)를 참조하세요.
+Firebase 운영 화면은 **음성 업로드 → Cloudflare·Google 독립 전사 → 같은 MP3의 클로바노트 엑셀을 선택적으로 추가 → 발화별 합의 근거 표시 → 구간 듣기·후보 선택·직접 수정 → 내부 화자 ID 기반 일괄 이름 변경 → 발화 분할 → 저장·다운로드**에 집중합니다. 과거 OpenRouter 실행 기록은 읽기 호환으로만 보존하며 신규 실행에서는 비활성화합니다. 엑셀 형식과 확인 절차는 [클로바노트 가져오기](docs/clova-import.md)를 참조하세요.
 
 정식 서비스는 [sciencetalk-studio.vercel.app](https://sciencetalk-studio.vercel.app/)에서 실행됩니다. Vercel 프런트엔드, Cloud Run Python API, Firebase Auth/Firestore, 비공개 GCS, Cloud Tasks, Secret Manager를 연결했으며 배포 상태와 남은 실제 자료 검증 범위는 [운영 배포 기록](docs/production-deployment.md)에 구분해 기록합니다.
 
@@ -10,7 +10,7 @@ Firebase 운영 화면은 **음성 업로드 → 3개 ASR 독립 전사 → 같�
 
 **PC 전용 전사:** 외부 전송 없이 녹음을 처리하려면 [로컬 전사 실행 안내](docs/pc-local-asr.md)를 사용하세요. 준비 후 [localhost:5180](http://localhost:5180)에서 직접 시작합니다. 이 모드는 Firebase·외부 ASR·VM에 연결하지 않습니다.
 
-과학 교실 담화 전사·검토 도구. **세 ASR 독립 전사 → 발화별 합의·후보 비교 → 원본 구간 듣기 → 편집 → Firestore 저장 → TXT·CSV·JSON 내보내기**를 구현했습니다. 인증·작업·수정본·이력은 Firebase에, 원본 음성과 제공자 원본 응답은 비공개 GCS에 분리해 보존합니다. Firebase는 Spark 요금제를 유지하고 Cloud Run·GCS·Tasks·Google STT는 별도 개인 Google Cloud 런타임 프로젝트에 둡니다.
+과학 교실 담화 전사·검토 도구. **Cloudflare·Google 독립 전사와 CLOVA 가져오기 → 발화별 합의·후보 비교 → 원본 구간 듣기 → 편집 → Firestore 저장 → TXT·CSV·JSON 내보내기**를 구현했습니다. 인증·작업·수정본·이력은 Firebase에, 원본 음성과 제공자 원본 응답은 비공개 GCS에 분리해 보존합니다. Firebase는 Spark 요금제를 유지하고 Cloud Run·GCS·Tasks·Google STT는 별도 개인 Google Cloud 런타임 프로젝트에 둡니다.
 
 ## 지금 체험하기
 
@@ -24,7 +24,7 @@ Firebase 운영 화면은 **음성 업로드 → 3개 ASR 독립 전사 → 같�
 
 로컬 화면 [localhost:5173](http://localhost:5173)에 로그인하고 프로젝트를 만든 뒤 **음성·작업 → 체험 시작·이어서 열기**를 누르세요. 파일 없이 합성 결과를 준비해 저장 가능한 편집기로 이동합니다.
 
-1. **결과 비교**에서 세 제공자의 합성 결과와 불일치를 확인합니다.
+1. **결과 비교**에서 두 AI 제공자와 CLOVA 결과의 합의·불일치를 확인합니다.
 2. 전사 구간을 눌러 파형·A/B 반복을 조작하고, 텍스트·화자·검토 상태를 수정해 **저장**합니다.
 3. **TXT·CSV·JSON**으로 저장본을 받습니다. 다시 체험을 열면 이전 수정본과 이력을 이어 봅니다.
 
@@ -72,7 +72,7 @@ Firebase 운영 화면은 **음성 업로드 → 3개 ASR 독립 전사 → 같�
 - 재생 속도 0.5~2배·앞뒤 5초 이동, 정답 전사와 CER/WER 비교
 - 합성 전사문 비교·편집·확인·TXT/CSV/JSON 내보내기
 
-GCS·Cloud Tasks·세 제공자 운영 설정은 연결했습니다. 합성/승인된 비학생 음성으로 세 제공자 전체 처리·장시간 성능·비용을 확인하는 운영 인수는 남아 있습니다. 모의 실행과 편집기의 기존 전사 샘플은 합성 데이터이며 실제 결과와 별개입니다.
+GCS·Cloud Tasks·두 AI 제공자 운영 설정은 연결했습니다. OpenRouter 신규 호출은 비활성화되어 기존 결과만 읽을 수 있습니다. 합성/승인된 비학생 음성으로 Cloudflare·Google 처리·장시간 성능·비용을 확인하는 운영 인수는 남아 있습니다. 모의 실행과 편집기의 기존 전사 샘플은 합성 데이터이며 실제 결과와 별개입니다.
 
 발화를 **검토 완료**로 저장한 뒤 편집기의 **용어·화자별 빈도 → 검토 완료본 분석**에서 품사/숫자/제외어 설정으로 Kiwi 통계를 봅니다. 전체·화자별 횟수/포함 발화 수/1,000형태소당 빈도·분모와 분석 CSV/JSON을 제공합니다. 원본과 검토본은 변경하지 않으며 미저장 초안은 분석하지 않습니다. 상세: [Kiwi 통계 안내](docs/term-statistics.md).
 
@@ -144,9 +144,9 @@ npm.cmd --prefix frontend ci
 
 환경변수가 없으면 Mock입니다. 이 작업 폴더의 Git 제외 환경 파일에는 실제 Firebase 모드가 설정되어 있어 서버 ADC가 필요합니다. 이 개발 PC의 `.venv`는 Codex 번들 Python 3.12를 사용하며 번들 업데이트 시 실행 경로 복구 또는 재생성이 필요할 수 있습니다.
 
-`/health`의 `auth_mode=firebase`는 실제 인증을 뜻합니다. `mode=multi`이면 업로드된 음성을 30초 이하 WAV 조각으로 만들어 Cloudflare Whisper, Google STT V2, OpenRouter Qwen에 각각 전송하고 제공자별 원문 결과를 저장합니다. `mode=cloudflare`는 이전 Cloudflare 단독 경로이며, `ASR_MODE=mock`에서는 업로드 음성을 외부로 보내지 않습니다. 연결 상태의 '설정됨'은 서버 설정 상태일 뿐 페이지를 열 때 외부 호출하지 않습니다.
+`/health`의 `auth_mode=firebase`는 실제 인증을 뜻합니다. `mode=multi`이면 업로드된 음성을 30초 이하 WAV 조각으로 만들어 Cloudflare Whisper와 Google STT V2에 각각 전송하고 제공자별 원문 결과를 저장합니다. OpenRouter는 신규 실행에서 `SKIPPED/PROVIDER_DISABLED`로 남으며 호출하지 않습니다. `mode=cloudflare`는 이전 Cloudflare 단독 경로이며, `ASR_MODE=mock`에서는 업로드 음성을 외부로 보내지 않습니다. 연결 상태의 '설정됨'은 서버 설정 상태일 뿐 페이지를 열 때 외부 호출하지 않습니다.
 
-세 ASR 실행에 필요한 서버 전용 설정은 `backend/.env`의 `ASR_MODE=multi`, Cloudflare 계정 ID/토큰, `GOOGLE_CLOUD_PROJECT`, `GOOGLE_CLOUD_LOCATION=global`, `OPENROUTER_API_KEY`입니다. Google은 JSON 키 대신 이 PC 또는 VM의 Application Default Credentials를 사용하며 해당 프로젝트에서 Speech-to-Text API가 활성화되어 있어야 합니다. 키는 채팅이나 Git에 넣지 않습니다. 실제 실행은 화면에서 학생 녹음이 아닌 자료에 대한 세 제공자 외부 전송을 명시적으로 확인한 뒤에만 시작합니다.
+두 AI 실행에 필요한 서버 전용 설정은 `backend/.env`의 `ASR_MODE=multi`, Cloudflare 계정 ID/토큰, `GOOGLE_CLOUD_PROJECT`, `GOOGLE_CLOUD_LOCATION=global`입니다. Google은 JSON 키 대신 이 PC 또는 VM의 Application Default Credentials를 사용하며 해당 프로젝트에서 Speech-to-Text API가 활성화되어 있어야 합니다. `OPENROUTER_API_KEY`는 과거 실행 호환을 위해 남길 수 있지만 신규 실행에는 필요하지 않습니다. 키는 채팅이나 Git에 넣지 않습니다. 실제 실행은 화면에서 학생 녹음이 아닌 자료에 대한 Cloudflare·Google 외부 전송을 명시적으로 확인한 뒤에만 시작합니다.
 
 ## 인증 모드
 

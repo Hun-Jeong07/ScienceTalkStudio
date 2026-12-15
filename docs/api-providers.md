@@ -1,6 +1,6 @@
 # 외부 ASR 공식 문서 검토
 
-확인일: 2026-12-08. Cloudflare 단독 경로와 `ASR_MODE=multi`의 Google/OpenRouter 런타임 어댑터가 구현되어 있습니다. Cloudflare는 합성 한국어 음성 실제 호출 1회와 결과 저장을 확인했지만, Google/OpenRouter의 실제 계정 성공은 확인되지 않았습니다. 아래 오프라인 계약 테스트는 실제 제공자 연결을 보증하지 않습니다. 이 문서 갱신 중 외부 ASR 호출·학생 음성 전송·유료 호출은 하지 않았습니다. 단독 Cloudflare 경로의 설정·복구 한계는 `cloudflare-live.md`에 있습니다.
+확인일: 2026-12-15. Cloudflare 단독 경로와 `ASR_MODE=multi`의 Cloudflare·Google 런타임 어댑터가 구현되어 있습니다. OpenRouter 어댑터는 과거 결과·계약 호환을 위해 남아 있지만 신규 live 실행에서는 비활성화됩니다. Cloudflare는 합성 한국어 음성 실제 호출 1회와 결과 저장을 확인했지만 Google의 실제 계정 성공은 확인되지 않았습니다. 아래 오프라인 계약 테스트는 실제 제공자 연결을 보증하지 않습니다. 이 문서 갱신 중 외부 ASR 호출·학생 음성 전송·유료 호출은 하지 않았습니다. 단독 Cloudflare 경로의 설정·복구 한계는 `cloudflare-live.md`에 있습니다.
 
 ## Cloudflare Workers AI
 
@@ -24,7 +24,7 @@ API는 verbose_json 및 timestamp_granularities 옵션을 설명하지만 모델
 
 요청에 provider.zdr=true, data_collection=deny를 명시했습니다. 실제 계정·라우팅 조합의 적용은 별도 확인이 필요합니다. STT 문서상 order/only/ignore 제한이 있으므로 특정 제공자 고정이 검증됐다고 주장하지 않습니다. 타임아웃과 전송 오류는 미확정으로 표시하고 자동 재호출하지 않습니다.
 
-`ASR_MODE=multi`에서는 서버 Secret Manager 설정의 `OPENROUTER_API_KEY`로 호출합니다. **실제 계정의 인증·크레딧·라우팅·타임스탬프 반환은 검증되지 않았습니다.** 모델 설명의 타임스탬프 지원을 API 반환 증거로 간주하지 않습니다.
+신규 `ASR_MODE=multi` 실행에서는 OpenRouter를 호출하지 않고 `SKIPPED/PROVIDER_DISABLED`로 기록합니다. `OPENROUTER_API_KEY`와 이 어댑터는 과거 실행 원문·계약 테스트를 보존하기 위해 남겨 둔 것입니다. **실제 계정의 인증·크레딧·라우팅·타임스탬프 반환은 검증되지 않았습니다.** 모델 설명의 타임스탬프 지원을 API 반환 증거로 간주하지 않습니다.
 
 ## 오류 확인
 

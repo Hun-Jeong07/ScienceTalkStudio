@@ -222,7 +222,7 @@ class TranscriptionService:
                 marker.unlink(missing_ok=True)
                 return
             if run["mode"] == "live":
-                if run.get("consent") == "three_asr_authorized_non_student":
+                if run.get("consent") in {"two_asr_authorized_non_student", "three_asr_authorized_non_student"}:
                     return self.multi.process_locked(marker, run)
                 return self.live.process_locked(marker, run)
             run = self.repo.update(run, status="RUNNING", error_code=None)

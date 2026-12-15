@@ -19,9 +19,15 @@ const names: Record<ProviderKey, string> = {
   clova: "CLOVA Note",
 };
 type LiveProviderKey = Exclude<ProviderKey, "clova">;
-// Live execution controls remain the three external ASRs. CLOVA is added from
-// the authenticated review screen and must never enter an external-call loop.
-const keys: LiveProviderKey[] = ["cloudflare", "google", "openrouter"];
+// New live runs use only Cloudflare + Google. The legacy list is kept for
+// displaying historical OpenRouter results without starting new calls.
+const activeKeys: LiveProviderKey[] = ["cloudflare", "google"];
+const legacyKeys: LiveProviderKey[] = ["cloudflare", "google", "openrouter"];
+function providerKeys(run?: TranscriptionRun): LiveProviderKey[] {
+  return run?.providers.openrouter && run.providers.openrouter.status !== "SKIPPED"
+    ? legacyKeys
+    : activeKeys;
+}
 const states = {
   PENDING: "대기",
   RUNNING: "처리 중",
@@ -46,7 +52,7 @@ const succeededKeys = (run: TranscriptionRun) =>
     .filter(([, state]) => state?.status === "SUCCEEDED")
     .map(([key]) => key);
 function overallProgress(run: TranscriptionRun) {
-  const states = keys.map((key) => run.providers[key]);
+  const states = providerKeys(run).map((key) => run.providers[key]);
   const total = states.reduce(
     (sum, state) => sum + (state.total_chunks || 0),
     0,
@@ -344,14 +350,14 @@ function LegacyTranscriptionPanel({
                   disabled={busy || inProgress}
                   onChange={(e) => setExternalConsent(e.target.checked)}
                 />
-                학생 녹음이 아닌 이 음성을 Cloudflare·Google·OpenRouter로 보내 전사합니다.
+                학생 녹음이 아닌 이 음성을 Cloudflare·Google로 보내 전사합니다.
               </label>
               <button
                 className="button primary"
                 disabled={!externalConsent || busy || inProgress || !planReady}
                 onClick={() => void startLive()}
               >
-                3개 ASR 실제 전사
+                2개 AI 실제 전사
               </button>
             </div>
           )}
@@ -475,7 +481,7 @@ function LegacyTranscriptionPanel({
                     </div>
                   )}
                   <div className="provider-tabs" aria-label="제공자 결과">
-                    {keys.map((key) => (
+                    {providerKeys(run).map((key) => (
                       <button
                         key={key}
                         className={`button ${provider === key ? "primary" : "secondary"}`}
@@ -557,7 +563,7 @@ function LegacyTranscriptionPanel({
                   {writable &&
                     run.mode === "mock" &&
                     ["PARTIAL", "FAILED"].includes(run.status) &&
-                    keys.some(
+                    providerKeys(run).some(
                       (key) => run.providers[key].status === "FAILED",
                     ) && (
                       <button
@@ -666,7 +672,7 @@ function LiveTranscriptionPanel({
     }
   }
 
-  const allSucceeded = !!run && keys.every((key) => run.providers[key].status === "SUCCEEDED");
+  const allSucceeded = !!run && providerKeys(run).every((key) => run.providers[key].status === "SUCCEEDED");
   return (
     <section className="transcription-panel core-transcription">
       {writable && !inProgress && !allSucceeded && (
@@ -725,10 +731,10 @@ function LiveTranscriptionPanel({
           </div>
           <label className="consent-field">
             <input type="checkbox" checked={consent} disabled={busy} onChange={(event) => setConsent(event.target.checked)} />
-            이 음성을 Cloudflare·Google·OpenRouter에 전송할 권한과 동의를 확인했습니다.
+            이 음성을 Cloudflare·Google에 전송할 권한과 동의를 확인했습니다.
           </label>
           <button className="button primary" disabled={!consent || busy || !planReady} onClick={() => void start()}>
-            {busy ? "접수 중…" : "3개 ASR 전사 시작"}
+            {busy ? "접수 중…" : "2개 AI 전사 시작"}
           </button>
         </>
       )}
@@ -737,7 +743,7 @@ function LiveTranscriptionPanel({
         <div className="core-run-status">
           <strong>{runLabel(run)}</strong>
           <div className="provider-tabs" aria-label="ASR 진행 상태">
-            {keys.map((key) => (
+            {providerKeys(run).map((key) => (
               <span key={key} className={`tag ${run.providers[key].status === "SUCCEEDED" ? "green" : ""}`}>
                 {names[key]} · {states[run.providers[key].status]}
               </span>

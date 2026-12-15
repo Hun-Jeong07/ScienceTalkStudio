@@ -6,9 +6,9 @@ Firebase 인증 모드의 운영 화면에는 다음 경로만 표시한다.
 
 1. 프로젝트 선택 또는 생성
 2. MP3/WAV 업로드
-3. Cloudflare Whisper, Google STT V2, OpenRouter Qwen3-ASR 독립 전사
-4. 세 원본을 보존한 채 발화 시각 기준으로 정렬하고 동등 가중치로 통합 후보 생성
-5. 발화별 `3개 모델 일치`, `2개 모델 일치`, `모두 다름` 표시
+3. Cloudflare Whisper, Google STT V2 독립 전사 (OpenRouter는 신규 실행 비활성화, 과거 결과 호환)
+4. 두 AI 원본과 선택한 CLOVA 원본을 보존한 채 발화 시각 기준으로 정렬하고 통합 후보 생성
+5. 발화별 AI 합의 정도, CLOVA 보조 근거, 불일치·정렬 불확실성 표시
 6. 발화 클릭 시 해당 음성 구간 재생
 7. 모델 후보 선택 또는 직접 수정 후 사용자별 Firestore 저장
 8. 화자 이름 더블클릭 시 같은 화자 라벨 전체 변경
@@ -25,8 +25,8 @@ Firebase 인증 모드의 운영 화면에는 다음 경로만 표시한다.
 | API/작업자 | Google Cloud Run | Firebase ID Token 검증, 업로드 접수, ASR 작업, 검토 API |
 | 인증/DB | Firebase Auth + Firestore | Google 로그인, 사용자·프로젝트·실행·수정 이력 격리 |
 | 음성/원본 결과 | 비공개 Google Cloud Storage | 원본 MP3/WAV와 불변 ASR 응답 |
-| 긴 작업 | Cloud Tasks | 업로드 검증과 3개 ASR 실행 재시도·중복 방지 |
-| 비밀값 | Secret Manager | Cloudflare/OpenRouter 비밀값. Google API는 서비스 계정 ADC 사용 |
+| 긴 작업 | Cloud Tasks | 업로드 검증과 2개 AI 실행 재시도·중복 방지 |
+| 비밀값 | Secret Manager | Cloudflare 비밀값. OpenRouter 키는 과거 결과 호환용이며 신규 호출하지 않음. Google API는 서비스 계정 ADC 사용 |
 
 ## 0.41 운영 경계 구현 상태
 
@@ -38,7 +38,7 @@ Firebase 인증 모드의 운영 화면에는 다음 경로만 표시한다.
 - 제공자별 원문/조각 응답을 `ifGenerationMatch=0` 조건으로 GCS에 불변 저장
 - 외부 ASR 전송 의도를 GCS에 생성 조건부 기록해 중복 작업 재전송을 보수적으로 차단
 - Cloud Tasks REST 접수, 결정적 작업 이름, 30분 dispatch deadline, 서비스 계정 OIDC 검증
-- 한 전사 실행의 세 제공자 파이프라인은 최대 3개 작업자로 병렬 처리한다. 제공자별 분할 조각 순서와 전체 ASR 호출 수는 유지하며, 외부 응답 대기시간을 겹쳐 전체 완료 시간을 줄인다.
+- 한 신규 전사 실행의 Cloudflare·Google 파이프라인은 최대 2개 작업자로 병렬 처리한다. 제공자별 분할 조각 순서와 호출 수를 유지하며, OpenRouter는 SKIPPED로 기록한다. 과거 세 제공자 실행 결과는 읽기·비교 호환을 유지한다.
 - Firebase 소유권 확인 후 GCS 원본을 인증 스트림으로 재생
 - production API에서 핵심 프로젝트·업로드·전사·검토·내부 작업자 경로 외 연구용 API 제외
 

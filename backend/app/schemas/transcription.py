@@ -17,7 +17,13 @@ class RunInput(StrictModel):
 
 class LiveRunInput(StrictModel):
     request_id: UUID
-    consent: Literal["cloudflare_authorized_non_student", "three_asr_authorized_non_student"]
+    # Keep the legacy value for old clients, while new runs use the two-provider
+    # consent. The worker never dispatches OpenRouter for a new live run.
+    consent: Literal[
+        "cloudflare_authorized_non_student",
+        "two_asr_authorized_non_student",
+        "three_asr_authorized_non_student",
+    ]
     segmentation_strategy: Literal["fixed30", "webrtc_boundary"] = "fixed30"
     vad_mode: int = Field(default=1, ge=0, le=3, strict=True)
     plan_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")

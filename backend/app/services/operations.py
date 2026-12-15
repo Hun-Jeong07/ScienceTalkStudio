@@ -213,4 +213,4 @@ class OperationsService:
                 'connections': {'firebase': self.settings.auth_mode,
                                 'cloudflare': 'configured' if self.settings.asr_mode in {'cloudflare', 'multi'} else 'disabled',
                                 'google_stt': 'configured' if self.settings.asr_mode == 'multi' else 'not_connected',
-                                'openrouter': 'configured' if self.settings.asr_mode == 'multi' else 'not_connected'}}
+                                'openrouter': 'disabled_new_runs' if self.settings.asr_mode == 'multi' else 'not_connected'}}

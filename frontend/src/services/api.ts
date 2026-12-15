@@ -780,7 +780,7 @@ export const api = {
         method: "POST",
         body: body({
           request_id: requestId,
-          consent: "three_asr_authorized_non_student",
+          consent: "two_asr_authorized_non_student",
           ...selection,
         }),
       },
