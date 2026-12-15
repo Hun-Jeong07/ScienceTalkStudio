@@ -11,6 +11,7 @@ from app.schemas.models import now
 from app.services.audio_storage import file_lock
 from app.services.export import export_transcript
 from app.services.review_metrics import review_metrics
+from app.services.review_source import review_source_hash
 
 
 def sha(data): return hashlib.sha256(data).hexdigest()
@@ -77,7 +78,7 @@ class SnapshotService:
         if project['owner_uid'] != user.uid: raise HTTPException(404, '보존본을 찾을 수 없습니다.')
         metadata, saved, events = self.repo.capture(run)
         active, _, _ = self.review.repo.project(run, originals, metadata, saved)
-        result_hash = run['providers']['cloudflare']['result_sha256']
+        result_hash = review_source_hash(run)
         if (payload.result_sha256 != result_hash or payload.structure_revision != metadata.get('revision', 0)
                 or payload.segment_revisions != {s['id']:s['revision'] for s in active}):
             raise HTTPException(409, '저장본이 바뀌었습니다. 저장본을 다시 불러오세요.')
@@ -88,7 +89,7 @@ class SnapshotService:
         snapshot = {'id':sid,'captured_at':captured_at,'owner_uid':user.uid,'read_only':True,'label':payload.label}
         transcript = {'id':rid,'project_id':pid,'job_id':jid,'run_id':rid,'mode':run['mode'],'title':job['file_name'],
                       'project_title':project['title'],'writable':False,'snapshot':snapshot,'export_scope':'immutable_reviewed_snapshot',
-                      'source':{'provider':'cloudflare','model':canonical.model,
+                      'source':{'provider':canonical.provider,'model':canonical.model,
                                 'source_sha256':run['source_sha256'],'result_sha256':result_hash},
                       'audio':{**job['audio'],'size_bytes':job['size_bytes'],'participant_count':job.get('participant_count')},
                       'segments':active,'structure_revision':metadata.get('revision',0),
@@ -192,7 +193,7 @@ class SnapshotService:
                 if rows[path]['request_fingerprint']!=fingerprint: raise HTTPException(409, '같은 요청 ID의 내용이 다릅니다.')
                 return rows[path],[]
             # Run metadata is immutable with respect to the ASR result reference.
-            if not current or current['providers']['cloudflare'].get('result_sha256')!=payload.result_sha256: raise HTTPException(409, '원본 결과 참조가 바뀌었습니다.')
+            if not current or review_source_hash(current)!=payload.result_sha256: raise HTTPException(409, '원본 결과 참조가 바뀌었습니다.')
             return row,[(path,row,True)]
         saved=self.repo.atomic(['users/'+user.uid,project,run_path,path],reserve)
         return self.materialize(path,saved,user,data if saved['capture_digest']==row['capture_digest'] else None)

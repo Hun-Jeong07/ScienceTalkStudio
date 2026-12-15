@@ -13,6 +13,9 @@ from pydantic import BaseModel
 from app.schemas.models import CanonicalSegment
 
 PROVIDERS = {"cloudflare": "Cloudflare Whisper", "google": "Google STT V2", "openrouter": "OpenRouter Qwen"}
+# CLOVA Note is an imported, immutable transcript.  It is deliberately not in
+# PROVIDERS because that mapping drives external/mock ASR execution loops.
+RESULT_PROVIDERS = {**PROVIDERS, "clova": "CLOVA Note"}
 FailureStage = Literal["response_json", "recognition_shape", "transcript_field", "word_timing"]
 
 

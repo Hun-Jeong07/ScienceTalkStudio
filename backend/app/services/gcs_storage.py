@@ -120,6 +120,11 @@ class GCSAudioStorage:
     def result_name(self, job_id, run_id, key):
         return f"jobs/{self._uuid(job_id)}/runs/{self._uuid(run_id)}/{key}.json"
 
+    def artifact_name(self, job_id, run_id, name):
+        if name != "clova-source.xlsx":
+            raise HTTPException(422, "허용되지 않은 실행 첨부 파일입니다.")
+        return f"jobs/{self._uuid(job_id)}/runs/{self._uuid(run_id)}/{name}"
+
     def reserve_dispatch(self, job_id, run_id, provider, piece_index):
         name = f"jobs/{self._uuid(job_id)}/runs/{self._uuid(run_id)}/dispatch/{provider}-{piece_index:04d}"
         try:
@@ -142,13 +147,31 @@ class GCSAudioStorage:
         except NotFound:
             raise HTTPException(404, "저장된 제공자 결과가 없습니다.") from None
 
+    def upload_artifact(self, job_id, run_id, name, data):
+        blob = self.bucket.blob(self.artifact_name(job_id, run_id, name))
+        try:
+            blob.upload_from_string(
+                data,
+                content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                if_generation_match=0,
+            )
+        except PreconditionFailed:
+            if blob.download_as_bytes() != data:
+                raise HTTPException(409, "업로드 원본은 덮어쓸 수 없습니다.") from None
+
+    def download_artifact(self, job_id, run_id, name):
+        try:
+            return self.bucket.blob(self.artifact_name(job_id, run_id, name)).download_as_bytes()
+        except NotFound:
+            raise HTTPException(404, "저장된 업로드 원본이 없습니다.") from None
+
     def prepare_run(self, job_id, run_id):
         folder = self.folder(job_id) / "runs" / self._uuid(run_id)
         folder.mkdir(parents=True, exist_ok=True, mode=0o700)
         prefix = f"jobs/{self._uuid(job_id)}/runs/{self._uuid(run_id)}/"
         for blob in self.client.list_blobs(self.bucket, prefix=prefix):
             name = blob.name.removeprefix(prefix)
-            if "/" not in name and name.endswith(".json"):
+            if "/" not in name and (name.endswith(".json") or name == "clova-source.xlsx"):
                 blob.download_to_filename(str(folder / name))
         return folder
 

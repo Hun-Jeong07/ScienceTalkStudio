@@ -16,8 +16,12 @@ const names: Record<ProviderKey, string> = {
   cloudflare: "Cloudflare Whisper",
   google: "Google STT V2",
   openrouter: "OpenRouter Qwen",
+  clova: "CLOVA Note",
 };
-const keys = Object.keys(names) as ProviderKey[];
+type LiveProviderKey = Exclude<ProviderKey, "clova">;
+// Live execution controls remain the three external ASRs. CLOVA is added from
+// the authenticated review screen and must never enter an external-call loop.
+const keys: LiveProviderKey[] = ["cloudflare", "google", "openrouter"];
 const states = {
   PENDING: "대기",
   RUNNING: "처리 중",
@@ -37,6 +41,10 @@ const runStates = {
 };
 const active = (run?: TranscriptionRun) =>
   !!run && ["QUEUED", "RUNNING"].includes(run.status);
+const succeededKeys = (run: TranscriptionRun) =>
+  (Object.entries(run.providers) as [ProviderKey, TranscriptionRun["providers"]["cloudflare"]][])
+    .filter(([, state]) => state?.status === "SUCCEEDED")
+    .map(([key]) => key);
 function overallProgress(run: TranscriptionRun) {
   const states = keys.map((key) => run.providers[key]);
   const total = states.reduce(
@@ -98,7 +106,7 @@ function LegacyTranscriptionPanel({
   const [selected, setSelected] = useState(() =>
     hashParams().get("job") === job.id ? hashParams().get("run") || "" : "",
   );
-  const [provider, setProvider] = useState<ProviderKey>("cloudflare");
+  const [provider, setProvider] = useState<LiveProviderKey>("cloudflare");
   const [scenario, setScenario] = useState<RunScenario>("disagreement");
   const [result, setResult] = useState<ProviderResult | null>(null);
   const [resultKey, setResultKey] = useState("");
@@ -491,7 +499,7 @@ function LegacyTranscriptionPanel({
                       }}
                     />
                   )}
-                  {run.providers.cloudflare.status === "SUCCEEDED" &&
+                  {succeededKeys(run).length > 0 &&
                     onOpenReview && (
                       <button
                         className="button primary"
@@ -613,11 +621,9 @@ function LiveTranscriptionPanel({
       ? { segmentation_strategy: strategy, vad_mode: vadMode }
       : undefined;
   const planReady = !selection || !!selectedPlan;
-  const hasEditableResult =
-    !!run && run.providers.cloudflare.status === "SUCCEEDED";
-  const successfulProviderCount = run
-    ? keys.filter((key) => run.providers[key].status === "SUCCEEDED").length
-    : 0;
+  const successful = run ? succeededKeys(run) : [];
+  const hasEditableResult = successful.length > 0;
+  const successfulProviderCount = successful.length;
 
   useEffect(() => {
     let alive = true;
@@ -754,8 +760,8 @@ function LiveTranscriptionPanel({
           )}
           {run.status === "PARTIAL" && hasEditableResult && (
             <p role="status">
-              일부 제공자만 완료되었습니다. 편집기는 Cloudflare Whisper의 저장 결과를
-              기준으로 엽니다.
+              일부 제공자만 완료되었습니다. 편집기는 {names[successful[0]]} 저장 결과를
+              기준으로 열고, 완료된 다른 결과를 후보로 함께 표시합니다.
             </p>
           )}
           {!inProgress && successfulProviderCount >= 2 && (

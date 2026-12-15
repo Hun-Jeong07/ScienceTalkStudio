@@ -2,7 +2,7 @@
 
 ## 정식 서비스 핵심 경로
 
-Firebase 운영 화면은 **음성 업로드 → 3개 ASR 독립 전사 → 발화별 합의 표시 → 구간 듣기·후보 선택·직접 수정 → 화자 일괄 이름 변경 → Enter 발화 분할 → 저장·다운로드**에 집중합니다. 과거의 연구 보조 패널과 모의 실행 도구는 개발·회귀 검증 모드에만 남고 정식 화면에는 나타나지 않습니다.
+Firebase 운영 화면은 **음성 업로드 → 3개 ASR 독립 전사 → 같은 MP3의 클로바노트 엑셀을 선택적으로 네 번째 결과로 추가 → 발화별 합의 근거 표시 → 구간 듣기·후보 선택·직접 수정 → 내부 화자 ID 기반 일괄 이름 변경 → Enter 발화 분할 → 저장·다운로드**에 집중합니다. 과거의 연구 보조 패널과 모의 실행 도구는 개발·회귀 검증 모드에만 남고 정식 화면에는 나타나지 않습니다. 엑셀 형식과 확인 절차는 [클로바노트 가져오기](docs/clova-import.md)를 참조하세요.
 
 정식 서비스는 [sciencetalk-studio.vercel.app](https://sciencetalk-studio.vercel.app/)에서 실행됩니다. Vercel 프런트엔드, Cloud Run Python API, Firebase Auth/Firestore, 비공개 GCS, Cloud Tasks, Secret Manager를 연결했으며 배포 상태와 남은 실제 자료 검증 범위는 [운영 배포 기록](docs/production-deployment.md)에 구분해 기록합니다.
 

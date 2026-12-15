@@ -179,6 +179,10 @@ def test_production_contract_exposes_only_core_and_oidc_worker_routes(tmp_path):
     assert "/internal/tasks/audio-validation" in paths
     assert "/api/v1/projects/{project_id}/jobs/{job_id}/runs/multi" in paths
     assert "/api/v1/projects/{project_id}/jobs/{job_id}/runs/{run_id}/transcript" in paths
+    # Review comparison/evidence must remain available to the authenticated
+    # Firebase editor in production; otherwise the panel fails with 404.
+    assert "/api/v1/projects/{project_id}/jobs/{job_id}/runs/{run_id}/comparison" in paths
+    assert "/api/v1/projects/{project_id}/jobs/{job_id}/runs/{run_id}/validation/preview" in paths
     assert "/api/v1/projects/{project_id}/science-terms" not in paths
     assert "/api/v1/transcripts/demo" not in paths
 

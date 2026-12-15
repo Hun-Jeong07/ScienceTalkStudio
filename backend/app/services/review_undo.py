@@ -4,6 +4,7 @@ import hashlib
 import json
 
 from fastapi import HTTPException
+from app.services.review_source import review_source_hash
 
 
 def stack_entry(event):
@@ -19,7 +20,7 @@ def load_stack(repo, run, metadata):
     if not revision:
         return []
     events = repo.structural_events(run, revision)
-    source_hash = run["providers"]["cloudflare"]["result_sha256"]
+    source_hash = review_source_hash(run)
     if (len(events) != revision or revision > 200
             or any(e.get("operation") not in {"SPLIT", "MERGE", "INSERT", "DELETE", "RESTORE", "DEDUPLICATE", "RESTORE_DUPLICATE"} or e["after_structure_revision"] != i + 1
                    or e.get("source_result_sha256") != source_hash for i, e in enumerate(events))):
@@ -36,7 +37,7 @@ def load_redo_stack(repo, run, metadata):
     # 0.15 stored UNDO events but no redo stack. Only the contiguous UNDO tail is eligible.
     events = repo.recent_structural_events(run, revision)
     tail = []
-    source_hash = run["providers"]["cloudflare"]["result_sha256"]
+    source_hash = review_source_hash(run)
     for event in events:
         if event.get("operation") != "UNDO":
             break
@@ -77,10 +78,10 @@ def history_state(repo, run, metadata, saved, direction):
             return None
         entry = stack[-1]
         target = repo.event(run, entry["event_id"])
-        reason = blocked_reason(target, entry, saved, run["providers"]["cloudflare"]["result_sha256"], direction)
+        reason = blocked_reason(target, entry, saved, review_source_hash(run), direction)
         if not target:
             raise HTTPException(409, reason)
-        fields = ("id", "text", "speaker", "start_ms", "end_ms", "status", "revision")
+        fields = ("id", "text", "speaker_id", "speaker", "start_ms", "end_ms", "status", "revision")
         preview = lambda s: {key: s[key] for key in fields}
         return {"event_id": target["id"], "operation": operation_kind(target), permission: not reason,
                 "blocked_reason": reason, "created_at": target["created_at"],

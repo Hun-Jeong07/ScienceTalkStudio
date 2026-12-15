@@ -39,6 +39,9 @@ def test_mock_all_six_stages_are_explicit_and_no_vad_or_writes_or_external_calls
     assert result['summary']['stages']['speech']['NOT_ANALYZED']==6
     assert result['summary']['stages']['terms']['NOT_ANALYZED']==6
     assert result['summary']['stages']['additional']['NOT_REQUESTED']==6
+    assert result['stage_definitions'] == list(module.EIGHT_STAGES)
+    assert all(list(row['pipeline_stages']) == list(module.EIGHT_STAGES) for row in result['units'])
+    assert result['summary']['eight_stages']['providers']['PASS'] == 6
     assert result['summary']['human_confirmed']==0 and result['summary']['automatic_candidates']==0
     assert result['external_asr_calls']==0 and not result['official_curriculum_verified']
     assert all(list(row['stages'])==list(module.STAGES) for row in result['units'])

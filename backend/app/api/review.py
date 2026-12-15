@@ -118,6 +118,7 @@ class SplitInput(DeleteInput):
 
 class SpeakerRenameInput(StrictModel):
     request_id: UUID
+    speaker_id: str | None = Field(default=None, min_length=1, max_length=100, pattern=r"^[A-Za-z0-9:_-]+$")
     from_speaker: str = Field(min_length=1, max_length=30)
     to_speaker: str = Field(min_length=1, max_length=30)
     segment_revisions: dict[

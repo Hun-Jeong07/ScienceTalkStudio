@@ -261,7 +261,7 @@ describe("모의 전사 실행과 결과", () => {
       />,
     );
 
-    expect(await screen.findByText("일부 제공자만 완료되었습니다. 편집기는 Cloudflare Whisper의 저장 결과를 기준으로 엽니다.")).toBeInTheDocument();
+    expect(await screen.findByText(/일부 제공자만 완료되었습니다.*Cloudflare Whisper.*완료된 다른 결과를 후보로 함께 표시/)).toBeInTheDocument();
     expect(screen.getByText("OpenRouter Qwen · 실패")).toBeInTheDocument();
     fireEvent.click(await screen.findByRole("button", { name: "성공 결과 편집" }));
     expect(onOpenReview).toHaveBeenCalledWith({
@@ -308,10 +308,10 @@ describe("모의 전사 실행과 결과", () => {
         google: "SUCCEEDED",
         openrouter: "FAILED",
       },
-      editable: false,
+      editable: true,
     },
   ] as const)(
-    "$status 상태의 제공자 결과에 맞게 편집 진입을 제한한다",
+    "$status 상태에서 성공한 제공자 결과가 있을 때만 편집기에 진입한다",
     async ({ label, status, providers, editable }) => {
       vi.stubEnv("VITE_AUTH_MODE", "firebase");
       const stateFor = (providerStatus: RunProviderState["status"]) => ({

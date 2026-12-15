@@ -28,17 +28,19 @@ const original: Transcript = {
   segments: [
     {
       id: "v1", start_ms: 1000, end_ms: 5000, timestamp_source: "provider",
-      speaker: "발화자 1", text: "나는 과학을 잘해 응 그래", original_text: "나는 과학을 잘해 응 그래",
+      speaker_id: "google:1", speaker: "발화자 1", text: "나는 과학을 잘해 응 그래", original_text: "나는 과학을 잘해 응 그래",
       candidates: [
         { provider: "Cloudflare Whisper", text: "나는 과학을 잘해 응 그래" },
         { provider: "Google STT V2", text: "나는 과학을 잘해. 응 그래." },
         { provider: "OpenRouter Qwen", text: "나는 과학을 잘해 응 그래" },
       ],
       agreement: "PARTIAL_AGREEMENT", status: "NEEDS_REVIEW", revision: 1, reviewed_by: null, reasons: [],
+      alignment_confidence: "MEDIUM",
+      agreement_evidence: { exact_text_support: 3, represented_providers: 4, successful_providers: 4, majority_is_not_ground_truth: true },
     },
     {
       id: "v2", start_ms: 5000, end_ms: 7000, timestamp_source: "provider",
-      speaker: "발화자 1", text: "다음 말", original_text: "다음 말",
+      speaker_id: "google:1", speaker: "발화자 1", text: "다음 말", original_text: "다음 말",
       candidates: [{ provider: "Cloudflare Whisper", text: "다음 말" }],
       agreement: "DISAGREEMENT", status: "NEEDS_REVIEW", revision: 2, reviewed_by: null, reasons: [],
     },
@@ -60,9 +62,10 @@ beforeEach(() => {
   }));
 });
 
-it("shows consensus labels and selects one provider candidate", () => {
+it("shows agreement labels and selects one provider candidate", () => {
   render(<Harness />);
-  expect(screen.getByText("2개 모델 일치")).toBeInTheDocument();
+  expect(screen.getByText("3/4개 결과 일치")).toBeInTheDocument();
+  expect(screen.getByText("정렬 확인 권장")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: /Google STT V2/ }));
   expect(screen.getByLabelText("최종 발화문")).toHaveValue("나는 과학을 잘해. 응 그래.");
 });
@@ -113,18 +116,25 @@ it("stops media and releases its source when the editor unmounts", async () => {
 });
 
 it("renames every utterance with the same speaker label", async () => {
-  vi.mocked(api.renameRunSpeaker).mockResolvedValue({
-    ...original,
-    segments: original.segments.map((segment) => ({ ...segment, speaker: "교사", revision: segment.revision + 1 })),
-  });
+  vi.mocked(api.renameRunSpeaker)
+    .mockResolvedValueOnce({
+      ...original,
+      segments: original.segments.map((segment) => ({ ...segment, speaker: "교사", revision: segment.revision + 1 })),
+    })
+    .mockResolvedValueOnce(original);
   render(<Harness />);
   fireEvent.doubleClick(screen.getByRole("button", { name: /더블클릭해 전체 이름 변경/ }));
   fireEvent.change(screen.getByLabelText("화자 이름"), { target: { value: "교사" } });
   fireEvent.click(screen.getByRole("button", { name: "전체 변경" }));
   await waitFor(() => expect(api.renameRunSpeaker).toHaveBeenCalledWith(context, expect.objectContaining({
-    from_speaker: "발화자 1", to_speaker: "교사", segment_revisions: { v1: 1, v2: 2 },
+    speaker_id: "google:1", from_speaker: "발화자 1", to_speaker: "교사", segment_revisions: { v1: 1, v2: 2 },
   })));
   expect(await screen.findByText(/같은 화자의 발화 2개/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "이름 변경 되돌리기" }));
+  await waitFor(() => expect(api.renameRunSpeaker).toHaveBeenLastCalledWith(context, expect.objectContaining({
+    speaker_id: "google:1", from_speaker: "교사", to_speaker: "발화자 1", segment_revisions: { v1: 2, v2: 3 },
+  })));
+  expect(await screen.findByText("발화자 이름 변경을 되돌렸습니다.")).toBeInTheDocument();
 });
 
 it("saves the draft then splits at the Enter cursor", async () => {

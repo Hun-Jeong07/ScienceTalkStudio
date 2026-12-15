@@ -6,6 +6,11 @@ export type ValidationStage =
   | "speaker"
   | "additional"
   | "human";
+export type EightStage =
+  | "preprocess"
+  | "providers"
+  | "alignment"
+  | ValidationStage;
 export type StageStatus = "PASS" | "HOLD" | "NOT_ANALYZED" | "NOT_REQUESTED";
 export interface StageEvidence {
   status: StageStatus;
@@ -32,6 +37,8 @@ export interface PipelineUnit {
   terms: string[];
   flags: string[];
   stages: Record<ValidationStage, StageEvidence>;
+  /** Added in schema v2; legacy reports only have `stages`. */
+  pipeline_stages?: Record<EightStage, StageEvidence>;
   automatic_candidate: boolean;
   human_confirmed: boolean;
   needs_review: boolean;
@@ -86,6 +93,10 @@ export interface PipelineResult {
         denominator: number;
         pass_rate: number | null;
       }
+    >;
+    eight_stages?: Record<
+      EightStage,
+      Record<StageStatus, number> & { denominator: number; pass_rate: number | null }
     >;
     cumulative: {
       through: ValidationStage;

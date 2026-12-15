@@ -10,7 +10,7 @@ import unicodedata
 
 from fastapi import HTTPException
 
-from app.providers.contracts import PROVIDERS, ProviderTranscript
+from app.providers.contracts import RESULT_PROVIDERS, ProviderTranscript
 
 
 class AlignmentLimit(Exception):
@@ -108,6 +108,10 @@ def known_time(segment):
             and 0 <= segment.start_ms < segment.end_ms and segment.timestamp_source != "unknown")
 
 
+def known_start(segment):
+    return segment.start_ms is not None and segment.start_ms >= 0 and segment.timestamp_source != "unknown"
+
+
 def risk_flags(texts, terms):
     texts = [unicodedata.normalize("NFC", text) for text in texts]
     if len(texts) < 2:
@@ -130,7 +134,7 @@ def risk_flags(texts, terms):
 
 
 def compare(transcripts, provider_states, terms=()):
-    ordered = [key for key in PROVIDERS if key in transcripts]
+    ordered = [key for key in RESULT_PROVIDERS if key in transcripts]
     entries = [(key, s) for key in ordered for s in transcripts[key].segments if s.text.strip()]
     if len(entries) > 5000 or sum(len(s.text) for _, s in entries) > 150_000:
         raise HTTPException(422, "결과가 큽니다. 비교할 녹음을 더 짧게 나누세요.")
@@ -142,19 +146,42 @@ def compare(transcripts, provider_states, terms=()):
             groups.append([])
         groups[-1].append(entry)
         end = max(end, entry[1].end_ms)
-    groups.extend([[entry] for entry in entries if not known_time(entry[1])])
+    uncertain_groups = set()
+    for entry in (entry for entry in entries if not known_time(entry[1]) and known_start(entry[1])):
+        matches = []
+        for i, group in enumerate(groups):
+            starts = [s.start_ms for _, s in group if known_time(s)]
+            ends = [s.end_ms for _, s in group if known_time(s)]
+            if starts and min(starts) - 1500 <= entry[1].start_ms < max(ends) + 1500:
+                matches.append(i)
+        if len(matches) == 1:
+            groups[matches[0]].append(entry)
+        elif matches:
+            chosen = min(matches, key=lambda i: abs(min(s.start_ms for _, s in groups[i] if known_time(s)) - entry[1].start_ms))
+            groups[chosen].append(entry)
+            uncertain_groups.add(chosen)
+        else:
+            groups.append([entry])
+            uncertain_groups.add(len(groups) - 1)
+    for entry in (entry for entry in entries if not known_start(entry[1])):
+        groups.append([entry])
+        uncertain_groups.add(len(groups) - 1)
     rows, budget = [], [4_000_000]
-    unknown_providers = {p for p, s in entries if not known_time(s)}
+    timeless_providers = {p for p, s in entries if not known_start(s)}
     for index, group in enumerate(groups):
-        valid_time = all(known_time(s) for _, s in group)
+        ranged = [(p, s) for p, s in group if known_time(s)]
+        valid_time = bool(ranged)
+        has_start_only = any(known_start(s) and not known_time(s) for _, s in group)
         by_provider = {p: [s for key, s in group if key == p] for p in ordered}
         candidates = [{"provider": p, "text": " ".join(s.text for s in by_provider[p]),
                        "segments": [s.model_dump() for s in by_provider[p]]} for p in ordered]
         texts = [c["text"] for c in candidates if c["text"].strip()]
         represented = {c["provider"] for c in candidates if c["text"].strip()}
-        missing = [p for p in ordered if p not in represented and p not in unknown_providers] if valid_time else []
+        missing = [p for p in ordered if p not in represented and p not in timeless_providers] if valid_time else []
         flags = risk_flags(texts, terms)
-        uncertain = not valid_time or any(p not in represented for p in unknown_providers)
+        uncertain = not valid_time or index in uncertain_groups or any(p not in represented for p in timeless_providers)
+        if has_start_only:
+            flags.append("START_ONLY_TIMESTAMPS")
         if any(s.timestamp_source == "chunk" for _, s in group):
             flags.append("COARSE_TIMESTAMPS")
         for parts in by_provider.values():
@@ -171,7 +198,7 @@ def compare(transcripts, provider_states, terms=()):
             status = "UNALIGNED"
         elif missing:
             status = "MISSING_IN_ONE" if len(missing) == 1 else "MISSING_IN_MULTIPLE"
-        elif len(texts) == 3 and len({tuple(tokens(t, 'char')) for t in texts}) == 1:
+        elif len(texts) >= 3 and len(texts) == len(ordered) and len({tuple(tokens(t, 'char')) for t in texts}) == 1:
             status = "AGREED"
         elif len(texts) >= 2 and any(tokens(a, 'char') == tokens(b, 'char') for a, b in combinations(texts, 2)):
             status = "PARTIAL_AGREEMENT"
@@ -185,18 +212,22 @@ def compare(transcripts, provider_states, terms=()):
                 status, eligible, char_vote, word_vote = "UNALIGNED", False, None, None
                 flags.append("ALIGNMENT_LIMIT")
         auto_pass = status == "AGREED" and not any(f != "SPEAKER_UNCERTAIN" for f in flags)
-        rows.append({"id": f"v{index + 1}", "start_ms": min(s.start_ms for _, s in group) if valid_time else None,
-                     "end_ms": max(s.end_ms for _, s in group) if valid_time else None,
+        exact_support = max(Counter(tuple(tokens(text, "char")) for text in texts).values(), default=0)
+        rows.append({"id": f"v{index + 1}", "start_ms": min(s.start_ms for _, s in ranged) if valid_time else None,
+                     "end_ms": max(s.end_ms for _, s in ranged) if valid_time else None,
                      "status": status, "flags": sorted(set(flags)), "missing_providers": missing,
                      "candidates": candidates, "character_vote": char_vote, "word_vote": word_vote,
-                     "comparable": eligible, "auto_pass": auto_pass})
+                     "comparable": eligible, "auto_pass": auto_pass,
+                     "alignment_confidence": "LOW" if uncertain else "MEDIUM" if has_start_only else "HIGH",
+                     "agreement_evidence": {"exact_text_support": exact_support, "represented_providers": len(represented),
+                                            "successful_providers": len(ordered), "majority_is_not_ground_truth": True}})
     counts = Counter(row["status"] for row in rows)
     total = len(rows)
     agreed = sum(row["auto_pass"] for row in rows)
     comparable = sum(row["comparable"] for row in rows)
     duration = sum(row["end_ms"] - row["start_ms"] for row in rows if row["start_ms"] is not None)
     passed_duration = sum(row["end_ms"] - row["start_ms"] for row in rows if row["auto_pass"] and row["start_ms"] is not None)
-    return {"algorithm": "progressive-equal-vote-v1", "provider_states": provider_states,
+    return {"algorithm": "time-overlap-progressive-equal-vote-v2", "provider_states": provider_states,
             "successful_providers": ordered, "glossary": list(terms), "segments": rows,
             "summary": {"total_units": total, "comparable_units": comparable, "auto_pass_units": agreed,
                         "review_units": total - agreed, "auto_pass_rate": agreed / total if total else None,

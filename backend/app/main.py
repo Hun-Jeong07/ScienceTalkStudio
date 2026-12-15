@@ -10,6 +10,7 @@ from app.api.projects import approved_user, router as projects_router
 from app.api.users import router as users_router
 from app.api.jobs import router as jobs_router
 from app.api.transcription import router as transcription_router
+from app.api.clova_import import router as clova_import_router
 from app.api.review import router as review_router
 from app.api.validation import router as validation_router
 from app.api.science_terms import router as science_terms_router
@@ -52,7 +53,11 @@ class CORSFastAPI(FastAPI):
             allow_origins=settings.allowed_origins,
             allow_credentials=False,
             allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
-            allow_headers=["Authorization", "Content-Type", "Range"],
+            allow_headers=[
+                "Authorization", "Content-Type", "Range",
+                "X-ScienceTalk-Workbook-SHA256", "X-ScienceTalk-Source-SHA256",
+                "X-ScienceTalk-Same-Recording",
+            ],
             expose_headers=[
                 "Accept-Ranges",
                 "Content-Length",
@@ -128,10 +133,18 @@ def create_app(settings: Settings | None = None, repository=None, identity=None,
     api.include_router(users_router)
     api.include_router(jobs_router)
     api.include_router(transcription_router)
+    api.include_router(clova_import_router)
     api.include_router(review_router)
+    # Comparison and the evidence pipeline are part of the authenticated
+    # review workflow, including Firebase production mode.  They do not
+    # expose storage or provider credentials and keep the same project
+    # ownership checks as the transcript editor.  Keeping them outside the
+    # research/admin-only block avoids a production 404 when the editor asks
+    # for comparison or validation evidence.
+    api.include_router(validation_router)
+    api.include_router(pipeline_router)
     if settings.app_env != "production":
         # Research/development panels stay available for regression work, not the focused service.
-        api.include_router(validation_router)
         api.include_router(science_terms_router)
         api.include_router(operations_router)
         api.include_router(retention_router)
@@ -140,7 +153,6 @@ def create_app(settings: Settings | None = None, repository=None, identity=None,
         api.include_router(dashboard_router)
         api.include_router(access_audit_router)
         api.include_router(research_evaluation_router)
-        api.include_router(pipeline_router)
     if settings.task_backend == "cloud_tasks":
         api.include_router(internal_tasks_router)
 

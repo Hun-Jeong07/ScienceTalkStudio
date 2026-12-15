@@ -7,6 +7,7 @@ from fastapi import HTTPException
 from app.schemas.models import now
 from app.services.review_insert import between
 from app.services.review_undo import load_stack, operation_kind
+from app.services.review_source import review_source_hash
 
 
 def is_manual(segment):
@@ -15,7 +16,7 @@ def is_manual(segment):
 
 
 def deletion_candidates(review, run, metadata, saved, bases):
-    source_hash = run["providers"]["cloudflare"]["result_sha256"]
+    source_hash = review_source_hash(run)
     legacy = None
     result = []
     for key, record in saved.items():
@@ -65,7 +66,7 @@ def deleted(review, project_id, job_id, run_id, user):
         items.append({"segment": segment, "deletion_event_id": event["id"], "deleted_at": event["created_at"],
                       "deleted_by": event["editor_name"], "can_restore": not reason, "blocked_reason": reason})
     return {"structure_revision": metadata.get("revision", 0), "segment_revisions": {s["id"]: s["revision"] for s in active},
-            "source_sha256": run["source_sha256"], "result_sha256": run["providers"]["cloudflare"]["result_sha256"], "items": items}
+            "source_sha256": run["source_sha256"], "result_sha256": review_source_hash(run), "items": items}
 
 
 def restore(review, project_id, job_id, run_id, payload, user):

@@ -14,8 +14,13 @@ from app.services.study_timing import StudyTiming
 from app.services.validation import analyze_run, risk_flags, tokens
 from app.services.speech_activity import analyze_speech
 from app.services.export import safe_cell
+from app.services.review_source import anchor_provider, successful_providers
 
+# ``STAGES`` is the legacy six-field contract used by saved reports.  Keep it
+# stable so old reports remain readable, while ``EIGHT_STAGES`` exposes the
+# user-facing eight-step pipeline requested by the review workflow.
 STAGES = ('agreement', 'speech', 'terms', 'speaker', 'additional', 'human')
+EIGHT_STAGES = ('preprocess', 'providers', 'alignment', 'agreement', 'speech', 'terms', 'additional', 'human')
 IMPORTANT = {'NEGATION_DIFFERENCE','NUMBER_DIFFERENCE','UNIT_DIFFERENCE','DIRECTION_DIFFERENCE'}
 
 
@@ -57,6 +62,25 @@ def human_stage(parts):
     return {**outcome,'saved_review_evidence':evidence}
 
 
+def eight_stage_evidence(comparison, row, vad_reason):
+    """Return explicit evidence for the eight-step UI without inventing work.
+
+    The legacy per-unit ``stages`` object stays unchanged for report
+    compatibility.  These fields distinguish work that was not requested or
+    not exposed by the local pipeline from a successful verification.
+    """
+    mode = comparison.get('mode')
+    preprocess = stage('NOT_ANALYZED', 'MOCK_TEXT_NOT_FROM_AUDIO' if mode == 'mock' else 'PREPROCESSING_NOT_EXPOSED')
+    provider_count = len(comparison.get('successful_providers') or [])
+    providers = (stage('PASS', 'PROVIDER_RESULTS_AVAILABLE') if provider_count >= 2
+                 else stage('NOT_ANALYZED', 'AT_LEAST_TWO_PROVIDERS_REQUIRED'))
+    precise = timed(row) and 'COARSE_TIMESTAMPS' not in row.get('flags', []) and row.get('status') != 'UNALIGNED'
+    alignment = (stage('PASS', 'TIME_OVERLAP_ALIGNMENT') if precise
+                 else stage('HOLD', 'TIME_ALIGNMENT_UNCERTAIN') if row.get('start_ms') is not None
+                 else stage('NOT_ANALYZED', 'NO_TIMESTAMPS'))
+    return {'preprocess': preprocess, 'providers': providers, 'alignment': alignment}
+
+
 def classify(comparison, review, catalog, vad, vad_reason):
     """Keep each stage's denominator explicit; no scientific content is corrected."""
     rows=[]; covered=[]; linked=set(); parts=(review or {}).get('segments',[])
@@ -64,13 +88,15 @@ def classify(comparison, review, catalog, vad, vad_reason):
     for row in comparison['segments']:
         candidates=[{'provider':candidate['provider'],'text':candidate['text'],
                      'segment_ids':[s['id'] for s in candidate['segments']]} for candidate in row['candidates']]
-        source_ids={s['id'] for candidate in row['candidates'] if candidate['provider']=='cloudflare' for s in candidate['segments']}
+        anchor = (comparison.get('review_anchor') or (comparison.get('successful_providers') or
+                  [candidate['provider'] for candidate in row['candidates']])[0])
+        source_ids={s['id'] for candidate in row['candidates'] if candidate['provider']==anchor for s in candidate['segments']}
         saved=[part for part in parts if source_ids.intersection(part.get('source_segment_ids',[part['id']]))]
         linked.update(part['id'] for part in saved)
         precise=timed(row) and 'COARSE_TIMESTAMPS' not in row['flags'] and row['status']!='UNALIGNED'
         if precise: covered.append([row['start_ms'],row['end_ms']])
         agreement=(stage('NOT_ANALYZED',row['status']) if row['status'] in {'UNALIGNED','INSUFFICIENT_EVIDENCE'} else
-                   stage('PASS','THREE_TEXTS_AGREE') if row['auto_pass'] else stage('HOLD',row['status'],*sorted(IMPORTANT.intersection(row['flags']))))
+                   stage('PASS','ALL_AVAILABLE_TEXTS_AGREE') if row['auto_pass'] else stage('HOLD',row['status'],*sorted(IMPORTANT.intersection(row['flags']))))
         if vad is None: speech=stage('NOT_ANALYZED',vad_reason)
         elif not precise: speech=stage('NOT_ANALYZED','IMPRECISE_TRANSCRIPT_TIMES')
         elif any(a<row['end_ms'] and b>row['start_ms'] for a,b in vad['intervals']): speech=stage('PASS','VAD_INTERSECTS_TEXT')
@@ -90,7 +116,11 @@ def classify(comparison, review, catalog, vad, vad_reason):
         rows.append({'id':row['id'],'kind':'asr','start_ms':row['start_ms'],'end_ms':row['end_ms'],'candidates':candidates,
                      'review_ids':[part['id'] for part in saved], 'terms':matches,'flags':row['flags'],
                      'stages':{'agreement':agreement,'speech':speech,'terms':terms,'speaker':speaker,
-                               'additional':stage('NOT_REQUESTED','SELECT_SAVED_UNITS_FOR_LOCAL_CONTEXT'), 'human':human_stage(saved)}})
+                               'additional':stage('NOT_REQUESTED','SELECT_SAVED_UNITS_FOR_LOCAL_CONTEXT'), 'human':human_stage(saved)},
+                     'pipeline_stages': {**eight_stage_evidence(comparison, row, vad_reason),
+                                        'agreement': agreement, 'speech': speech, 'terms': terms,
+                                        'additional': stage('NOT_REQUESTED','SELECT_SAVED_UNITS_FOR_LOCAL_CONTEXT'),
+                                        'human': human_stage(saved)}})
     gap_count=0
     if vad is not None:
         covered=union(covered)
@@ -108,7 +138,15 @@ def classify(comparison, review, catalog, vad, vad_reason):
                     'review_ids':[part['id'] for part in gap_parts], 'terms':[], 'flags':['POSSIBLE_ALL_PROVIDER_GAP'],
                     'stages':{'agreement':stage('NOT_ANALYZED','NO_PRECISE_TEXT_IN_VAD_RANGE'),'speech':stage('HOLD','VAD_WITHOUT_PRECISE_TEXT_COVERAGE'),
                               'terms':stage('NOT_ANALYZED','NO_TEXT'),'speaker':stage('NOT_ANALYZED','NO_DIARIZATION'),
-                              'additional':stage('NOT_REQUESTED','SELECT_SAVED_UNITS_FOR_LOCAL_CONTEXT'),'human':checked}})
+                              'additional':stage('NOT_REQUESTED','SELECT_SAVED_UNITS_FOR_LOCAL_CONTEXT'),'human':checked},
+                    'pipeline_stages': {'preprocess': stage('PASS','LOCAL_VAD_COMPLETED'),
+                                       'providers': stage('PASS','PROVIDER_RESULTS_AVAILABLE'),
+                                       'alignment': stage('HOLD','NO_PRECISE_TEXT_IN_VAD_RANGE'),
+                                       'agreement': stage('NOT_ANALYZED','NO_PRECISE_TEXT_IN_VAD_RANGE'),
+                                       'speech': stage('HOLD','VAD_WITHOUT_PRECISE_TEXT_COVERAGE'),
+                                       'terms': stage('NOT_ANALYZED','NO_TEXT'),
+                                       'additional': stage('NOT_REQUESTED','SELECT_SAVED_UNITS_FOR_LOCAL_CONTEXT'),
+                                       'human': checked}})
     # Preserve manual additions and otherwise unlinked saved speech in the evidence universe.
     saved_count=0
     for part in parts:
@@ -119,7 +157,9 @@ def classify(comparison, review, catalog, vad, vad_reason):
             'start_ms':part['start_ms'],'end_ms':part['end_ms'],'candidates':[{'provider':'researcher','text':part['text'],'segment_ids':[part['id']]}],
             'review_ids':[part['id']],'terms':[],'flags':['NO_ASR_UNIT_LINK'],
             'stages':{**{key:stage('NOT_ANALYZED','SAVED_REVIEW_ONLY') for key in STAGES[:4]},
-                      'additional':stage('NOT_REQUESTED','NO_PROVIDER_CONTEXT'),'human':human_stage([part])}})
+                      'additional':stage('NOT_REQUESTED','NO_PROVIDER_CONTEXT'),'human':human_stage([part])},
+            'pipeline_stages': {**{key: stage('NOT_ANALYZED','SAVED_REVIEW_ONLY') for key in ('preprocess','providers','alignment','agreement','speech','terms')},
+                               'additional': stage('NOT_REQUESTED','NO_PROVIDER_CONTEXT'), 'human': human_stage([part])}})
     return sorted(rows,key=lambda row:(row['start_ms'] is None,row['start_ms'] or 0,row['id']))
 
 
@@ -162,7 +202,14 @@ def summarize(rows):
                50 if row['stages']['additional']['status']=='HOLD' else 30 if not auto else 0)
         row['priority_score']=score;row['priority']='high' if score>=60 else 'normal' if score else 'low'
         row['needs_review']=not human
-    return {'total_units':len(rows),'stages':stages,'cumulative':cumulative,
+    eight_stages = {}
+    for name in EIGHT_STAGES:
+        counts = {status: sum(row.get('pipeline_stages', {}).get(name, {}).get('status') == status for row in rows)
+                  for status in ('PASS', 'HOLD', 'NOT_ANALYZED', 'NOT_REQUESTED')}
+        denominator = counts['PASS'] + counts['HOLD']
+        eight_stages[name] = {**counts, 'denominator': denominator,
+                              'pass_rate': counts['PASS'] / denominator if denominator else None}
+    return {'total_units':len(rows),'stages':stages,'eight_stages':eight_stages,'cumulative':cumulative,
             'automatic_candidates':sum(row['automatic_candidate'] for row in rows),'human_confirmed':sum(row['human_confirmed'] for row in rows),
             'needs_review':sum(row['needs_review'] for row in rows),'high_priority':sum(row['priority']=='high' for row in rows),
             'human_confirmation_rate':sum(row['human_confirmed'] for row in rows)/len(rows) if rows else None}
@@ -184,7 +231,8 @@ class ValidationPipeline:
         job=self.jobs.repo.get(pid,jid);run=self.transcription.repo.get(pid,jid,rid)
         catalog=self.catalog.current();terms=list(dict.fromkeys([*payload.glossary,*(t['term'] for t in catalog['terms'])]))
         comparison=analyze_run(self.transcription,pid,jid,rid,user,terms)
-        review=self.review.get(pid,jid,rid,user) if run['providers']['cloudflare']['status']=='SUCCEEDED' else None
+        comparison['review_anchor']=anchor_provider(run)
+        review=self.review.get(pid,jid,rid,user) if successful_providers(run) else None
         capture={'source_sha256':run['source_sha256'],'result_hashes':comparison['result_hashes'],'run_revision':run['revision'],'mode':run['mode'],
             'catalog':{key:catalog.get(key) for key in ('revision','version_id','content_sha256','source','term_count')},
             'review':({'structure_revision':review['structure_revision'],'segment_revisions':review['all_segment_revisions'],
@@ -212,7 +260,8 @@ class ValidationPipeline:
                                               'interval_count':len(vad['intervals']),'intervals':vad['intervals'],'classified_voiced_ms':vad['classified_voiced_ms']}
             rows=classify(comparison,review,catalog,vad,reason)
         summary=summarize(rows)
-        result={'schema_version':1,'algorithm':'six-evidence-stages-v1','source_fingerprint':fingerprint,'capture':capture,
+        result={'schema_version':1,'algorithm':'six-evidence-stages-v1','stage_schema_version':2,
+                'stage_definitions': list(EIGHT_STAGES), 'source_fingerprint':fingerprint,'capture':capture,
                 'mode':run['mode'],'vad':vad_evidence,'vad_reason':reason,'units':rows,'summary':summary,
                 'parent_report_id':str(payload.parent_report_id) if payload.parent_report_id else None,'selected_units':payload.selected_units,
                 'external_asr_calls':0,'official_curriculum_verified':False,'automatic_is_human_confirmation':False,

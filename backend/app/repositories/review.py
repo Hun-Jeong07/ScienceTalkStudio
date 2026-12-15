@@ -4,6 +4,7 @@ from fastapi import HTTPException
 from firebase_admin import firestore
 
 from app.schemas.models import now
+from app.services.review_source import review_source_hash
 
 
 class ReviewRepository:
@@ -59,7 +60,7 @@ class ReviewRepository:
             return deepcopy((records.get("structure", {}), records["segments"]))
 
     def project(self, run, originals, metadata, records):
-        source_hash = run["providers"]["cloudflare"]["result_sha256"]
+        source_hash = review_source_hash(run)
         if metadata and metadata.get("source_result_sha256") != source_hash:
             raise HTTPException(409, "발화 구성의 원본 참조가 다릅니다.")
         bases = {s["id"]: {**s, "order_key": [i], "source_segment_ids": [s["id"]]} for i, s in enumerate(originals)}
@@ -81,7 +82,7 @@ class ReviewRepository:
         return {**base, **{key: saved[key] for key in ("text", "speaker", "status", "revision", "reviewed_by", "modified_by", "updated_at", "start_ms", "end_ms", "timestamp_source", "original_start_ms", "original_end_ms", "original_timestamp_source", "active", "replaced_by", "order_key") if key in saved}}
 
     def save(self, run, base, payload, user, fingerprint):
-        source_hash = run["providers"]["cloudflare"]["result_sha256"]
+        source_hash = review_source_hash(run)
         request_id = str(payload.request_id)
 
         def change(saved, previous):
@@ -136,9 +137,9 @@ class ReviewRepository:
                 self.repo.write(data)
             return deepcopy(result)
 
-    def rename_speaker(self, run, bases, targets, from_speaker, to_speaker, request_id, user, fingerprint, structure_revision):
+    def rename_speaker(self, run, bases, targets, from_speaker, to_speaker, speaker_id, request_id, user, fingerprint, structure_revision):
         """Atomically rename every active segment carrying one diarization label."""
-        source_hash = run["providers"]["cloudflare"]["result_sha256"]
+        source_hash = review_source_hash(run)
         ids = [segment["id"] for segment in targets]
 
         def change(saved, previous):
@@ -150,7 +151,9 @@ class ReviewRepository:
                         != {segment["id"]: segment["revision"] for segment in current}):
                     raise HTTPException(409, "이미 처리되었거나 다른 화자 변경 요청입니다.")
                 return current, None
-            if any(not segment.get("active", True) or segment["speaker"] != from_speaker for segment in current):
+            if any(not segment.get("active", True) or (
+                    segment.get("speaker_id") != speaker_id if speaker_id else segment["speaker"] != from_speaker
+            ) for segment in current):
                 raise HTTPException(409, "화자 발화가 변경되었습니다. 저장본을 다시 불러오세요.")
             expected = {segment["id"]: segment["revision"] for segment in targets}
             if {segment["id"]: segment["revision"] for segment in current} != expected:
@@ -163,6 +166,7 @@ class ReviewRepository:
                 "editor_uid": user.uid, "editor_name": user.display_name, "created_at": timestamp,
                 "fingerprint": fingerprint, "source_result_sha256": source_hash,
                 "from_speaker": from_speaker, "to_speaker": to_speaker,
+                "speaker_id": speaker_id,
                 "before": current[0], "after": updated[0],
                 "segment_ids": ids,
                 "before_revisions": {segment["id"]: segment["revision"] for segment in current},
@@ -202,7 +206,7 @@ class ReviewRepository:
             return deepcopy(updated)
 
     def restructure(self, run, bases, before, after, expected_revision, request_id, fingerprint, operation, user, undo_stack=None, guards=None, restore_from=None, evidence=None):
-        source_hash = run["providers"]["cloudflare"]["result_sha256"]
+        source_hash = review_source_hash(run)
         affected = list(dict.fromkeys([s["id"] for s in before + after + (guards or [])]))
 
         def change(metadata, saved, previous):
@@ -295,7 +299,7 @@ class ReviewRepository:
 
     def replay(self, run, undo_stack, redo_stack, target, expected_revision, request_id, fingerprint, user, direction):
         from app.services.review_undo import blocked_reason, operation_kind, stack_entry
-        source_hash = run["providers"]["cloudflare"]["result_sha256"]
+        source_hash = review_source_hash(run)
         affected = [s["id"] for s in target["before_segments"] + target["after_segments"]]
         stack = undo_stack if direction == "UNDO" else redo_stack
         label = "되돌리기" if direction == "UNDO" else "다시 실행"

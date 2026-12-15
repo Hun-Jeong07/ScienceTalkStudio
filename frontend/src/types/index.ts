@@ -34,6 +34,7 @@ export interface Segment {
   original_end_ms?: number | null;
   original_timestamp_source?: string;
   speaker: string;
+  speaker_id?: string | null;
   text: string;
   original_text: string;
   candidates: { provider: string; text: string }[];
@@ -43,6 +44,13 @@ export interface Segment {
   revision: number;
   reviewed_by: string | null;
   reasons: string[];
+  alignment_confidence?: "HIGH" | "MEDIUM" | "LOW";
+  agreement_evidence?: {
+    exact_text_support: number;
+    represented_providers: number;
+    successful_providers: number;
+    majority_is_not_ground_truth: boolean;
+  };
   source_segment_ids?: string[];
   parent_ids?: string[];
   order_key?: number[];
@@ -65,6 +73,8 @@ export interface Transcript {
     model: string;
     source_sha256: string;
     result_sha256: string;
+    evidence_sha256?: string;
+    result_hashes?: Record<string, string>;
   };
   segments: Segment[];
   edits: unknown[];
@@ -221,7 +231,7 @@ export interface AudioJob {
   } | null;
 }
 
-export type ProviderKey = "cloudflare" | "google" | "openrouter";
+export type ProviderKey = "cloudflare" | "google" | "openrouter" | "clova";
 export type RunScenario =
   | "success"
   | "disagreement"
@@ -264,7 +274,8 @@ export interface TranscriptionRun {
   provider_charge_krw: number | null;
   cancel_requested: boolean;
   created_at: string;
-  providers: Record<ProviderKey, RunProviderState>;
+  providers: Record<Exclude<ProviderKey, "clova">, RunProviderState> &
+    Partial<Record<"clova", RunProviderState>>;
 }
 export interface ProviderResult {
   overlap_review?: {
@@ -293,6 +304,20 @@ export interface ProviderResult {
       timestamp_source: string;
     }[];
   };
+}
+
+export interface ClovaImportPreview {
+  adapter_version: string;
+  workbook_sha256: string;
+  source_audio_sha256: string;
+  sheets: {
+    name: string;
+    utterance_count: number;
+    speaker_count: number;
+    first_start_ms: number;
+    last_start_ms: number;
+    within_audio_duration: boolean;
+  }[];
 }
 
 export interface SelectedRestore {

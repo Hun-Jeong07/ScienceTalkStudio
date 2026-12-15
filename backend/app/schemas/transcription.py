@@ -6,7 +6,7 @@ from pydantic import BaseModel, Field, model_validator
 from app.schemas.models import StrictModel
 
 Scenario = Literal["success", "disagreement", "partial_failure", "failure", "timeout"]
-ProviderKey = Literal["cloudflare", "google", "openrouter"]
+ProviderKey = Literal["cloudflare", "google", "openrouter", "clova"]
 
 
 class RunInput(StrictModel):

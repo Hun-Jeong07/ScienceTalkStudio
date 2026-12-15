@@ -8,6 +8,7 @@ import type {
   PipelineReport,
   PipelineResult,
   StageStatus,
+  EightStage,
   ValidationStage,
 } from "../types/validation-pipeline";
 import { useRetentionTask } from "../features/retention/useRetentionTask";
@@ -19,6 +20,12 @@ const stages: Record<ValidationStage, string> = {
   additional: "선택 추가 확인",
   human: "연구자 확인",
 };
+const eightStages: Record<EightStage, string> = {
+  preprocess: "음성 전처리·VAD",
+  providers: "다중 전사 결과",
+  alignment: "정규화·시간 정렬",
+  ...stages,
+};
 const statuses: Record<StageStatus, string> = {
   PASS: "문제 미발견",
   HOLD: "검토 필요",
@@ -27,6 +34,7 @@ const statuses: Record<StageStatus, string> = {
 };
 const reasons: Record<string, string> = {
   THREE_TEXTS_AGREE: "세 결과 표기 일치",
+  ALL_AVAILABLE_TEXTS_AGREE: "확보된 모든 결과 표기 일치",
   AGREED: "표기 일치",
   PARTIAL_AGREEMENT: "일부 일치",
   DISAGREEMENT: "제공자 불일치",
@@ -470,26 +478,33 @@ function PipelineForm({
               <details>
                 <summary>{row.id} 검사 근거</summary>
                 <ol>
-                  {(Object.keys(stages) as ValidationStage[]).map((key) => (
+                  {(row.pipeline_stages
+                    ? (Object.keys(eightStages) as EightStage[])
+                    : (Object.keys(stages) as ValidationStage[])
+                  ).map((key) => {
+                    const evidence = row.pipeline_stages?.[key] || row.stages[key as ValidationStage];
+                    if (!evidence) return null;
+                    return (
                     <li key={key}>
                       <strong>
-                        {stages[key]}:{" "}
-                        {key === "human" && row.stages[key].status === "PASS"
+                        {eightStages[key]}:{" "}
+                        {key === "human" && evidence.status === "PASS"
                           ? "연구자 완료"
-                          : statuses[row.stages[key].status]}
+                          : statuses[evidence.status]}
                       </strong>{" "}
                       ·{" "}
-                      {row.stages[key].reasons
+                      {evidence.reasons
                         .map((reason) => reasons[reason] || reason)
                         .join(" · ")}
-                      {row.stages[key].pairs?.map((pair) => (
+                      {evidence.pairs?.map((pair) => (
                         <p key={pair.providers.join("-")}>
                           {pair.providers.join(" / ")} · 문맥 어절 편집 거리{" "}
                           {pair.word_edit_distance}
                         </p>
                       ))}
                     </li>
-                  ))}
+                    );
+                  })}
                 </ol>
                 {row.candidates.map((candidate) => (
                   <div key={candidate.provider}>
@@ -542,11 +557,21 @@ function PipelineSummary({ result }: { result: PipelineResult }) {
             </tr>
           </thead>
           <tbody>
-            {(Object.keys(stages) as ValidationStage[]).map((key) => {
-              const row = value.stages[key];
+            {(value.eight_stages
+              ? (Object.keys(eightStages) as EightStage[])
+              : (Object.keys(stages) as ValidationStage[])
+            ).map((key) => {
+              const row = value.eight_stages?.[key as EightStage] || value.stages[key as ValidationStage] || {
+                PASS: 0,
+                HOLD: 0,
+                NOT_ANALYZED: value.total_units,
+                NOT_REQUESTED: 0,
+                denominator: 0,
+                pass_rate: null,
+              };
               return (
                 <tr key={key}>
-                  <th>{stages[key]}</th>
+                  <th>{eightStages[key]}</th>
                   <td>
                     {row.PASS}/{row.denominator} · {percent(row.pass_rate)}
                   </td>

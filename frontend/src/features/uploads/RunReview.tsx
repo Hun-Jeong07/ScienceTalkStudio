@@ -6,6 +6,7 @@ import SnapshotPanel from "../../components/SnapshotPanel";
 import StudyTimingPanel from "../../components/StudyTimingPanel";
 import ResearchEvaluationPanel from "../../components/ResearchEvaluationPanel";
 import ValidationPipelinePanel from "../../components/ValidationPipelinePanel";
+import ClovaImportPanel from "./ClovaImportPanel";
 import { api } from "../../services/api";
 import type { ReviewContext, Transcript } from "../../types";
 
@@ -46,6 +47,14 @@ export default function RunReview({
   }, [context.project_id, context.job_id, context.run_id]);
   return (
     <>
+      <ClovaImportPanel
+        context={context}
+        onImported={async () => {
+          const next = await api.runTranscript(context);
+          setTranscript(next);
+          setError("");
+        }}
+      />
       {!core && <ResearchEvaluationPanel context={context} />}
       {error && (
         <p role="alert" className="error">
@@ -55,12 +64,15 @@ export default function RunReview({
       {loading && <p role="status">전사 불러오는 중…</p>}
       {transcript ? (
         core ? (
-          <CoreTranscriptEditor
-            transcript={transcript}
-            setTranscript={setTranscript}
-            context={context}
-            onClose={onClose}
-          />
+          <>
+            <CoreTranscriptEditor
+              transcript={transcript}
+              setTranscript={setTranscript}
+              context={context}
+              onClose={onClose}
+            />
+            <ValidationPipelinePanel context={context} transcript={transcript} />
+          </>
         ) : (
           <>
             <ComparisonPanel key={`comparison-${context.run_id}`} context={context} />

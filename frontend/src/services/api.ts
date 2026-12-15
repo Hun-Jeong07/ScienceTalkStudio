@@ -33,6 +33,7 @@ import type {
   ReviewContext,
   ReviewEvent,
   AudioWaveform,
+  ClovaImportPreview,
   StructureResult,
 } from "../types";
 import { getToken } from "./auth-token";
@@ -161,6 +162,35 @@ async function downloadFile(
   return { url, filename };
 }
 export const api = {
+  previewClovaImport: (run: ReviewContext, file: File, signal?: AbortSignal) =>
+    request<ClovaImportPreview>(
+      `/api/v1/projects/${encodeURIComponent(run.project_id)}/jobs/${encodeURIComponent(run.job_id)}/runs/${encodeURIComponent(run.run_id)}/clova-import/preview`,
+      {
+        method: "POST",
+        body: file,
+        headers: { "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" },
+        signal,
+      },
+    ),
+  confirmClovaImport: (
+    run: ReviewContext,
+    file: File,
+    preview: ClovaImportPreview,
+    sheet: string,
+  ) =>
+    request<TranscriptionRun>(
+      `/api/v1/projects/${encodeURIComponent(run.project_id)}/jobs/${encodeURIComponent(run.job_id)}/runs/${encodeURIComponent(run.run_id)}/clova-import/confirm?sheet=${encodeURIComponent(sheet)}`,
+      {
+        method: "POST",
+        body: file,
+        headers: {
+          "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+          "X-ScienceTalk-Workbook-SHA256": preview.workbook_sha256,
+          "X-ScienceTalk-Source-SHA256": preview.source_audio_sha256,
+          "X-ScienceTalk-Same-Recording": "confirmed",
+        },
+      },
+    ),
   previewPipeline: (
     run: ReviewContext,
     input: PipelineOptions,
@@ -583,6 +613,7 @@ export const api = {
     run: ReviewContext,
     data: {
       request_id: string;
+      speaker_id?: string;
       from_speaker: string;
       to_speaker: string;
       segment_revisions: Record<string, number>;

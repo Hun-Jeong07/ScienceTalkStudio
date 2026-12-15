@@ -32,6 +32,13 @@ export interface ComparisonUnit {
   word_vote: Vote | null;
   comparable: boolean;
   auto_pass: boolean;
+  alignment_confidence?: "HIGH" | "MEDIUM" | "LOW";
+  agreement_evidence?: {
+    exact_text_support: number;
+    represented_providers: number;
+    successful_providers: number;
+    majority_is_not_ground_truth: true;
+  };
 }
 export interface ComparisonReport {
   mode: "mock" | "live";

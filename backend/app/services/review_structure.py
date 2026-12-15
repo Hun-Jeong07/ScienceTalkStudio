@@ -20,8 +20,10 @@ def created_segment(run, parents, originals, request_id, index, text, start, end
     if (not source and not all(s.get("manually_added") for s in parents)) or len(source) > 100 or len(order_key) > 64 or len(text) > 5000:
         raise HTTPException(422, "새 발화가 너무 큽니다. 더 작은 범위로 나누세요.")
     known = bool(source) and all(valid_time(s) for s in source)
+    internal_ids = {parent.get("speaker_id") for parent in parents if parent.get("speaker_id")}
+    speaker_id = next(iter(internal_ids)) if len(internal_ids) == 1 else "researcher:" + hashlib.sha256(speaker.encode()).hexdigest()[:16]
     part = {"id": "edit-" + str(uuid5(NAMESPACE_URL, f"review:{run['id']}:{request_id}:{index}")),
-            "text": text, "speaker": speaker, "start_ms": start, "end_ms": end,
+            "text": text, "speaker_id": speaker_id, "speaker": speaker, "start_ms": start, "end_ms": end,
             "timestamp_source": "researcher" if start is not None else "unknown",
             "original_start_ms": min(s["start_ms"] for s in source) if known else None,
             "original_end_ms": max(s["end_ms"] for s in source) if known else None,
@@ -30,7 +32,7 @@ def created_segment(run, parents, originals, request_id, index, text, start, end
             "source_segment_ids": [s["id"] for s in source],
             "source_segments": [{"id": s["id"], "text": s["original_text"], "start_ms": s["start_ms"], "end_ms": s["end_ms"], "timestamp_source": s["timestamp_source"]} for s in source],
             "parent_ids": [s["id"] for s in parents], "order_key": order_key,
-            "candidates": [{"provider": f"Cloudflare Whisper · {s['id']}", "text": s["original_text"]} for s in source],
+            "candidates": [candidate for s in source for candidate in s.get("candidates", [])],
             "agreement": "SINGLE_PROVIDER" if source else "HUMAN_ADDED", "manually_added": any(s.get("manually_added", False) for s in parents), "status": "NEEDS_REVIEW", "revision": 1, "active": True,
             "reviewed_by": None, "modified_by": user.uid, "updated_at": now(), "reasons": [f"MANUAL_{operation}"]}
     if len(json.dumps(part, ensure_ascii=False).encode()) > 150_000:

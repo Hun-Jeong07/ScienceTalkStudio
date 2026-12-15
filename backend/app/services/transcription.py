@@ -174,6 +174,31 @@ class TranscriptionService:
             self.storage.upload_result(run["job_id"], run["id"], provider, data)
         return hashlib.sha256(data).hexdigest()
 
+    def write_artifact(self, run, name, data):
+        if name != "clova-source.xlsx" or not 0 < len(data) <= 10 * 1024 * 1024:
+            raise HTTPException(422, "허용되지 않은 실행 첨부 파일입니다.")
+        target = self.folder(run["job_id"], run["id"]) / name
+        with self.storage_lock:
+            with file_lock(self.storage.root / ".space.lock"):
+                if target.exists():
+                    if target.read_bytes() != data:
+                        raise HTTPException(409, "업로드 원본은 덮어쓸 수 없습니다.")
+                else:
+                    self.storage.check_space(len(data))
+                    temporary = target.with_name(uuid4().hex + ".tmp")
+                    try:
+                        with temporary.open("xb") as output:
+                            output.write(data)
+                            output.flush()
+                            import os
+                            os.fsync(output.fileno())
+                        temporary.replace(target)
+                    finally:
+                        temporary.unlink(missing_ok=True)
+        if self.storage.kind == "gcs":
+            self.storage.upload_artifact(run["job_id"], run["id"], name, data)
+        return hashlib.sha256(data).hexdigest()
+
     def read_result(self, run, provider):
         state = run["providers"][provider]
         source_id = state.get("result_run_id") or run["id"]

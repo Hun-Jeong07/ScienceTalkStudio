@@ -4,12 +4,13 @@ from collections import Counter
 
 from fastapi import HTTPException
 
-from app.providers.contracts import PROVIDERS, ProviderTranscript
+from app.providers.contracts import RESULT_PROVIDERS, ProviderTranscript
 from app.repositories.review import ReviewRepository
 from app.schemas.models import CanonicalSegment
 from app.services.validation import analyze_run
 from app.services.review_undo import undo_state, redo_state
 from app.services.review_metrics import review_metrics
+from app.services.review_source import anchor_provider, evidence_hash, review_source_hash, successful_providers
 
 
 class ReviewService:
@@ -22,73 +23,128 @@ class ReviewService:
         project = self.jobs.access(project_id, user, write)
         job = self.jobs.repo.get(project_id, job_id)
         run = self.transcription.repo.get(project_id, job_id, run_id)
-        if run["mode"] not in {"live", "mock"} or run["providers"]["cloudflare"]["status"] != "SUCCEEDED":
-            raise HTTPException(409, "완료된 Cloudflare 결과를 선택하세요.")
-        result = self.transcription.read_result(run, "cloudflare")
+        if run["mode"] not in {"live", "mock"}:
+            raise HTTPException(409, "지원하는 전사 실행이 아닙니다.")
+        anchor = anchor_provider(run)
+        result = self.transcription.read_result(run, anchor)
         if (result.get("mode") != run["mode"] or job["sha256"] != run["source_sha256"]
                 or run["mode"] == "live" and result.get("source_sha256") != run["source_sha256"]
                 or run["mode"] == "mock" and result.get("audio_processed") is not False):
             raise HTTPException(409, "전사 원본 참조를 확인할 수 없습니다.")
         canonical = ProviderTranscript.model_validate(result["transcript"])
-        if canonical.mode != run["mode"] or canonical.provider != "cloudflare":
+        if canonical.mode != run["mode"] or canonical.provider != anchor:
             raise HTTPException(409, "전사 제공자 또는 실행 방식이 다릅니다.")
-        succeeded = [key for key, state in run["providers"].items() if state["status"] == "SUCCEEDED"]
-        if run["mode"] == "live" and len(succeeded) == 3:
+        succeeded = successful_providers(run)
+        metadata, saved = self.repo.snapshot(run)
+        keep_anchor_ids = bool({segment.id for segment in canonical.segments}.intersection(saved))
+        if len(succeeded) >= 2 and (run["mode"] == "live" or "clova" in succeeded):
             report = analyze_run(self.transcription, project_id, job_id, run_id, user, ())
-            segments = [self.consensus_segment(row) for row in report["segments"]]
+            if keep_anchor_ids:
+                return project, job, run, canonical, self.anchor_segments(canonical, report, anchor)
+            segments = [self.consensus_segment(row, anchor) for row in report["segments"]]
             canonical = ProviderTranscript(
                 provider="consensus",
-                model="three-asr-consensus-v1",
+                model="multi-source-review-v2",
                 mode=run["mode"],
                 language="ko",
                 text="\n".join(segment["text"] for segment in segments),
                 segments=[CanonicalSegment(
                     id=segment["id"], start_ms=segment["start_ms"], end_ms=segment["end_ms"],
-                    text=segment["text"], speaker_id=segment["speaker"],
+                    text=segment["text"], speaker_id=segment["speaker_id"], speaker_label=segment["speaker"],
                     timestamp_source=segment["timestamp_source"],
                 ) for segment in segments],
             )
             return project, job, run, canonical, segments
         segments = [{"id": s.id, "start_ms": s.start_ms, "end_ms": s.end_ms, "timestamp_source": s.timestamp_source,
-                     "speaker": "화자 미지정", "original_text": s.text, "text": s.text,
-                     "candidates": [{"provider": "Cloudflare Whisper", "text": s.text}], "agreement": "SINGLE_PROVIDER",
+                     "speaker_id": f"{anchor}:{s.speaker_id}" if s.speaker_id and not s.speaker_id.startswith(anchor + ":") else s.speaker_id,
+                     "speaker": s.speaker_label or (f"발화자 {s.speaker_id}" if s.speaker_id else "화자 미지정"),
+                     "original_text": s.text, "text": s.text,
+                     "candidates": [{"provider": RESULT_PROVIDERS[anchor], "text": s.text}], "agreement": "SINGLE_PROVIDER",
                      "status": "NEEDS_REVIEW", "revision": 1, "reviewed_by": None, "modified_by": None,
                      "updated_at": None, "reasons": []} for s in canonical.segments]
         return project, job, run, canonical, segments
 
     @staticmethod
-    def consensus_segment(row):
+    def anchor_segments(canonical, report, anchor):
+        """Attach new evidence without changing an already edited base transcript."""
+        rows_by_source = {}
+        for row in report["segments"]:
+            source_ids = {
+                segment["id"]
+                for candidate in row["candidates"] if candidate["provider"] == anchor
+                for segment in candidate.get("segments", [])
+            }
+            for source_id in source_ids:
+                rows_by_source.setdefault(source_id, []).append(row)
+        result = []
+        for segment in canonical.segments:
+            rows = rows_by_source.get(segment.id, [])
+            candidates = []
+            for row in rows:
+                for candidate in row["candidates"]:
+                    value = {"provider": RESULT_PROVIDERS.get(candidate["provider"], candidate["provider"]), "text": candidate["text"]}
+                    if value not in candidates:
+                        candidates.append(value)
+            if not candidates:
+                candidates = [{"provider": RESULT_PROVIDERS[anchor], "text": segment.text}]
+            row = rows[0] if len(rows) == 1 else None
+            agreement = row["status"] if row and row["status"] in {"AGREED", "PARTIAL_AGREEMENT", "DISAGREEMENT"} else "SINGLE_PROVIDER"
+            speaker_id = segment.speaker_id
+            if speaker_id and not speaker_id.startswith(anchor + ":"):
+                speaker_id = f"{anchor}:{speaker_id}"
+            result.append({
+                "id": segment.id, "start_ms": segment.start_ms, "end_ms": segment.end_ms,
+                "timestamp_source": segment.timestamp_source, "speaker_id": speaker_id,
+                "speaker": segment.speaker_label or (f"발화자 {segment.speaker_id}" if segment.speaker_id else "화자 미지정"),
+                "original_text": segment.text, "text": segment.text, "candidates": candidates,
+                "agreement": agreement, "status": "NEEDS_REVIEW", "revision": 1,
+                "reviewed_by": None, "modified_by": None, "updated_at": None,
+                "reasons": sorted({flag for item in rows for flag in item.get("flags", [])}),
+                "alignment_confidence": row.get("alignment_confidence", "LOW") if row else "LOW",
+                "agreement_evidence": row.get("agreement_evidence", {}) if row else {},
+            })
+        return result
+
+    @staticmethod
+    def consensus_segment(row, anchor):
         candidates = [
-            {"provider": PROVIDERS.get(candidate["provider"], candidate["provider"]), "text": candidate["text"]}
+            {"provider": RESULT_PROVIDERS.get(candidate["provider"], candidate["provider"]), "text": candidate["text"]}
             for candidate in row["candidates"]
         ]
-        selected = (row.get("word_vote") or {}).get("text") or next(
-            (candidate["text"] for candidate in candidates if candidate["text"].strip()), ""
-        )
-        google = next((candidate for candidate in row["candidates"] if candidate["provider"] == "google"), None)
-        labels = [segment.get("speaker_id") for segment in (google or {}).get("segments", [])]
-        labels = [label.strip() for label in labels if isinstance(label, str) and label.strip()]
-        speaker = f"발화자 {Counter(labels).most_common(1)[0][0]}" if labels else "화자 미지정"
+        anchor_candidate = next((candidate for candidate in row["candidates"] if candidate["provider"] == anchor and candidate["text"].strip()), None)
+        selected = anchor_candidate["text"] if anchor_candidate else next((candidate["text"] for candidate in row["candidates"] if candidate["text"].strip()), "")
+        speaker_source = next((candidate for provider in ("clova", "google", anchor) for candidate in row["candidates"]
+                               if candidate["provider"] == provider and any(s.get("speaker_id") for s in candidate.get("segments", []))), None)
+        speaker_segments = (speaker_source or {}).get("segments", [])
+        labels = [s.get("speaker_id") for s in speaker_segments if isinstance(s.get("speaker_id"), str) and s["speaker_id"].strip()]
+        speaker_id = Counter(labels).most_common(1)[0][0] if labels else None
+        if speaker_id and speaker_source["provider"] != "clova" and not speaker_id.startswith(speaker_source["provider"] + ":"):
+            speaker_id = f"{speaker_source['provider']}:{speaker_id}"
+        display_labels = [s.get("speaker_label") for s in speaker_segments if s.get("speaker_id") in labels and isinstance(s.get("speaker_label"), str)]
+        speaker = Counter(display_labels).most_common(1)[0][0] if display_labels else (f"발화자 {labels[0]}" if labels else "화자 미지정")
         agreement = row["status"] if row["status"] in {"AGREED", "PARTIAL_AGREEMENT", "DISAGREEMENT"} else "DISAGREEMENT"
         return {
             "id": row["id"], "start_ms": row["start_ms"], "end_ms": row["end_ms"],
             "timestamp_source": "provider" if row["start_ms"] is not None else "unknown",
-            "speaker": speaker, "original_text": selected, "text": selected,
+            "speaker_id": speaker_id, "speaker": speaker, "original_text": selected, "text": selected,
             "candidates": candidates, "agreement": agreement,
             "status": "NEEDS_REVIEW", "revision": 1, "reviewed_by": None,
             "modified_by": None, "updated_at": None, "reasons": row.get("flags", []),
+            "alignment_confidence": row.get("alignment_confidence", "LOW"),
+            "agreement_evidence": row.get("agreement_evidence", {}),
         }
 
     def get(self, project_id, job_id, run_id, user):
         project, job, run, canonical, segments = self.source(project_id, job_id, run_id, user)
         metadata, saved = self.repo.snapshot(run)
         active, _, revisions = self.repo.project(run, segments, metadata, saved)
-        source_hash = run["providers"]["cloudflare"]["result_sha256"]
+        source_hash = review_source_hash(run)
         return {"id": run_id, "project_id": project_id, "job_id": job_id, "run_id": run_id,
                 "mode": run["mode"], "title": job["file_name"], "project_title": project["title"],
                 "writable": project["owner_uid"] == user.uid and user.role in {"admin", "researcher"} and not project["archived"],
                 "source": {"provider": canonical.provider, "model": canonical.model, "source_sha256": run["source_sha256"],
-                           "result_sha256": source_hash},
+                           "result_sha256": source_hash, "evidence_sha256": evidence_hash(run),
+                           "result_hashes": {key: run["providers"][key]["result_sha256"] for key in successful_providers(run)}},
                 "audio": {**job['audio'], 'stream_bitrate_bps': job['audio'].get('stream_bitrate_bps'),
                           'container_bitrate_bps': job['audio'].get('container_bitrate_bps'),
                           "size_bytes": job["size_bytes"], 'participant_count': job.get('participant_count')},
@@ -123,14 +179,16 @@ class ReviewService:
             return self.get(project_id, job_id, run_id, user)
         metadata, saved = self.repo.snapshot(run)
         active, bases, _ = self.repo.project(run, originals, metadata, saved)
-        targets = [segment for segment in active if segment["speaker"] == payload.from_speaker]
+        targets = [segment for segment in active if (
+            segment.get("speaker_id") == payload.speaker_id if payload.speaker_id else segment["speaker"] == payload.from_speaker
+        )]
         expected = {segment["id"]: segment["revision"] for segment in targets}
         if not targets:
             raise HTTPException(404, "같은 화자로 표시된 발화를 찾을 수 없습니다.")
         if expected != payload.segment_revisions:
             raise HTTPException(409, "화자 발화가 변경되었습니다. 저장본을 다시 불러오세요.")
         self.repo.rename_speaker(
-            run, bases, targets, payload.from_speaker, payload.to_speaker,
+            run, bases, targets, payload.from_speaker, payload.to_speaker, payload.speaker_id,
             request_id, user, fingerprint, metadata.get("revision", 0),
         )
         return self.get(project_id, job_id, run_id, user)

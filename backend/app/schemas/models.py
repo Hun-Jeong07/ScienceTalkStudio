@@ -65,6 +65,7 @@ class CanonicalSegment(BaseModel):
     end_ms: int | None = None
     text: str
     speaker_id: str | None = None
+    speaker_label: str | None = None
     confidence: float | None = None
     timestamp_source: Literal["provider", "chunk", "forced_alignment", "unknown", "mock"]
 

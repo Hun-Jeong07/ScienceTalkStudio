@@ -8,7 +8,7 @@ import type {
 } from "../types/validation";
 
 const states: Record<ComparisonStatus, string> = {
-  AGREED: "3개 결과 일치",
+  AGREED: "모든 결과 일치",
   PARTIAL_AGREEMENT: "일부 일치",
   DISAGREEMENT: "불일치",
   MISSING_IN_ONE: "1개 결과 누락 의심",
@@ -20,6 +20,7 @@ const providers: Record<string, string> = {
   cloudflare: "Cloudflare",
   google: "Google",
   openrouter: "OpenRouter",
+  clova: "CLOVA Note",
 };
 const reasons: Record<string, string> = {
   NEGATION_DIFFERENCE: "부정 표현 차이",
@@ -32,6 +33,7 @@ const reasons: Record<string, string> = {
   OVERLAPPING_SEGMENTS: "같은 제공자의 구간 겹침",
   SPEAKER_UNCERTAIN: "화자 미확정",
   ALIGNMENT_LIMIT: "비교 크기 한도",
+  START_ONLY_TIMESTAMPS: "시작 시각만 제공",
 };
 const percent = (value: number | null) =>
   value === null ? "—" : `${(value * 100).toFixed(1)}%`;
@@ -269,7 +271,7 @@ export default function ComparisonPanel({
                     {report.summary.auto_pass_units} /{" "}
                     {report.summary.total_units}
                   </strong>{" "}
-                  3개 문자 일치 ({percent(report.summary.auto_pass_rate)})
+                  모든 결과 문자 일치 ({percent(report.summary.auto_pass_rate)})
                 </p>
                 <p>
                   <strong>{report.summary.review_units}</strong> 검토 필요
@@ -282,7 +284,7 @@ export default function ComparisonPanel({
               <details>
                 <summary>계산 기준</summary>
                 <p>
-                  분모는 겹치는 시간 구간을 묶은 비교 단위 수입니다. 3개 문자
+                  분모는 겹치는 시간 구간을 묶은 비교 단위 수입니다. 확보된 결과의 문자
                   일치는 수치·부정 등 차이와 조각 시간 표시가 없는 구간만
                   집계하며 정확도나 연구자 확인율이 아닙니다.
                 </p>
@@ -366,6 +368,11 @@ export default function ComparisonPanel({
                           {clock(row.start_ms)}–{clock(row.end_ms)}
                         </span>
                       </div>
+                      {row.agreement_evidence && (
+                        <p className="muted">
+                          동일 문구 {row.agreement_evidence.exact_text_support}/{row.agreement_evidence.represented_providers}개 · 정렬 {row.alignment_confidence === "HIGH" ? "높음" : row.alignment_confidence === "MEDIUM" ? "확인 권장" : "불확실"} · 다수결은 정답 아님
+                        </p>
+                      )}
                       {row.flags.length > 0 && (
                         <p className="comparison-flags">
                           {row.flags.map((f) => reasons[f] || f).join(" · ")}

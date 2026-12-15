@@ -4,8 +4,8 @@ import { segmentRange, validateAudioInfo } from "../services/original-audio";
 import type { ReviewContext, Segment, SegmentDraft, Transcript } from "../types";
 
 const agreementLabel: Record<Segment["agreement"], string> = {
-  AGREED: "3개 모델 일치",
-  PARTIAL_AGREEMENT: "2개 모델 일치",
+  AGREED: "모든 결과 일치",
+  PARTIAL_AGREEMENT: "일부 결과 일치",
   DISAGREEMENT: "모두 다름",
   SINGLE_PROVIDER: "단일 결과",
   HUMAN_ADDED: "직접 작성",
@@ -16,6 +16,25 @@ function clock(milliseconds: number | null) {
   const seconds = Math.floor(milliseconds / 1000);
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
+
+function agreementText(segment: Segment) {
+  const evidence = segment.agreement_evidence;
+  if (!evidence) return agreementLabel[segment.agreement];
+  if (segment.agreement === "AGREED") return `${evidence.represented_providers}개 결과 모두 일치`;
+  if (segment.agreement === "PARTIAL_AGREEMENT") return `${evidence.exact_text_support}/${evidence.represented_providers}개 결과 일치`;
+  return agreementLabel[segment.agreement];
+}
+
+const reasonLabel: Record<string, string> = {
+  NEGATION_DIFFERENCE: "부정 표현 차이",
+  NUMBER_DIFFERENCE: "수치 차이",
+  UNIT_DIFFERENCE: "단위 차이",
+  TERM_DIFFERENCE: "과학 용어 차이",
+  DIRECTION_DIFFERENCE: "증가·감소 등 방향 표현 차이",
+  START_ONLY_TIMESTAMPS: "클로바노트는 시작 시각만 제공",
+  COARSE_TIMESTAMPS: "조각 단위 시각",
+  SPEAKER_UNCERTAIN: "화자 판정 불확실",
+};
 
 export default function CoreTranscriptEditor({
   transcript,
@@ -33,6 +52,11 @@ export default function CoreTranscriptEditor({
   const [draft, setDraft] = useState<SegmentDraft | null>(null);
   const [speakerEdit, setSpeakerEdit] = useState(false);
   const [speakerName, setSpeakerName] = useState("");
+  const [speakerUndo, setSpeakerUndo] = useState<{
+    speakerId?: string;
+    from: string;
+    to: string;
+  } | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
@@ -195,7 +219,42 @@ export default function CoreTranscriptEditor({
     if (!selected || !speakerName.trim() || busy) return;
     const revisions = Object.fromEntries(
       transcript.segments
-        .filter((segment) => segment.speaker === selected.speaker)
+        .filter((segment) => selected.speaker_id
+          ? segment.speaker_id === selected.speaker_id
+          : segment.speaker === selected.speaker)
+        .map((segment) => [segment.id, segment.revision]),
+    );
+    setBusy(true);
+    setError("");
+    setMessage("");
+    try {
+      const from = selected.speaker;
+      const to = speakerName.trim();
+      const next = await api.renameRunSpeaker(context, {
+        request_id: crypto.randomUUID(),
+        speaker_id: selected.speaker_id || undefined,
+        from_speaker: from,
+        to_speaker: to,
+        segment_revisions: revisions,
+      });
+      setTranscript(next);
+      setSpeakerUndo({ speakerId: selected.speaker_id || undefined, from, to });
+      setSpeakerEdit(false);
+      setMessage(`같은 화자의 발화 ${Object.keys(revisions).length}개 이름을 바꿨습니다.`);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "화자 이름을 바꾸지 못했습니다.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function undoSpeakerRename() {
+    if (!speakerUndo || busy) return;
+    const revisions = Object.fromEntries(
+      transcript.segments
+        .filter((segment) => speakerUndo.speakerId
+          ? segment.speaker_id === speakerUndo.speakerId
+          : segment.speaker === speakerUndo.to)
         .map((segment) => [segment.id, segment.revision]),
     );
     setBusy(true);
@@ -204,15 +263,16 @@ export default function CoreTranscriptEditor({
     try {
       const next = await api.renameRunSpeaker(context, {
         request_id: crypto.randomUUID(),
-        from_speaker: selected.speaker,
-        to_speaker: speakerName.trim(),
+        speaker_id: speakerUndo.speakerId,
+        from_speaker: speakerUndo.to,
+        to_speaker: speakerUndo.from,
         segment_revisions: revisions,
       });
       setTranscript(next);
-      setSpeakerEdit(false);
-      setMessage(`같은 화자의 발화 ${Object.keys(revisions).length}개 이름을 바꿨습니다.`);
+      setSpeakerUndo(null);
+      setMessage("발화자 이름 변경을 되돌렸습니다.");
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "화자 이름을 바꾸지 못했습니다.");
+      setError(cause instanceof Error ? cause.message : "화자 이름 변경을 되돌리지 못했습니다.");
     } finally {
       setBusy(false);
     }
@@ -223,7 +283,7 @@ export default function CoreTranscriptEditor({
       <div className="core-editor-header">
         <div>
           <h1>{transcript.title}</h1>
-          <p>발화를 눌러 듣고, 세 모델 결과 중 하나를 선택하거나 직접 수정하세요.</p>
+          <p>발화를 눌러 듣고, 확보된 모델 결과 중 하나를 선택하거나 직접 수정하세요.</p>
         </div>
         <button className="button secondary" onClick={onClose}>음성·작업으로</button>
       </div>
@@ -262,8 +322,11 @@ export default function CoreTranscriptEditor({
                 onClick={() => void playSegment(segment)}
               >
                 <span className={`agreement-badge ${segment.agreement.toLowerCase()}`}>
-                  {agreementLabel[segment.agreement]}
+                  {agreementText(segment)}
                 </span>
+                {segment.alignment_confidence && segment.alignment_confidence !== "HIGH" && (
+                  <span className="muted">정렬 {segment.alignment_confidence === "MEDIUM" ? "확인 권장" : "불확실"}</span>
+                )}
                 <span className="utterance-speaker">{segment.speaker}</span>
                 <span className="utterance-time">{clock(segment.start_ms)}–{clock(segment.end_ms)}</span>
                 <span className="utterance-text">{segment.text || "(빈 발화)"}</span>
@@ -293,8 +356,20 @@ export default function CoreTranscriptEditor({
                 </button>
               )}
             </div>
+            {speakerUndo && (
+              <button className="button secondary" disabled={busy} onClick={() => void undoSpeakerRename()}>
+                이름 변경 되돌리기
+              </button>
+            )}
 
             <h2>모델별 결과</h2>
+            <p className="muted">
+              다수결은 정답으로 확정하지 않습니다.
+              {selected.agreement_evidence && ` 정확히 같은 결과 ${selected.agreement_evidence.exact_text_support}/${selected.agreement_evidence.represented_providers}개.`}
+            </p>
+            {selected.reasons.length > 0 && (
+              <p className="comparison-flags">검토 근거: {selected.reasons.map((reason) => reasonLabel[reason] || reason).join(" · ")}</p>
+            )}
             <div className="candidate-list">
               {selected.candidates.map((candidate) => (
                 <button

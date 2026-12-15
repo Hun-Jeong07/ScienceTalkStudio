@@ -8,6 +8,7 @@ from pydantic import Field, ValidationError
 from app.repositories.dashboard import DashboardRepository
 from app.schemas.models import StrictModel, now
 from app.services.operations import digest
+from app.services.review_source import successful_providers
 
 MAX_SEGMENTS = 2000
 MAX_STEPS = 60
@@ -35,7 +36,7 @@ class DashboardService:
 
     def review_state(self, pid, jid, run, user):
         unknown = {'state':'UNAVAILABLE', 'total_segments':None, 'reviewed_segments':None, 'reason':'SOURCE_UNAVAILABLE'}
-        if run.get('providers', {}).get('cloudflare', {}).get('status') != 'SUCCEEDED':
+        if not successful_providers(run):
             return {**unknown, 'state':'NOT_AVAILABLE', 'reason':'NO_EDITABLE_RESULT'}
         try:
             _, _, current, _, originals = self.review.source(pid, jid, run['id'], user)

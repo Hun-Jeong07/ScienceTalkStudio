@@ -11,6 +11,7 @@ from pydantic import Field, field_validator
 from app.schemas.models import StrictModel
 from app.services.tfidf import analyze as analyze_tfidf, group_documents
 from app.services.research_analysis import cooccurrence, topic_model
+from app.services.review_source import review_source_hash
 
 NOUNS = frozenset({"NNG", "NNP", "SL", "SH"})
 CONTENT = NOUNS | {"VV", "VA", "VX", "VCP", "VCN", "MAG", "MAJ", "XR"}
@@ -144,7 +145,7 @@ def statistics(review, project_id, job_id, run_id, user, options):
     return {**result, "engine": details, "options": options.model_dump(),
             "project_id": project_id, "job_id": job_id, "run_id": run_id,
             "source_sha256": run["source_sha256"],
-            "result_sha256": run["providers"]["cloudflare"]["result_sha256"],
+            "result_sha256": review_source_hash(run),
             "structure_revision": metadata.get("revision", 0),
             "segment_revisions": {s["id"]: s["revision"] for s in active},
             "reviewed_segment_ids": [s["id"] for s in reviewed],

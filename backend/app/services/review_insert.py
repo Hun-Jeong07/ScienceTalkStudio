@@ -49,7 +49,8 @@ def insert(review, project_id, job_id, run_id, payload, user):
         key = between(active[position - 1]["order_key"] if position else None,
                       active[position]["order_key"] if position < len(active) else None)
         after = [{"id": "edit-" + str(uuid5(NAMESPACE_URL, f"review:{run_id}:{request_id}:insert")),
-                  "text": payload.text, "speaker": payload.speaker, "start_ms": payload.start_ms, "end_ms": payload.end_ms,
+                  "text": payload.text, "speaker_id": "researcher:" + hashlib.sha256(payload.speaker.encode()).hexdigest()[:16],
+                  "speaker": payload.speaker, "start_ms": payload.start_ms, "end_ms": payload.end_ms,
                   "timestamp_source": "researcher", "original_start_ms": None, "original_end_ms": None,
                   "original_timestamp_source": "unknown", "original_text": "", "source_segment_ids": [],
                   "source_segments": [], "parent_ids": [], "order_key": key, "candidates": [],
