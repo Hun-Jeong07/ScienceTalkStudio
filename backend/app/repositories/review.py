@@ -79,7 +79,19 @@ class ReviewRepository:
             return deepcopy(base)
         if saved.get("source_result_sha256") != source_hash:
             raise HTTPException(409, "수정본의 원본 참조가 다릅니다.")
-        return {**base, **{key: saved[key] for key in ("text", "speaker", "status", "revision", "reviewed_by", "modified_by", "updated_at", "start_ms", "end_ms", "timestamp_source", "original_start_ms", "original_end_ms", "original_timestamp_source", "active", "replaced_by", "order_key") if key in saved}}
+        result = {**base, **{key: saved[key] for key in ("text", "speaker", "speaker_id", "status", "revision", "reviewed_by", "modified_by", "updated_at", "start_ms", "end_ms", "timestamp_source", "original_start_ms", "original_end_ms", "original_timestamp_source", "active", "replaced_by", "order_key") if key in saved}}
+        dimensions = dict(result.get("review_dimensions", {}))
+        if saved.get("review_dimensions"):
+            dimensions.update(saved["review_dimensions"])
+        if dimensions:
+            if result.get("status") == "REVIEWED" and result.get("reviewed_by"):
+                dimensions["researcher"] = "MODIFIED" if result.get("text") != base.get("original_text") else "CONFIRMED"
+            elif result.get("status") != "REVIEWED":
+                dimensions["researcher"] = "UNCONFIRMED"
+            if result.get("speaker") != base.get("speaker") or result.get("speaker_id") != base.get("speaker_id"):
+                dimensions["speaker"] = "CONFIRMED"
+            result["review_dimensions"] = dimensions
+        return result
 
     def save(self, run, base, payload, user, fingerprint):
         source_hash = review_source_hash(run)
@@ -107,6 +119,12 @@ class ReviewRepository:
             timestamp = now()
             result = {**current, **changes, "revision": current["revision"] + 1, "updated_at": timestamp,
                       "modified_by": user.uid, "reviewed_by": user.uid if payload.status == "REVIEWED" else None}
+            dimensions = dict(result.get("review_dimensions", {}))
+            if dimensions:
+                dimensions["researcher"] = "MODIFIED" if payload.status == "REVIEWED" and result.get("text") != base.get("original_text") else "CONFIRMED" if payload.status == "REVIEWED" else "UNCONFIRMED"
+                if result.get("speaker") != base.get("speaker"):
+                    dimensions["speaker"] = "CONFIRMED"
+                result["review_dimensions"] = dimensions
             event = {"id": request_id, "segment_id": base["id"], "editor_uid": user.uid, "editor_name": user.display_name,
                      "created_at": timestamp, "fingerprint": fingerprint, "source_result_sha256": source_hash,
                      "before": current, "after": result}
@@ -262,6 +280,107 @@ class ReviewRepository:
                      "undo_stack": [*(undo_stack or []), stack_entry(event)], "redo_stack": []}, {**retired, **created}, event)
 
         return self._commit_structure(run, request_id, affected, change)
+
+    def change_speaker_ids(self, run, bases, targets, source_id, target_id, operation, request_id, user, fingerprint):
+        """Apply an approved identity relation while retaining an append-only event."""
+        source_hash = review_source_hash(run)
+        ids = [segment["id"] for segment in targets]
+
+        def change(metadata, saved, previous):
+            if previous:
+                if previous.get("operation") != operation or previous.get("editor_uid") != user.uid or previous.get("fingerprint") != fingerprint:
+                    raise HTTPException(409, "이미 처리되었거나 다른 화자 ID 변경 요청입니다.")
+                return None
+            current = [self.current(bases[key], saved.get(key), source_hash) for key in ids]
+            if any(segment.get("speaker_id") != source_id or not segment.get("active", True) for segment in current):
+                raise HTTPException(409, "화자 발화가 변경되었습니다. 저장본을 다시 불러오세요.")
+            updated = []
+            for segment in current:
+                dimensions = dict(segment.get("review_dimensions", {}))
+                dimensions["speaker"] = "CONFIRMED"
+                dimensions["researcher"] = "MODIFIED"
+                updated.append({**segment, "speaker_id": target_id, "review_dimensions": dimensions,
+                                "revision": segment["revision"] + 1, "updated_at": now(), "modified_by": user.uid})
+            event = {"id": request_id, "operation": operation, "segment_id": ids[0],
+                     "editor_uid": user.uid, "editor_name": user.display_name, "created_at": now(),
+                     "fingerprint": fingerprint, "source_result_sha256": source_hash,
+                     "source_speaker_id": source_id, "target_speaker_id": target_id,
+                     "before": current[0], "after": updated[0], "before_segments": current, "after_segments": updated}
+            return ({s["id"]: {**s, "source_result_sha256": source_hash} for s in updated}, event)
+
+        # Use the regular structural transaction, but provide a dedicated event
+        # shape so existing undo/redo can restore the identity relation.
+        affected = ids
+        if hasattr(self.repo, "db"):
+            @firestore.transactional
+            def commit(transaction):
+                previous = self.collection(run, "edits").document(request_id).get(transaction=transaction).to_dict()
+                refs = [self.collection(run, "segments").document(key) for key in affected]
+                saved = {doc.id: doc.to_dict() for doc in self.repo.db.get_all(refs, transaction=transaction)}
+                changed = change({}, saved, previous)
+                if changed:
+                    segments, event = changed
+                    for key, value in segments.items(): transaction.set(self.collection(run, "segments").document(key), value)
+                    transaction.create(self.collection(run, "edits").document(request_id), event)
+            commit(self.repo.db.transaction()); return
+        with self.repo.lock:
+            data = self.repo.read(); records = self.records(data, run)
+            saved = {key: records["segments"].get(key) for key in affected}
+            changed = change({}, saved, records["edits"].get(request_id))
+            if changed:
+                segments, event = changed
+                records["segments"].update(segments); records["edits"][request_id] = event
+                self.repo.write(data)
+
+    def replay_speaker_ids(self, run, bases, target, request_id, user, fingerprint, expected_revisions, direction):
+        source_hash = review_source_hash(run)
+        before = target.get("before_segments", [])
+        after = target.get("after_segments", [])
+        current_shape, desired_shape = (after, before) if direction == "UNDO" else (before, after)
+        ids = [s["id"] for s in current_shape]
+
+        def change(saved, previous):
+            if previous:
+                if previous.get("operation") != f"SPEAKER_ID_{direction}" or previous.get("replay_of_event_id") != target.get("id") or previous.get("editor_uid") != user.uid or previous.get("fingerprint") != fingerprint:
+                    raise HTTPException(409, "이미 처리되었거나 다른 화자 ID 되돌리기 요청입니다.")
+                return None
+            current = [self.current(bases[key], saved.get(key), source_hash) for key in ids]
+            if {s["id"]: s["revision"] for s in current} != expected_revisions:
+                raise HTTPException(409, "화자 발화가 변경되었습니다. 저장본을 다시 불러오세요.")
+            updated = []
+            for current_segment, desired in zip(current, desired_shape):
+                if current_segment.get("speaker_id") != (after[0].get("speaker_id") if direction == "UNDO" else before[0].get("speaker_id")):
+                    raise HTTPException(409, "화자 ID 관계가 이미 바뀌었습니다.")
+                dimensions = dict(desired.get("review_dimensions", current_segment.get("review_dimensions", {})))
+                dimensions["researcher"] = "MODIFIED"
+                updated.append({**current_segment, "speaker_id": desired.get("speaker_id"), "review_dimensions": dimensions,
+                                "revision": current_segment["revision"] + 1, "updated_at": now(), "modified_by": user.uid})
+            event = {"id": request_id, "operation": f"SPEAKER_ID_{direction}", "replay_of_event_id": target["id"],
+                     "segment_id": ids[0], "editor_uid": user.uid, "editor_name": user.display_name,
+                     "created_at": now(), "fingerprint": fingerprint, "source_result_sha256": source_hash,
+                     "before": current[0], "after": updated[0], "before_segments": current, "after_segments": updated}
+            return ({s["id"]: {**s, "source_result_sha256": source_hash} for s in updated}, event)
+
+        if hasattr(self.repo, "db"):
+            @firestore.transactional
+            def commit(transaction):
+                previous = self.collection(run, "edits").document(request_id).get(transaction=transaction).to_dict()
+                refs = [self.collection(run, "segments").document(key) for key in ids]
+                saved = {doc.id: doc.to_dict() for doc in self.repo.db.get_all(refs, transaction=transaction)}
+                changed = change(saved, previous)
+                if changed:
+                    segments, event = changed
+                    for key, value in segments.items(): transaction.set(self.collection(run, "segments").document(key), value)
+                    transaction.create(self.collection(run, "edits").document(request_id), event)
+            commit(self.repo.db.transaction()); return
+        with self.repo.lock:
+            data = self.repo.read(); records = self.records(data, run)
+            saved = {key: records["segments"].get(key) for key in ids}
+            changed = change(saved, records["edits"].get(request_id))
+            if changed:
+                segments, event = changed
+                records["segments"].update(segments); records["edits"][request_id] = event
+                self.repo.write(data)
 
     def _commit_structure(self, run, request_id, affected, change):
 

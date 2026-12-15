@@ -22,6 +22,15 @@ const providers: Record<string, string> = {
   openrouter: "OpenRouter",
   clova: "CLOVA Note",
 };
+const providerStatusLabels: Record<string, string> = {
+  AVAILABLE: "결과 있음",
+  PROVIDER_NOT_RUN: "미실행",
+  PROVIDER_FAILED: "실패",
+  ALIGNMENT_UNCERTAIN: "정렬 불확실",
+  ADJACENT_INCLUDED: "인접 발화 포함",
+  POSSIBLE_OMISSION: "누락 의심(확정 아님)",
+  NOT_ANALYZED: "분석하지 않음",
+};
 const reasons: Record<string, string> = {
   NEGATION_DIFFERENCE: "부정 표현 차이",
   NUMBER_DIFFERENCE: "수치 차이",
@@ -34,6 +43,12 @@ const reasons: Record<string, string> = {
   SPEAKER_UNCERTAIN: "화자 미확정",
   ALIGNMENT_LIMIT: "비교 크기 한도",
   START_ONLY_TIMESTAMPS: "시작 시각만 제공",
+  TIMING_MISSING: "시작·종료 시각 없음",
+  TIME_ALIGNMENT_UNCERTAIN: "시간 정렬 불확실",
+  LONG_SEGMENT: "20초 이상 긴 발화 후보",
+  FIXED_CHUNK_DURATION: "고정 30초 조각 의심",
+  TEXT_DISAGREEMENT: "전사문 불일치",
+  PROVIDER_MISSING: "제공자 결과 누락 의심",
 };
 const boundaryReasons: Record<string, string> = {
   provider_timestamps: "제공자 타임스탬프",
@@ -193,8 +208,10 @@ export default function ComparisonPanel({
     report?.segments.filter(
       (row) =>
         (filter === "all" ||
-          (filter === "review"
+            (filter === "review"
             ? !row.auto_pass
+              : filter === "high" || filter === "normal" || filter === "low"
+                ? row.priority === filter
             : filter === "risk"
               ? row.flags.some((f) =>
                   [
@@ -289,6 +306,9 @@ export default function ComparisonPanel({
                   <strong>{report.summary.comparable_units}</strong> 정렬·비교
                   가능
                 </p>
+                <p>
+                  <strong>{report.summary.high_priority ?? 0}</strong> 높은 우선순위 · {report.summary.normal_priority ?? 0} 보통 · {report.summary.low_priority ?? 0} 낮음
+                </p>
               </div>
               {report.boundary_reconstruction && (
                 <details className="boundary-candidates" open={report.boundary_reconstruction.candidates.length > 0}>
@@ -364,6 +384,9 @@ export default function ComparisonPanel({
                   >
                     <option value="all">전체</option>
                     <option value="review">검토 필요</option>
+                    <option value="high">높은 우선순위</option>
+                    <option value="normal">보통 우선순위</option>
+                    <option value="low">낮은 우선순위</option>
                     <option value="risk">중요 표현 차이</option>
                     {Object.entries(states).map(([key, label]) => (
                       <option value={key} key={key}>
@@ -418,6 +441,10 @@ export default function ComparisonPanel({
                           {clock(row.start_ms)}–{clock(row.end_ms)}
                         </span>
                       </div>
+                      <p className="muted">
+                        검토 우선순위 {row.priority === "high" ? "높음" : row.priority === "normal" ? "보통" : "낮음"} ({row.priority_score ?? 0})
+                        {row.priority_reason_labels?.length ? ` · ${row.priority_reason_labels.join(" · ")}` : ""}
+                      </p>
                       {row.agreement_evidence && (
                         <p className="muted">
                           동일 문구 {row.agreement_evidence.exact_text_support}/{row.agreement_evidence.represented_providers}개 · 정렬 {row.alignment_confidence === "HIGH" ? "높음" : row.alignment_confidence === "MEDIUM" ? "확인 권장" : "불확실"} · 다수결은 정답 아님
@@ -426,6 +453,11 @@ export default function ComparisonPanel({
                       {row.flags.length > 0 && (
                         <p className="comparison-flags">
                           {row.flags.map((f) => reasons[f] || f).join(" · ")}
+                        </p>
+                      )}
+                      {row.provider_statuses && (
+                        <p className="muted">
+                          제공자 상태: {Object.entries(row.provider_statuses).map(([provider, value]) => `${providers[provider] || provider} ${providerStatusLabels[value.status] || value.status}`).join(" · ")}
                         </p>
                       )}
                       {row.candidates.map((c) => (

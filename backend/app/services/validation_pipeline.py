@@ -11,7 +11,7 @@ from app.repositories.retention import RetentionRepository
 from app.schemas.models import now
 from app.services.research_evaluation import pack, sha
 from app.services.study_timing import StudyTiming
-from app.services.validation import analyze_run, risk_flags, tokens
+from app.services.validation import analyze_run, review_priority, risk_flags, tokens
 from app.services.speech_activity import analyze_speech
 from app.services.export import safe_cell
 from app.services.review_source import anchor_provider, successful_providers
@@ -201,6 +201,18 @@ def summarize(rows):
                70 if row['stages']['terms']['status']=='HOLD' else 60 if 'ASR_METADATA_OVERLAP' in row['stages']['speaker']['reasons'] else
                50 if row['stages']['additional']['status']=='HOLD' else 30 if not auto else 0)
         row['priority_score']=score;row['priority']='high' if score>=60 else 'normal' if score else 'low'
+        agreement_reasons = set(row.get('stages', {}).get('agreement', {}).get('reasons', []))
+        agreement_status = next((value for value in ('AGREED', 'PARTIAL_AGREEMENT', 'DISAGREEMENT', 'MISSING_IN_ONE', 'MISSING_IN_MULTIPLE', 'UNALIGNED', 'INSUFFICIENT_EVIDENCE') if value in agreement_reasons), None)
+        triage = review_priority({
+            'kind': row.get('kind'),
+            'status': agreement_status,
+            'flags': row.get('flags', []),
+            'start_ms': row.get('start_ms'),
+            'end_ms': row.get('end_ms'),
+        })
+        row['priority_reasons'] = triage['reasons']
+        row['priority_reason_labels'] = triage['reason_labels']
+        row['review_dimensions'] = triage['dimensions']
         row['needs_review']=not human
     eight_stages = {}
     for name in EIGHT_STAGES:
@@ -212,6 +224,7 @@ def summarize(rows):
     return {'total_units':len(rows),'stages':stages,'eight_stages':eight_stages,'cumulative':cumulative,
             'automatic_candidates':sum(row['automatic_candidate'] for row in rows),'human_confirmed':sum(row['human_confirmed'] for row in rows),
             'needs_review':sum(row['needs_review'] for row in rows),'high_priority':sum(row['priority']=='high' for row in rows),
+            'normal_priority':sum(row['priority']=='normal' for row in rows),'low_priority':sum(row['priority']=='low' for row in rows),
             'human_confirmation_rate':sum(row['human_confirmed'] for row in rows)/len(rows) if rows else None}
 
 

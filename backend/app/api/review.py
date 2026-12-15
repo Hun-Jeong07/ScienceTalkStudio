@@ -134,6 +134,38 @@ class SpeakerRenameInput(StrictModel):
         return value.strip()
 
 
+class SpeakerIdentityPreviewInput(StrictModel):
+    operation: Literal["MERGE", "SPLIT"]
+    source_speaker_id: str = Field(min_length=1, max_length=100, pattern=r"^[A-Za-z0-9:_-]+$")
+    target_speaker_id: str = Field(min_length=1, max_length=100, pattern=r"^[A-Za-z0-9:_-]+$")
+    segment_ids: list[str] = Field(default_factory=list, max_length=5000)
+
+    @model_validator(mode="after")
+    def split_requires_targets(self):
+        if self.operation == "SPLIT" and not self.segment_ids:
+            raise ValueError("화자 분리는 대상 발화를 하나 이상 선택하세요.")
+        if self.source_speaker_id == self.target_speaker_id:
+            raise ValueError("원본과 새 화자 ID가 같을 수 없습니다.")
+        return self
+
+
+class SpeakerIdentityInput(SpeakerIdentityPreviewInput):
+    request_id: UUID
+    segment_revisions: dict[
+        Annotated[str, Field(min_length=1, max_length=150, pattern=r"^[A-Za-z0-9:_-]+$")],
+        Annotated[int, Field(ge=1, strict=True)],
+    ] = Field(min_length=1, max_length=5000)
+
+
+class SpeakerIdentityReplayInput(StrictModel):
+    request_id: UUID
+    target_event_id: UUID
+    segment_revisions: dict[
+        Annotated[str, Field(min_length=1, max_length=150, pattern=r"^[A-Za-z0-9:_-]+$")],
+        Annotated[int, Field(ge=1, strict=True)],
+    ] = Field(min_length=1, max_length=5000)
+
+
 class UndoInput(StructureInput):
     target_event_id: UUID
 
@@ -175,6 +207,26 @@ def save(project_id: str, job_id: UUID, run_id: UUID, segment_id: str, payload: 
 @router.post("/speakers/rename")
 def rename_speaker(project_id: str, job_id: UUID, run_id: UUID, payload: SpeakerRenameInput, request: Request, user: User = Depends(approved_user)):
     return request.app.state.review.rename_speaker(project_id, str(job_id), str(run_id), payload, user)
+
+
+@router.post("/speakers/identity/preview")
+def speaker_identity_preview(project_id: str, job_id: UUID, run_id: UUID, payload: SpeakerIdentityPreviewInput, request: Request, user: User = Depends(approved_user)):
+    return request.app.state.review.speaker_identity_preview(project_id, str(job_id), str(run_id), payload, user)
+
+
+@router.post("/speakers/identity")
+def speaker_identity(project_id: str, job_id: UUID, run_id: UUID, payload: SpeakerIdentityInput, request: Request, user: User = Depends(approved_user)):
+    return request.app.state.review.change_speaker_identity(project_id, str(job_id), str(run_id), payload, user)
+
+
+@router.post("/speakers/identity/undo")
+def speaker_identity_undo(project_id: str, job_id: UUID, run_id: UUID, payload: SpeakerIdentityReplayInput, request: Request, user: User = Depends(approved_user)):
+    return request.app.state.review.replay_speaker_identity(project_id, str(job_id), str(run_id), payload, user, "UNDO")
+
+
+@router.post("/speakers/identity/redo")
+def speaker_identity_redo(project_id: str, job_id: UUID, run_id: UUID, payload: SpeakerIdentityReplayInput, request: Request, user: User = Depends(approved_user)):
+    return request.app.state.review.replay_speaker_identity(project_id, str(job_id), str(run_id), payload, user, "REDO")
 
 
 @router.get("/history")

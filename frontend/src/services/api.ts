@@ -623,6 +623,19 @@ export const api = {
       method: "POST",
       body: body(data),
     }),
+  speakerIdentityPreview: (
+    run: ReviewContext,
+    data: { operation: "MERGE" | "SPLIT"; source_speaker_id: string; target_speaker_id: string; segment_ids?: string[] },
+  ) => request<{ affected_segment_ids: string[]; affected_count: number; can_apply: boolean }>(`${reviewPath(run)}/speakers/identity/preview`, { method: "POST", body: body(data) }),
+  changeSpeakerIdentity: (
+    run: ReviewContext,
+    data: { request_id: string; operation: "MERGE" | "SPLIT"; source_speaker_id: string; target_speaker_id: string; segment_ids?: string[]; segment_revisions: Record<string, number> },
+  ) => request<Transcript>(`${reviewPath(run)}/speakers/identity`, { method: "POST", body: body(data) }),
+  replaySpeakerIdentity: (
+    run: ReviewContext,
+    direction: "undo" | "redo",
+    data: { request_id: string; target_event_id: string; segment_revisions: Record<string, number> },
+  ) => request<Transcript>(`${reviewPath(run)}/speakers/identity/${direction}`, { method: "POST", body: body(data) }),
   runHistory: (run: ReviewContext, offset = 0) =>
     request<{ items: ReviewEvent[]; next_offset: number | null }>(
       `${reviewPath(run)}/history?offset=${offset}`,

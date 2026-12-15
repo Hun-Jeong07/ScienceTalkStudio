@@ -48,6 +48,18 @@ def test_ai_agreement_is_not_human_review():
     assert review_metrics([segment(agreement="AGREED")], 1)["statuses"]["REVIEWED"] == 0
 
 
+def test_metrics_expose_priority_and_speaker_review_counts_without_text_logging():
+    data = [
+        segment(status="REVIEWED", priority="high", review_dimensions={"speaker": "CONFIRMED"}),
+        segment(status="NEEDS_REVIEW", priority="low", review_dimensions={"speaker": "CANDIDATE"}),
+    ]
+    result = review_metrics(data, 2)
+    assert result["priority_counts"] == {"high": 1, "normal": 0, "low": 1}
+    assert result["reviewed_by_priority"] == {"high": 1, "normal": 0, "low": 0}
+    assert result["speaker_confirmed_count"] == 1
+    assert "원문" not in str(result)
+
+
 def test_saved_api_and_json_export_share_metrics_without_new_writes(setup, monkeypatch):
     client, app, path, _, _, run = completed(setup, monkeypatch)
     transcript = client.get(path, headers=OWNER).json()

@@ -45,6 +45,10 @@ export default function ReviewSummary({
           </dd>
           <dt>원문과 다른 텍스트</dt>
           <dd>{m.text_changed_count}발화</dd>
+          <dt>화자 확인 · 우선순위별 확인</dt>
+          <dd>
+            {m.speaker_confirmed_count}개 발화 · 높음 {m.reviewed_by_priority.high}/{m.priority_counts.high} · 보통 {m.reviewed_by_priority.normal}/{m.priority_counts.normal} · 낮음 {m.reviewed_by_priority.low}/{m.priority_counts.low}
+          </dd>
           <dt>확인 완료 발화가 덮는 음성 범위</dt>
           <dd>
             {percent(m.time.reviewed_coverage_fraction)} ·{" "}

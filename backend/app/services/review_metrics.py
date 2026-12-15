@@ -37,10 +37,16 @@ def review_metrics(segments, duration_seconds=None):
         if segment.get("timestamp_source") == "chunk": coarse += 1
     covered, overlap = timeline(intervals)
     reviewed_ms, _ = timeline(reviewed)
+    priorities = {level: sum(s.get("priority") == level for s in segments) for level in ("high", "normal", "low")}
+    reviewed_by_priority = {level: sum(s.get("priority") == level and s.get("status") == "REVIEWED" for s in segments) for level in ("high", "normal", "low")}
     return {"scope": "active_saved_segments", "segment_count": len(segments), "statuses": statuses,
             "reviewed_fraction": round(statuses["REVIEWED"] / len(segments), 8) if segments else None,
             "empty_text_count": sum(not s["text"].strip() for s in segments),
             "text_changed_count": sum(s["text"] != s["original_text"] for s in segments),
+            "reviewed_segment_count": statuses["REVIEWED"],
+            "speaker_confirmed_count": sum(s.get("review_dimensions", {}).get("speaker") == "CONFIRMED" for s in segments),
+            "priority_counts": priorities,
+            "reviewed_by_priority": reviewed_by_priority,
             "manually_added_count": sum(bool(s.get("manually_added")) for s in segments),
             "time": {"denominator": "full_recording_ms", "recording_ms": duration,
                      "timed_nonempty_count": len(intervals), "unknown_or_invalid_time_count": unknown,

@@ -134,6 +134,124 @@ def risk_flags(texts, terms):
     return flags
 
 
+PRIORITY_REASON_LABELS = {
+    "VAD_GAP": "VAD가 전사로 덮이지 않은 구간",
+    "TIMING_MISSING": "시작·종료 시각이 없음",
+    "TIME_ALIGNMENT_UNCERTAIN": "시간 정렬 불확실",
+    "IMPORTANT_EXPRESSION_DIFFERENCE": "부정·수치·단위·방향 표현 차이",
+    "PROVIDER_MISSING": "제공자 결과 누락 의심",
+    "OVERLAPPING_SEGMENTS": "같은 제공자의 구간 중복",
+    "SPEAKER_UNCERTAIN": "화자 후보 또는 미지정",
+    "FIXED_CHUNK_DURATION": "고정 30초 조각 의심",
+    "LONG_SEGMENT": "20초 이상 긴 발화 후보",
+    "COARSE_TIMESTAMPS": "조각 단위 시간 정보",
+    "START_ONLY_TIMESTAMPS": "시작 시각만 관측됨",
+    "TEXT_DISAGREEMENT": "전사문 불일치",
+}
+
+PROVIDER_ALIGNMENT_LABELS = {
+    "AVAILABLE": "이 구간에 제공자 결과가 있음",
+    "PROVIDER_NOT_RUN": "제공자가 실행되지 않음",
+    "PROVIDER_FAILED": "제공자 실행 실패",
+    "ALIGNMENT_UNCERTAIN": "시간 정렬이 불확실함",
+    "ADJACENT_INCLUDED": "인접 발화가 함께 대응됨",
+    "POSSIBLE_OMISSION": "결과 누락 가능성·자동 확정 아님",
+    "NOT_ANALYZED": "분석할 시간 근거가 없음",
+}
+
+
+def review_priority(row):
+    """Return triage evidence, never a correctness decision.
+
+    ``researcher`` intentionally remains UNCONFIRMED until a saved human edit
+    records a decision.  This is separate from the legacy NEEDS_REVIEW flag.
+    """
+    flags = set(row.get("flags", []))
+    status = row.get("status")
+    reasons = []
+    if row.get("kind") == "vad_gap":
+        reasons.append("VAD_GAP")
+    start, end = row.get("start_ms"), row.get("end_ms")
+    if start is None or end is None or end <= start:
+        reasons.append("TIMING_MISSING")
+    if start is not None and end is not None and end > start:
+        duration = end - start
+        if duration >= 20_000:
+            reasons.append("LONG_SEGMENT")
+        if 29_500 <= duration <= 30_500:
+            reasons.append("FIXED_CHUNK_DURATION")
+    if status == "UNALIGNED":
+        reasons.append("TIME_ALIGNMENT_UNCERTAIN")
+    elif status in {"MISSING_IN_ONE", "MISSING_IN_MULTIPLE"}:
+        reasons.append("PROVIDER_MISSING")
+    elif status in {"DISAGREEMENT", "PARTIAL_AGREEMENT"}:
+        reasons.append("TEXT_DISAGREEMENT")
+    if {"NEGATION_DIFFERENCE", "NUMBER_DIFFERENCE", "UNIT_DIFFERENCE", "DIRECTION_DIFFERENCE"}.intersection(flags):
+        reasons.append("IMPORTANT_EXPRESSION_DIFFERENCE")
+    for code in ("OVERLAPPING_SEGMENTS", "SPEAKER_UNCERTAIN", "COARSE_TIMESTAMPS", "START_ONLY_TIMESTAMPS"):
+        if code in flags:
+            reasons.append(code)
+    reasons = list(dict.fromkeys(reasons))
+    if "VAD_GAP" in reasons:
+        score = 100
+    elif "IMPORTANT_EXPRESSION_DIFFERENCE" in reasons:
+        score = 90
+    elif "TIMING_MISSING" in reasons:
+        score = 85
+    elif "PROVIDER_MISSING" in reasons:
+        score = 80
+    elif "TIME_ALIGNMENT_UNCERTAIN" in reasons:
+        score = 75
+    elif "OVERLAPPING_SEGMENTS" in reasons:
+        score = 70
+    elif "SPEAKER_UNCERTAIN" in reasons:
+        score = 65
+    elif "FIXED_CHUNK_DURATION" in reasons:
+        score = 60
+    elif "LONG_SEGMENT" in reasons:
+        score = 55
+    elif {"COARSE_TIMESTAMPS", "START_ONLY_TIMESTAMPS"}.intersection(reasons):
+        score = 50
+    elif "TEXT_DISAGREEMENT" in reasons:
+        score = 45
+    else:
+        score = 0
+    status_set = set(reasons)
+    dimensions = {
+        "transcript": "AGREED" if status == "AGREED" else
+        "MISSING" if status in {"MISSING_IN_ONE", "MISSING_IN_MULTIPLE"} else
+        "DISPUTED" if status in {"PARTIAL_AGREEMENT", "DISAGREEMENT"} else "UNCERTAIN",
+        "speaker": "UNCERTAIN" if "SPEAKER_UNCERTAIN" in flags else "CANDIDATE",
+        "boundary": "MISSING" if "TIMING_MISSING" in status_set else
+        "SPLIT_REQUIRED" if {"FIXED_CHUNK_DURATION", "LONG_SEGMENT", "OVERLAPPING_SEGMENTS"}.intersection(status_set) else
+        "ESTIMATED" if {"COARSE_TIMESTAMPS", "START_ONLY_TIMESTAMPS"}.intersection(status_set) else "OBSERVED",
+        "researcher": "UNCONFIRMED",
+    }
+    return {"score": score, "level": "high" if score >= 60 else "normal" if score >= 20 else "low",
+            "reasons": reasons,
+            "reason_labels": [PRIORITY_REASON_LABELS.get(reason, reason) for reason in reasons],
+            "dimensions": dimensions}
+
+
+def provider_alignment_status(group, provider, provider_state, valid_time, uncertain, by_provider):
+    """Classify provider presence without turning alignment failure into omission."""
+    if provider_state in {None, "NOT_RUN", "SKIPPED", "PROVIDER_DISABLED", "DISABLED"}:
+        status = "PROVIDER_NOT_RUN"
+    elif provider_state != "SUCCEEDED":
+        status = "PROVIDER_FAILED"
+    elif not valid_time:
+        status = "NOT_ANALYZED"
+    elif provider not in by_provider or not by_provider[provider]:
+        status = "POSSIBLE_OMISSION"
+    elif len(by_provider[provider]) > 1:
+        status = "ADJACENT_INCLUDED"
+    elif uncertain:
+        status = "ALIGNMENT_UNCERTAIN"
+    else:
+        status = "AVAILABLE"
+    return {"status": status, "reason": PROVIDER_ALIGNMENT_LABELS[status]}
+
+
 def compare(transcripts, provider_states, terms=(), *, duration_ms=None, vad_intervals=()):
     ordered = [key for key in RESULT_PROVIDERS if key in transcripts]
     entries = [(key, s) for key in ordered for s in transcripts[key].segments if s.text.strip()]
@@ -214,14 +332,33 @@ def compare(transcripts, provider_states, terms=(), *, duration_ms=None, vad_int
                 flags.append("ALIGNMENT_LIMIT")
         auto_pass = status == "AGREED" and not any(f != "SPEAKER_UNCERTAIN" for f in flags)
         exact_support = max(Counter(tuple(tokens(text, "char")) for text in texts).values(), default=0)
-        rows.append({"id": f"v{index + 1}", "start_ms": min(s.start_ms for _, s in ranged) if valid_time else None,
-                     "end_ms": max(s.end_ms for _, s in ranged) if valid_time else None,
-                     "status": status, "flags": sorted(set(flags)), "missing_providers": missing,
+        start_ms = min(s.start_ms for _, s in ranged) if valid_time else None
+        end_ms = max(s.end_ms for _, s in ranged) if valid_time else None
+        if start_ms is None or end_ms is None or end_ms <= start_ms:
+            flags.append("TIMING_MISSING")
+        elif end_ms - start_ms >= 20_000:
+            flags.append("LONG_SEGMENT")
+            if 29_500 <= end_ms - start_ms <= 30_500:
+                flags.append("FIXED_CHUNK_DURATION")
+        priority = review_priority({"status": status, "flags": flags, "start_ms": start_ms, "end_ms": end_ms})
+        provider_statuses = {
+            provider: provider_alignment_status(
+                group, provider, provider_states.get(provider), valid_time, uncertain, by_provider
+            )
+            for provider in dict.fromkeys([*ordered, *provider_states.keys()])
+        }
+        rows.append({"id": f"v{index + 1}", "start_ms": start_ms,
+                     "end_ms": end_ms, "status": status, "flags": sorted(set(flags)),
+                     "missing_providers": missing,
                      "candidates": candidates, "character_vote": char_vote, "word_vote": word_vote,
                      "comparable": eligible, "auto_pass": auto_pass,
                      "alignment_confidence": "LOW" if uncertain else "MEDIUM" if has_start_only else "HIGH",
                      "agreement_evidence": {"exact_text_support": exact_support, "represented_providers": len(represented),
-                                            "successful_providers": len(ordered), "majority_is_not_ground_truth": True}})
+                                            "successful_providers": len(ordered), "majority_is_not_ground_truth": True},
+                     "priority_score": priority["score"], "priority": priority["level"],
+                     "priority_reasons": priority["reasons"], "priority_reason_labels": priority["reason_labels"],
+                     "review_dimensions": priority["dimensions"],
+                     "provider_statuses": provider_statuses})
     counts = Counter(row["status"] for row in rows)
     total = len(rows)
     agreed = sum(row["auto_pass"] for row in rows)
@@ -239,7 +376,11 @@ def compare(transcripts, provider_states, terms=(), *, duration_ms=None, vad_int
                         "review_rate": (total - agreed) / total if total else None,
                         "timed_duration_ms": duration, "auto_pass_duration_ms": passed_duration,
                         "duration_pass_rate": passed_duration / duration if duration else None,
-                        "status_counts": dict(counts)},
+                        "status_counts": dict(counts),
+                        "priority_counts": dict(Counter(row["priority"] for row in rows)),
+                        "high_priority": sum(row["priority"] == "high" for row in rows),
+                        "normal_priority": sum(row["priority"] == "normal" for row in rows),
+                        "low_priority": sum(row["priority"] == "low" for row in rows)},
             "not_run": ["VAD", "curriculum_database", "diarization", "additional_asr", "human_review"]}
 
 

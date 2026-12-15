@@ -32,6 +32,20 @@ export interface ComparisonUnit {
   word_vote: Vote | null;
   comparable: boolean;
   auto_pass: boolean;
+  priority_score?: number;
+  priority?: "high" | "normal" | "low";
+  priority_reasons?: string[];
+  priority_reason_labels?: string[];
+  review_dimensions?: {
+    transcript: "AGREED" | "MISSING" | "DISPUTED" | "UNCERTAIN" | string;
+    speaker: "UNCERTAIN" | "CANDIDATE" | string;
+    boundary: "MISSING" | "SPLIT_REQUIRED" | "ESTIMATED" | "OBSERVED" | string;
+    researcher: "UNCONFIRMED" | "CONFIRMED" | "MODIFIED" | string;
+  };
+  provider_statuses?: Record<string, {
+    status: "AVAILABLE" | "PROVIDER_NOT_RUN" | "PROVIDER_FAILED" | "ALIGNMENT_UNCERTAIN" | "ADJACENT_INCLUDED" | "POSSIBLE_OMISSION" | "NOT_ANALYZED" | string;
+    reason: string;
+  }>;
   alignment_confidence?: "HIGH" | "MEDIUM" | "LOW";
   agreement_evidence?: {
     exact_text_support: number;
@@ -76,6 +90,10 @@ export interface ComparisonReport {
     timed_duration_ms: number;
     auto_pass_duration_ms: number;
     status_counts: Record<string, number>;
+    priority_counts?: Record<string, number>;
+    high_priority?: number;
+    normal_priority?: number;
+    low_priority?: number;
   };
   not_run: string[];
   boundary_reconstruction?: {

@@ -51,6 +51,16 @@ export interface Segment {
     successful_providers: number;
     majority_is_not_ground_truth: boolean;
   };
+  priority_score?: number;
+  priority?: "high" | "normal" | "low";
+  priority_reasons?: string[];
+  priority_reason_labels?: string[];
+  review_dimensions?: {
+    transcript: string;
+    speaker: string;
+    boundary: string;
+    researcher: string;
+  };
   source_segment_ids?: string[];
   parent_ids?: string[];
   order_key?: number[];
@@ -78,6 +88,8 @@ export interface Transcript {
   };
   segments: Segment[];
   edits: unknown[];
+  speaker_identity_event_id?: string;
+  speaker_identity_replay_of?: string;
 }
 export interface OriginalAudioInfo {
   format: string;

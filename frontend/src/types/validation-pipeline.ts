@@ -44,6 +44,14 @@ export interface PipelineUnit {
   needs_review: boolean;
   priority: "high" | "normal" | "low";
   priority_score: number;
+  priority_reasons?: string[];
+  priority_reason_labels?: string[];
+  review_dimensions?: {
+    transcript: string;
+    speaker: string;
+    boundary: string;
+    researcher: string;
+  };
 }
 export interface PipelineResult {
   schema_version: number;
@@ -86,6 +94,8 @@ export interface PipelineResult {
     human_confirmed: number;
     needs_review: number;
     high_priority: number;
+    normal_priority?: number;
+    low_priority?: number;
     human_confirmation_rate: number | null;
     stages: Record<
       ValidationStage,

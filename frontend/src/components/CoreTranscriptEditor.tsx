@@ -34,6 +34,13 @@ const reasonLabel: Record<string, string> = {
   START_ONLY_TIMESTAMPS: "클로바노트는 시작 시각만 제공",
   COARSE_TIMESTAMPS: "조각 단위 시각",
   SPEAKER_UNCERTAIN: "화자 판정 불확실",
+  TIMING_MISSING: "시작·종료 시각 없음",
+  TIME_ALIGNMENT_UNCERTAIN: "시간 정렬 불확실",
+  LONG_SEGMENT: "20초 이상 긴 발화 후보",
+  FIXED_CHUNK_DURATION: "고정 30초 조각 의심",
+  TEXT_DISAGREEMENT: "전사문 불일치",
+  PROVIDER_MISSING: "제공자 결과 누락 의심",
+  OVERLAPPING_SEGMENTS: "같은 제공자의 구간 겹침",
 };
 
 export default function CoreTranscriptEditor({
@@ -57,6 +64,11 @@ export default function CoreTranscriptEditor({
     from: string;
     to: string;
   } | null>(null);
+  const [identityTarget, setIdentityTarget] = useState("");
+  const [identityMode, setIdentityMode] = useState<"MERGE" | "SPLIT">("MERGE");
+  const [identityPreview, setIdentityPreview] = useState<{ affected_segment_ids: string[]; affected_count: number; can_apply: boolean } | null>(null);
+  const [identityEventId, setIdentityEventId] = useState<string | null>(null);
+  const [identitySegmentIds, setIdentitySegmentIds] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
@@ -278,6 +290,46 @@ export default function CoreTranscriptEditor({
     }
   }
 
+  async function previewIdentity() {
+    if (!selected?.speaker_id || !identityTarget.trim() || busy) return;
+    setBusy(true); setError(""); setMessage("");
+    try {
+      const next = await api.speakerIdentityPreview(context, {
+        operation: identityMode, source_speaker_id: selected.speaker_id,
+        target_speaker_id: identityTarget.trim(), segment_ids: identityMode === "SPLIT" ? [selected.id] : undefined,
+      });
+      setIdentityPreview(next); setIdentitySegmentIds(next.affected_segment_ids);
+      setMessage(`${next.affected_count}개 발화에 적용할 수 있습니다. 확인 후 적용하세요.`);
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "화자 ID 미리보기에 실패했습니다."); }
+    finally { setBusy(false); }
+  }
+
+  async function applyIdentity() {
+    if (!selected?.speaker_id || !identityTarget.trim() || !identityPreview?.can_apply || busy) return;
+    const revisions = Object.fromEntries(identityPreview.affected_segment_ids.map((id) => [id, transcript.segments.find((s) => s.id === id)?.revision]).filter(([, revision]) => typeof revision === "number"));
+    setBusy(true); setError(""); setMessage("");
+    try {
+      const next = await api.changeSpeakerIdentity(context, {
+        request_id: crypto.randomUUID(), operation: identityMode,
+        source_speaker_id: selected.speaker_id, target_speaker_id: identityTarget.trim(),
+        segment_ids: identityMode === "SPLIT" ? [selected.id] : undefined, segment_revisions: revisions as Record<string, number>,
+      });
+      setTranscript(next); setIdentityEventId(next.speaker_identity_event_id || null); setIdentityPreview(null); setMessage("화자 ID 관계를 저장했습니다. 원본 전사 결과는 변경하지 않았습니다.");
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "화자 ID 변경에 실패했습니다."); }
+    finally { setBusy(false); }
+  }
+
+  async function replayIdentity(direction: "undo" | "redo") {
+    if (!identityEventId || busy) return;
+    const revisions = Object.fromEntries(transcript.segments.filter((segment) => identitySegmentIds.includes(segment.id)).map((segment) => [segment.id, segment.revision]));
+    setBusy(true); setError(""); setMessage("");
+    try {
+      const next = await api.replaySpeakerIdentity(context, direction, { request_id: crypto.randomUUID(), target_event_id: identityEventId, segment_revisions: revisions });
+      setTranscript(next); setMessage(direction === "undo" ? "화자 ID 변경을 되돌렸습니다." : "화자 ID 변경을 다시 적용했습니다.");
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "화자 ID 변경을 되돌리지 못했습니다."); }
+    finally { setBusy(false); }
+  }
+
   return (
     <section className="core-editor">
       <div className="core-editor-header">
@@ -327,6 +379,11 @@ export default function CoreTranscriptEditor({
                 {segment.alignment_confidence && segment.alignment_confidence !== "HIGH" && (
                   <span className="muted">정렬 {segment.alignment_confidence === "MEDIUM" ? "확인 권장" : "불확실"}</span>
                 )}
+                {segment.priority && (
+                  <span className={`priority-badge ${segment.priority}`}>
+                    검토 {segment.priority === "high" ? "높음" : segment.priority === "normal" ? "보통" : "낮음"} ({segment.priority_score ?? 0})
+                  </span>
+                )}
                 <span className="utterance-speaker">{segment.speaker}</span>
                 <span className="utterance-time">{clock(segment.start_ms)}–{clock(segment.end_ms)}</span>
                 <span className="utterance-text">{segment.text || "(빈 발화)"}</span>
@@ -361,6 +418,18 @@ export default function CoreTranscriptEditor({
                 이름 변경 되돌리기
               </button>
             )}
+            {selected.speaker_id && (
+              <details className="speaker-identity-tools">
+                <summary>화자 ID 병합·분리</summary>
+                <p className="muted">연구자 승인 후 저장됩니다. 표시 이름 변경과 별개이며 원본 제공자 결과는 보존합니다.</p>
+                <label className="field">작업<select value={identityMode} onChange={(event) => { setIdentityMode(event.target.value as "MERGE" | "SPLIT"); setIdentityPreview(null); }}><option value="MERGE">대표 ID로 병합</option><option value="SPLIT">선택 발화를 새 ID로 분리</option></select></label>
+                <label className="field">새 대표/분리 화자 ID<input value={identityTarget} maxLength={100} onChange={(event) => { setIdentityTarget(event.target.value); setIdentityPreview(null); }} /></label>
+                <button className="button secondary" disabled={busy || !identityTarget.trim()} onClick={() => void previewIdentity()}>영향 범위 미리보기</button>
+                {identityPreview && <p className="muted">영향 발화 {identityPreview.affected_count}개 · {identityPreview.can_apply ? "적용 가능" : "적용 불가"}</p>}
+                <button className="button primary" disabled={busy || !identityPreview?.can_apply} onClick={() => void applyIdentity()}>승인하고 ID 적용</button>
+                {identityEventId && <div><button className="button secondary" disabled={busy} onClick={() => void replayIdentity("undo")}>ID 변경 되돌리기</button><button className="button secondary" disabled={busy} onClick={() => void replayIdentity("redo")}>ID 변경 다시 실행</button></div>}
+              </details>
+            )}
 
             <h2>모델별 결과</h2>
             <p className="muted">
@@ -369,6 +438,14 @@ export default function CoreTranscriptEditor({
             </p>
             {selected.reasons.length > 0 && (
               <p className="comparison-flags">검토 근거: {selected.reasons.map((reason) => reasonLabel[reason] || reason).join(" · ")}</p>
+            )}
+            {selected.priority_reason_labels && selected.priority_reason_labels.length > 0 && (
+              <p className="muted">우선순위 근거: {selected.priority_reason_labels.join(" · ")}</p>
+            )}
+            {selected.review_dimensions && (
+              <p className="muted">
+                검토 상태 · 전사 {selected.review_dimensions.transcript} · 화자 {selected.review_dimensions.speaker} · 경계 {selected.review_dimensions.boundary} · 연구자 {selected.review_dimensions.researcher}
+              </p>
             )}
             <div className="candidate-list">
               {selected.candidates.map((candidate) => (

@@ -80,6 +80,48 @@ def test_chunk_timestamps_are_not_automatic_pass():
     assert result["summary"]["auto_pass_units"] == 0
 
 
+def test_review_priority_separates_risk_reasons_and_keeps_researcher_unconfirmed():
+    risky = report([[(0,30_000,"같은 긴 조각")]] * 3)["segments"][0]
+    assert risky["priority"] == "high"
+    assert risky["priority_score"] == 65
+    assert set(risky["priority_reasons"]) >= {"LONG_SEGMENT", "FIXED_CHUNK_DURATION", "SPEAKER_UNCERTAIN"}
+    assert risky["review_dimensions"] == {
+        "transcript": "AGREED", "speaker": "UNCERTAIN", "boundary": "SPLIT_REQUIRED", "researcher": "UNCONFIRMED"
+    }
+    missing = report([[(None, None, "시간 없음")]] * 3)["segments"][0]
+    assert missing["priority"] == "high" and "TIMING_MISSING" in missing["priority_reasons"]
+    assert missing["review_dimensions"]["boundary"] == "MISSING"
+    safe = report(
+        [[(0, 1000, "정확한 발화")]] * 3,
+        cloudflare=lambda t: setattr(t.segments[0], "speaker_id", "speaker-1"),
+        google=lambda t: setattr(t.segments[0], "speaker_id", "speaker-1"),
+        openrouter=lambda t: setattr(t.segments[0], "speaker_id", "speaker-1"),
+    )
+    assert safe["segments"][0]["priority"] == "low"
+    assert safe["segments"][0]["review_dimensions"]["transcript"] == "AGREED"
+
+
+def test_review_priority_puts_important_expression_difference_above_long_chunk():
+    sources = {p: transcript(p, [(0, 1000, t)]) for p, t in zip(PROVIDERS, ["질량은 3kg 없다", "질량은 3kg 없다", "질량은 4g 있다"])}
+    result = compare(sources, {}, ["질량"])
+    important = result["segments"][0]
+    long = report([[(2_000, 32_000, "긴 구간")]] * 3)["segments"][0]
+    assert important["priority_score"] == 90
+    assert "IMPORTANT_EXPRESSION_DIFFERENCE" in important["priority_reasons"]
+    assert important["priority_score"] > long["priority_score"]
+    assert important["review_dimensions"]["transcript"] == "DISPUTED"
+
+
+def test_provider_alignment_status_does_not_call_uncertain_alignment_an_omission():
+    sources = {p: transcript(p, [(0, 1000, "가")]) for p in ["cloudflare", "google"]}
+    result = compare(sources, {"cloudflare": "SUCCEEDED", "google": "FAILED", "openrouter": "NOT_RUN", "clova": "SUCCEEDED"})
+    statuses = result["segments"][0]["provider_statuses"]
+    assert statuses["cloudflare"]["status"] == "AVAILABLE"
+    assert statuses["google"]["status"] == "PROVIDER_FAILED"
+    assert statuses["openrouter"]["status"] == "PROVIDER_NOT_RUN"
+    assert statuses["clova"]["status"] == "POSSIBLE_OMISSION"
+
+
 def test_negation_numbers_units_and_user_terms_are_review_candidates_only():
     sources = {p:transcript(p,[(0,1000,t)]) for p,t in zip(PROVIDERS,["질량은 3kg 없다", "질량은 3kg 없다", "무게는 4g 있다"])}
     row = compare(sources,{},["질량"])["segments"][0]

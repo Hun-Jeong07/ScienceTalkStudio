@@ -2,6 +2,12 @@
 
 앱 0.26.0. 편집기의 **검토 현황 자세히**에서 저장된 활성 발화의 상태와 시간 범위를 구분합니다. 요약은 읽기 전용이며 원본·검토본·상태·이력을 바꾸지 않습니다.
 
+## 우선순위와 독립 검토 상태
+
+비교·검증 결과에는 `priority`/`priority_score`와 근거 코드가 붙습니다. VAD 누락, 중요 표현 차이, 시각 누락, 제공자 누락, 정렬·중첩·화자 불확실성, 20초 이상·고정 30초 조각을 각각 표시하며, 점수는 검토 순서를 정하는 참고값일 뿐 정답 판정이 아닙니다. `review_dimensions`는 전사문(`AGREED`/`DISPUTED`/`MISSING`/`UNCERTAIN`), 화자(`CANDIDATE`/`UNCERTAIN`/`CONFIRMED`), 경계(`OBSERVED`/`ESTIMATED`/`SPLIT_REQUIRED`/`MISSING`), 연구자(`UNCONFIRMED`/`CONFIRMED`/`MODIFIED`)를 독립적으로 보존합니다. 기존 `NEEDS_REVIEW`는 하위 호환을 위해 유지합니다.
+
+`review_metrics`에는 우선순위별 전체·확인 수(`priority_counts`, `reviewed_by_priority`)와 화자 확인 발화 수가 추가됩니다. 이는 텍스트·음성을 로그에 복제하지 않는 파생 지표입니다. 검토 세션 시작/종료 시각은 아직 별도 이벤트로 수집하지 않으며, 기존 저장 수정 이력의 `created_at`을 후속 분석의 기반으로 사용할 수 있습니다.
+
 ## 발화 수 기준
 
 - 연구자 확인율 = `REVIEWED 수 / 활성 발화 수`. 검토 전/미해결도 분모에 포함합니다. 활성 발화가 없으면 비율은 미상입니다. AI 합의 여부로 연구자 확인 수를 올리지 않습니다.

@@ -81,6 +81,14 @@ const reasons: Record<string, string> = {
   HUMAN_CONFIRMED: "연구자 확인 완료",
   HUMAN_LISTENING_REQUIRED: "누락 후보 듣기·직접 확인 필요",
   SAVED_REVIEW_ONLY: "ASR 근거가 연결되지 않은 저장 발화",
+  VAD_GAP: "VAD가 전사로 덮이지 않은 구간",
+  TIMING_MISSING: "시작·종료 시각 없음",
+  TIME_ALIGNMENT_UNCERTAIN: "시간 정렬 불확실",
+  LONG_SEGMENT: "20초 이상 긴 발화 후보",
+  FIXED_CHUNK_DURATION: "고정 30초 조각 의심",
+  TEXT_DISAGREEMENT: "전사문 불일치",
+  PROVIDER_MISSING: "제공자 결과 누락 의심",
+  OVERLAPPING_SEGMENTS: "같은 제공자의 구간 겹침",
 };
 const percent = (v: number | null) =>
   v === null ? "—" : `${(v * 100).toFixed(1)}%`;
@@ -198,7 +206,9 @@ function PipelineForm({
     (row) =>
       filter === "all" ||
       (filter === "review" && row.needs_review) ||
-      (filter === "high" && row.priority === "high"),
+      (filter === "high" && row.priority === "high") ||
+      (filter === "normal" && row.priority === "normal") ||
+      (filter === "low" && row.priority === "low"),
   );
   return (
     <details className="panel validation-pipeline">
@@ -388,6 +398,8 @@ function PipelineForm({
               <option value="all">전체</option>
               <option value="review">연구자 확인 전</option>
               <option value="high">우선 검토</option>
+              <option value="normal">보통 우선순위</option>
+              <option value="low">낮은 우선순위</option>
             </select>
           </label>
           <p>
@@ -451,6 +463,14 @@ function PipelineForm({
                     : "검토 대상"}{" "}
                 · {row.human_confirmed ? "연구자 확인 완료" : "연구자 확인 전"}
               </label>
+              {row.priority_reason_labels && row.priority_reason_labels.length > 0 && (
+                <p className="muted">우선순위 근거: {row.priority_reason_labels.join(" · ")}</p>
+              )}
+              {row.review_dimensions && (
+                <p className="muted">
+                  전사 {row.review_dimensions.transcript} · 화자 {row.review_dimensions.speaker} · 경계 {row.review_dimensions.boundary} · 연구자 {row.review_dimensions.researcher}
+                </p>
+              )}
               {onPlay && row.start_ms !== null && row.end_ms !== null && (
                 <button
                   disabled={locked || stale}
@@ -542,7 +562,7 @@ function PipelineSummary({ result }: { result: PipelineResult }) {
       <p>
         전체 {value.total_units}개 · 자동 후보 {value.automatic_candidates}개 ·
         우선 검토 {value.high_priority}개 · 연구자 확인 {value.human_confirmed}/
-        {value.total_units} ({percent(value.human_confirmation_rate)})
+        {value.total_units} ({percent(value.human_confirmation_rate)}) · 보통 {value.normal_priority ?? 0}개 · 낮음 {value.low_priority ?? 0}개
       </p>
       <div style={{ overflowX: "auto" }}>
         <table>

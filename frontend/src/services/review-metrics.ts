@@ -62,6 +62,15 @@ export function reviewMetrics(segments: Segment[], durationSeconds?: number) {
   }
   const all = timeline(intervals),
     human = timeline(reviewed);
+  const priorityCounts = { high: 0, normal: 0, low: 0 };
+  const reviewedByPriority = { high: 0, normal: 0, low: 0 };
+  let speakerConfirmed = 0;
+  for (const s of segments) {
+    const level = s.priority || "low";
+    priorityCounts[level]++;
+    if (s.status === "REVIEWED") reviewedByPriority[level]++;
+    if (s.review_dimensions?.speaker === "CONFIRMED") speakerConfirmed++;
+  }
   return {
     scope: "active_saved_segments",
     segment_count: segments.length,
@@ -71,6 +80,10 @@ export function reviewMetrics(segments: Segment[], durationSeconds?: number) {
       : null,
     empty_text_count: empty,
     text_changed_count: changed,
+    reviewed_segment_count: statuses.REVIEWED,
+    speaker_confirmed_count: speakerConfirmed,
+    priority_counts: priorityCounts,
+    reviewed_by_priority: reviewedByPriority,
     manually_added_count: manual,
     time: {
       denominator: "full_recording_ms",

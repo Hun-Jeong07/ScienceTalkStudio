@@ -72,6 +72,29 @@ def test_uploaded_audio_runs_two_asrs_and_skips_openrouter(setup, monkeypatch):
     assert transcript["source"]["provider"] == "consensus"
     assert len(segment["candidates"]) == 2 and segment["agreement"] == "DISAGREEMENT"
     assert segment["speaker"] == "발화자 1"
+    source_speaker_id = segment["speaker_id"]
+    identity_preview = client.post(review_path + "/speakers/identity/preview", headers=OWNER, json={
+        "operation": "MERGE", "source_speaker_id": source_speaker_id, "target_speaker_id": "speaker:teacher",
+    })
+    assert identity_preview.status_code == 200 and identity_preview.json()["affected_count"] == 1
+    identity = client.post(review_path + "/speakers/identity", headers=OWNER, json={
+        "request_id": str(uuid4()), "operation": "MERGE", "source_speaker_id": source_speaker_id,
+        "target_speaker_id": "speaker:teacher", "segment_revisions": {segment["id"]: segment["revision"]},
+    })
+    assert identity.status_code == 200 and identity.json()["segments"][0]["speaker_id"] == "speaker:teacher"
+    identity_event = next(item for item in client.get(review_path + "/history", headers=OWNER).json()["items"] if item.get("operation") == "SPEAKER_ID_MERGE")
+    changed = identity.json()["segments"][0]
+    undone = client.post(review_path + "/speakers/identity/undo", headers=OWNER, json={
+        "request_id": str(uuid4()), "target_event_id": identity_event["id"], "segment_revisions": {changed["id"]: changed["revision"]},
+    })
+    assert undone.status_code == 200 and undone.json()["segments"][0]["speaker_id"] == source_speaker_id
+    restored = undone.json()["segments"][0]
+    redone = client.post(review_path + "/speakers/identity/redo", headers=OWNER, json={
+        "request_id": str(uuid4()), "target_event_id": identity_event["id"], "segment_revisions": {restored["id"]: restored["revision"]},
+    })
+    assert redone.status_code == 200 and redone.json()["segments"][0]["speaker_id"] == "speaker:teacher"
+    transcript = redone.json()
+    segment = transcript["segments"][0]
     rename_payload = {
         "request_id": str(uuid4()), "from_speaker": "발화자 1", "to_speaker": "교사",
         "segment_revisions": {item["id"]: item["revision"] for item in transcript["segments"]},
