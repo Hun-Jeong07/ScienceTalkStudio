@@ -18,6 +18,58 @@ class AlignmentLimit(Exception):
     pass
 
 
+COMPARISON_NORMALIZATION = (
+    "NFC 정규화 후 연속 공백을 하나로 접고 양끝 공백을 제거합니다. "
+    "문자 비교는 공백을 제외하되 문장부호를 보존하고, 어절 비교는 공백으로 나눈 어절을 사용합니다. "
+    "원본 제공자 문구에는 적용하지 않습니다."
+)
+
+
+def normalize_for_comparison(text):
+    return re.sub(r"\s+", " ", unicodedata.normalize("NFC", text)).strip()
+
+
+def word_units(text):
+    return re.findall(r"[0-9A-Za-z가-힣]+", normalize_for_comparison(text))
+
+
+def punctuation_units(text):
+    return re.findall(r"[^0-9A-Za-z가-힣\s]", normalize_for_comparison(text))
+
+
+def agreement_metrics(texts):
+    normalized = [normalize_for_comparison(text) for text in texts if text.strip()]
+    if not normalized:
+        return {"level": "NONE", "exact_text": False, "exact_support": 0,
+                "common_word_count": 0, "word_overlap_ratio": 0.0,
+                "punctuation_difference": False}
+    counts = Counter(normalized)
+    exact_support = max(counts.values())
+    word_sets = [set(word_units(text)) for text in normalized]
+    common = set.intersection(*word_sets) if all(word_sets) else set()
+    denominator = max((len(words) for words in word_sets), default=0)
+    punctuation_difference = len({tuple(punctuation_units(text)) for text in normalized}) > 1
+    exact = exact_support == len(normalized)
+    level = "FULL" if exact else "PARTIAL" if common else "NONE"
+    return {"level": level, "exact_text": exact, "exact_support": exact_support,
+            "common_word_count": len(common), "word_overlap_ratio": len(common) / denominator if denominator else 0.0,
+            "common_words": sorted(common), "punctuation_difference": punctuation_difference}
+
+
+def _consensus_summary(rows):
+    values = [row["automatic_asr_agreement"] for row in rows]
+    comparable = [item for item in values if item["status"] not in {"UNALIGNED", "INSUFFICIENT_EVIDENCE"}]
+    full = sum(item["status"] == "FULL" for item in comparable)
+    partial = sum(item["status"] == "PARTIAL" for item in comparable)
+    disagreement = sum(item["status"] == "DISAGREEMENT" for item in comparable)
+    return {"providers": ["cloudflare", "google"], "comparable_units": len(comparable),
+            "full_match_units": full, "partial_match_units": partial,
+            "disagreement_units": disagreement,
+            "uncertain_units": sum(item["status"] == "UNALIGNED" for item in values),
+            "rate": full / len(comparable) if comparable else None,
+            "basis": "Whisper·Google 자동 ASR만 계산; CLOVA는 가져온 연구 자료로 별도 교차검증"}
+
+
 def tokens(text, unit):
     text = unicodedata.normalize("NFC", text)
     return text.split() if unit == "word" else list("".join(text.split()))
@@ -131,6 +183,8 @@ def risk_flags(texts, terms):
         flags.append("TERM_DIFFERENCE")
     if len({"".join(t.split()) for t in texts}) == 1 and len(set(texts)) > 1:
         flags.append("SPACING_DIFFERENCE")
+    if len({tuple(punctuation_units(t)) for t in texts}) > 1:
+        flags.append("PUNCTUATION_DIFFERENCE")
     return flags
 
 
@@ -147,6 +201,7 @@ PRIORITY_REASON_LABELS = {
     "COARSE_TIMESTAMPS": "조각 단위 시간 정보",
     "START_ONLY_TIMESTAMPS": "시작 시각만 관측됨",
     "TEXT_DISAGREEMENT": "전사문 불일치",
+    "PUNCTUATION_DIFFERENCE": "문장부호 차이",
 }
 
 PROVIDER_ALIGNMENT_LABELS = {
@@ -309,7 +364,19 @@ def compare(transcripts, provider_states, terms=(), *, duration_ms=None, vad_int
                 uncertain = True
         if any(s.speaker_id is None for _, s in group):
             flags.append("SPEAKER_UNCERTAIN")
-        char_vote = word_vote = None
+        all_agreement = agreement_metrics(texts)
+        automatic_texts = [" ".join(s.text for s in by_provider[p]) for p in ("cloudflare", "google") if by_provider.get(p)]
+        automatic_agreement = agreement_metrics(automatic_texts)
+        if len(automatic_texts) < 2 or uncertain:
+            automatic_status = "UNALIGNED" if uncertain else "INSUFFICIENT_EVIDENCE"
+        elif automatic_agreement["level"] == "FULL":
+            automatic_status = "FULL"
+        elif automatic_agreement["level"] == "PARTIAL":
+            automatic_status = "PARTIAL"
+        else:
+            automatic_status = "DISAGREEMENT"
+        automatic_agreement = {**automatic_agreement, "status": automatic_status, "independent_asr": True}
+        char_vote = word_vote = automatic_char_vote = automatic_word_vote = None
         eligible = len(texts) >= 2 and not uncertain
         if len(ordered) < 2:
             status = "INSUFFICIENT_EVIDENCE"
@@ -319,7 +386,7 @@ def compare(transcripts, provider_states, terms=(), *, duration_ms=None, vad_int
             status = "MISSING_IN_ONE" if len(missing) == 1 else "MISSING_IN_MULTIPLE"
         elif len(texts) >= 3 and len(texts) == len(ordered) and len({tuple(tokens(t, 'char')) for t in texts}) == 1:
             status = "AGREED"
-        elif len(texts) >= 2 and any(tokens(a, 'char') == tokens(b, 'char') for a, b in combinations(texts, 2)):
+        elif len(texts) >= 2 and (any(tokens(a, 'char') == tokens(b, 'char') for a, b in combinations(texts, 2)) or all_agreement["level"] == "PARTIAL"):
             status = "PARTIAL_AGREEMENT"
         else:
             status = "DISAGREEMENT"
@@ -327,6 +394,9 @@ def compare(transcripts, provider_states, terms=(), *, duration_ms=None, vad_int
             try:
                 char_vote = vote(texts, "char", budget)
                 word_vote = vote(texts, "word", budget)
+                if len(automatic_texts) >= 2:
+                    automatic_char_vote = vote(automatic_texts, "char", budget)
+                    automatic_word_vote = vote(automatic_texts, "word", budget)
             except AlignmentLimit:
                 status, eligible, char_vote, word_vote = "UNALIGNED", False, None, None
                 flags.append("ALIGNMENT_LIMIT")
@@ -340,6 +410,8 @@ def compare(transcripts, provider_states, terms=(), *, duration_ms=None, vad_int
             flags.append("LONG_SEGMENT")
             if 29_500 <= end_ms - start_ms <= 30_500:
                 flags.append("FIXED_CHUNK_DURATION")
+        if all_agreement["punctuation_difference"] and "PUNCTUATION_DIFFERENCE" not in flags:
+            flags.append("PUNCTUATION_DIFFERENCE")
         priority = review_priority({"status": status, "flags": flags, "start_ms": start_ms, "end_ms": end_ms})
         provider_statuses = {
             provider: provider_alignment_status(
@@ -351,6 +423,10 @@ def compare(transcripts, provider_states, terms=(), *, duration_ms=None, vad_int
                      "end_ms": end_ms, "status": status, "flags": sorted(set(flags)),
                      "missing_providers": missing,
                      "candidates": candidates, "character_vote": char_vote, "word_vote": word_vote,
+                     "automatic_char_vote": automatic_char_vote, "automatic_word_vote": automatic_word_vote,
+                     "agreement_detail": {**all_agreement, "independent_asr_providers": ["cloudflare", "google"],
+                                          "clova_role": "IMPORTED_RESEARCH_TRANSCRIPT" if "clova" in represented else None},
+                     "automatic_asr_agreement": automatic_agreement,
                      "comparable": eligible, "auto_pass": auto_pass,
                      "alignment_confidence": "LOW" if uncertain else "MEDIUM" if has_start_only else "HIGH",
                      "agreement_evidence": {"exact_text_support": exact_support, "represented_providers": len(represented),
@@ -365,8 +441,12 @@ def compare(transcripts, provider_states, terms=(), *, duration_ms=None, vad_int
     comparable = sum(row["comparable"] for row in rows)
     duration = sum(row["end_ms"] - row["start_ms"] for row in rows if row["start_ms"] is not None)
     passed_duration = sum(row["end_ms"] - row["start_ms"] for row in rows if row["auto_pass"] and row["start_ms"] is not None)
-    return {"algorithm": "time-overlap-progressive-equal-vote-v2", "provider_states": provider_states,
+    return {"algorithm": "time-overlap-progressive-equal-vote-v3", "provider_states": provider_states,
             "successful_providers": ordered, "glossary": list(terms), "segments": rows,
+            "provider_roles": {provider: "AUTOMATIC_ASR" if provider in {"cloudflare", "google"} else
+                               "IMPORTED_RESEARCH_TRANSCRIPT" if provider == "clova" else "LEGACY_RESULT"
+                               for provider in ordered},
+            "normalization_policy": COMPARISON_NORMALIZATION,
             "boundary_reconstruction": reconstruct_boundaries(
                 transcripts, duration_ms=duration_ms, vad_intervals=vad_intervals,
             ),
@@ -380,7 +460,8 @@ def compare(transcripts, provider_states, terms=(), *, duration_ms=None, vad_int
                         "priority_counts": dict(Counter(row["priority"] for row in rows)),
                         "high_priority": sum(row["priority"] == "high" for row in rows),
                         "normal_priority": sum(row["priority"] == "normal" for row in rows),
-                        "low_priority": sum(row["priority"] == "low" for row in rows)},
+                        "low_priority": sum(row["priority"] == "low" for row in rows),
+                        "automatic_asr_consensus": _consensus_summary(rows)},
             "not_run": ["VAD", "curriculum_database", "diarization", "additional_asr", "human_review"]}
 
 

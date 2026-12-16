@@ -30,6 +30,26 @@ export interface ComparisonUnit {
   }[];
   character_vote: Vote | null;
   word_vote: Vote | null;
+  automatic_char_vote?: Vote | null;
+  automatic_word_vote?: Vote | null;
+  agreement_detail?: {
+    level: "FULL" | "PARTIAL" | "NONE" | string;
+    exact_text: boolean;
+    exact_support: number;
+    common_word_count: number;
+    word_overlap_ratio: number;
+    common_words?: string[];
+    punctuation_difference: boolean;
+    independent_asr_providers: string[];
+    clova_role?: string | null;
+  };
+  automatic_asr_agreement?: {
+    status: "FULL" | "PARTIAL" | "DISAGREEMENT" | "UNALIGNED" | "INSUFFICIENT_EVIDENCE" | string;
+    exact_text: boolean;
+    common_word_count: number;
+    word_overlap_ratio: number;
+    independent_asr: boolean;
+  };
   comparable: boolean;
   auto_pass: boolean;
   priority_score?: number;
@@ -76,6 +96,8 @@ export interface ComparisonReport {
   source_sha256: string;
   result_hashes: Record<string, string>;
   successful_providers: string[];
+  provider_roles?: Record<string, string>;
+  normalization_policy?: string;
   provider_states: Record<string, string>;
   glossary: string[];
   segments: ComparisonUnit[];
@@ -94,6 +116,16 @@ export interface ComparisonReport {
     high_priority?: number;
     normal_priority?: number;
     low_priority?: number;
+    automatic_asr_consensus?: {
+      providers: string[];
+      comparable_units: number;
+      full_match_units: number;
+      partial_match_units: number;
+      disagreement_units: number;
+      uncertain_units: number;
+      rate: number | null;
+      basis: string;
+    };
   };
   not_run: string[];
   boundary_reconstruction?: {

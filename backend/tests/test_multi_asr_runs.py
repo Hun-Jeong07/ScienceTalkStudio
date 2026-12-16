@@ -70,7 +70,8 @@ def test_uploaded_audio_runs_two_asrs_and_skips_openrouter(setup, monkeypatch):
     transcript = client.get(review_path, headers=OWNER).json()
     segment = transcript["segments"][0]
     assert transcript["source"]["provider"] == "consensus"
-    assert len(segment["candidates"]) == 2 and segment["agreement"] == "DISAGREEMENT"
+    assert len(segment["candidates"]) == 2 and segment["agreement"] == "PARTIAL_AGREEMENT"
+    assert "원문" in segment["agreement_detail"]["common_words"]
     assert segment["speaker"] == "발화자 1"
     source_speaker_id = segment["speaker_id"]
     identity_preview = client.post(review_path + "/speakers/identity/preview", headers=OWNER, json={

@@ -14,9 +14,9 @@ CLOVA가 종료 시각을 제공하지 않는 경우 다음 관측 시작 또는
 
 ## 투표와 상태
 
-[NIST의 ROVER 원리](https://www.nist.gov/publications/post-processing-system-yield-reduced-word-error-rates-recognizer-output-voting-error)를 참고한 **제약된 순차 정렬·동일 가중치 투표**입니다. 기존 투표 열을 대표하는 토큰에 다음 제공자의 토큰을 Levenshtein 최소 비용으로 정렬하고 삽입·삭제를 빈 토큰으로 투표합니다. 문자와 어절을 따로 처리합니다. 제공자 순서는 Cloudflare → Google → OpenRouter로 고정하며, 대표 토큰과 동률의 임시 후보는 먼저 나타난 제공자 순서로 정합니다. 정렬 자체도 대각선 → 삭제 → 삽입 순으로 동률을 해소합니다. 음향 점수·제공자 confidence 가중치·형태소 분석은 없습니다. 원래 NIST 구현과 동일한 구현이나 오류율 개선을 주장하지 않습니다. 순서·토큰화·정렬에 따라 후보가 달라질 수 있습니다.
+[NIST의 ROVER 원리](https://www.nist.gov/publications/post-processing-system-yield-reduced-word-error-rates-recognizer-output-voting-error)를 참고한 **제약된 순차 정렬·동일 가중치 투표**입니다. 기존 투표 열을 대표하는 토큰에 다음 제공자의 토큰을 Levenshtein 최소 비용으로 정렬하고 삽입·삭제를 빈 토큰으로 투표합니다. 문자와 어절을 따로 처리합니다. 신규 실행의 자동 합의율은 Cloudflare Whisper와 Google STT V2만 계산하고, CLOVA는 사람이 수정했을 수 있는 가져온 연구 전사로 별도 교차검증합니다. OpenRouter는 과거 결과에 한해 읽습니다. 음향 점수·제공자 confidence 가중치·형태소 분석은 없습니다. 순서·토큰화·정렬에 따라 후보가 달라질 수 있습니다.
 
-- NFC는 비교용 사본에만 적용합니다. 문자 비교는 모든 공백을 제외하고 어절 비교는 공백으로 나눕니다. 문장부호·대소문자·수치·단위를 지우거나 교정하지 않습니다. 문자 후보는 공백 없는 문자열입니다.
+- NFC와 연속 공백 접기·양끝 공백 제거는 비교용 사본에만 적용합니다. 문자 비교는 모든 공백을 제외하고 문장부호를 보존하며, 어절 비교는 공백으로 나눕니다. 문장부호·대소문자·수치·단위를 지우거나 교정하지 않습니다. 원본 문구는 변경하지 않습니다.
 - 3개 문자 결과가 같으면 `AGREED`, 일부만 같으면 `PARTIAL_AGREEMENT`, 모두 다르면 `DISAGREEMENT`입니다. 두 개만 같아도 3개 합의로 표시하지 않습니다.
 - **성공한 제공자**의 해당 시간대에 텍스트가 없을 때만 `MISSING_IN_ONE`/`MISSING_IN_MULTIPLE`입니다. 실패·미연결·미확정 제공자는 누락으로 세지 않습니다. 누락은 음성 확인이 필요한 의심 상태입니다.
 - 시간 대응 불확실·같은 제공자의 겹침·계산 한도 초과는 `UNALIGNED`, 성공 제공자 2개 미만은 `INSUFFICIENT_EVIDENCE`입니다. 빈 결과의 비율은 0%나 100%가 아니라 계산 불가(null)입니다.

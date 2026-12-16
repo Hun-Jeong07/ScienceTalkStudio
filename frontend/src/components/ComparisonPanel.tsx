@@ -22,6 +22,12 @@ const providers: Record<string, string> = {
   openrouter: "OpenRouter",
   clova: "CLOVA Note",
 };
+const providerRoles: Record<string, string> = {
+  cloudflare: "자동 ASR",
+  google: "자동 ASR",
+  clova: "가져온 연구 전사",
+  openrouter: "과거 결과",
+};
 const providerStatusLabels: Record<string, string> = {
   AVAILABLE: "결과 있음",
   PROVIDER_NOT_RUN: "미실행",
@@ -274,12 +280,18 @@ export default function ComparisonPanel({
                 {report.mode === "mock"
                   ? "합성 결과 · 실제 음성 비교 아님"
                   : "저장된 실제 전사 비교"}{" "}
-                · {report.successful_providers.length}개 제공자 · 연구자 확인
+                · {report.successful_providers.length}개 전사 결과 · 연구자 확인
                 필요
               </p>
               <p className="muted">
                 비교 결과는 연구자 판단을 돕는 참고 자료이며 정답이나 자동 합의가 아닙니다.
               </p>
+              {report.summary.automatic_asr_consensus && (
+                <p className="comparison-notice">
+                  자동 ASR 합의: 완전 일치 {report.summary.automatic_asr_consensus.full_match_units}개 · 부분 일치 {report.summary.automatic_asr_consensus.partial_match_units}개 · 불일치 {report.summary.automatic_asr_consensus.disagreement_units}개 · 정렬 불확실 {report.summary.automatic_asr_consensus.uncertain_units}개
+                </p>
+              )}
+              {report.normalization_policy && <p className="muted">비교 정규화: {report.normalization_policy}</p>}
               {report.glossary.length > 0 && (
                 <p className="muted">
                   적용한 검토 용어: {report.glossary.join(", ")}
@@ -447,7 +459,12 @@ export default function ComparisonPanel({
                       </p>
                       {row.agreement_evidence && (
                         <p className="muted">
-                          동일 문구 {row.agreement_evidence.exact_text_support}/{row.agreement_evidence.represented_providers}개 · 정렬 {row.alignment_confidence === "HIGH" ? "높음" : row.alignment_confidence === "MEDIUM" ? "확인 권장" : "불확실"} · 다수결은 정답 아님
+                          동일 문구 {row.agreement_evidence.exact_text_support}/{row.agreement_evidence.represented_providers}개 · {row.agreement_detail?.level === "PARTIAL" ? `공통 어절 ${row.agreement_detail.common_word_count}개` : row.agreement_detail?.level === "FULL" ? "전체 문구 일치" : "일치 근거 없음"} · 정렬 {row.alignment_confidence === "HIGH" ? "높음" : row.alignment_confidence === "MEDIUM" ? "확인 권장" : "불확실"} · 다수결은 정답 아님
+                        </p>
+                      )}
+                      {row.automatic_asr_agreement && (
+                        <p className="muted">
+                          Whisper·Google 자동 합의: {row.automatic_asr_agreement.status === "FULL" ? "완전 일치" : row.automatic_asr_agreement.status === "PARTIAL" ? `부분 일치 · 공통 어절 ${row.automatic_asr_agreement.common_word_count}개` : row.automatic_asr_agreement.status === "DISAGREEMENT" ? "불일치" : "비교 불가"}
                         </p>
                       )}
                       {row.flags.length > 0 && (
@@ -460,17 +477,22 @@ export default function ComparisonPanel({
                           제공자 상태: {Object.entries(row.provider_statuses).map(([provider, value]) => `${providers[provider] || provider} ${providerStatusLabels[value.status] || value.status}`).join(" · ")}
                         </p>
                       )}
-                      {row.candidates.map((c) => (
+                      {row.candidates.map((c, candidateIndex) => {
+                        const normalized = c.text.replace(/\s+/g, " ").trim();
+                        const first = row.candidates.find((item) => item.text.trim())?.text.replace(/\s+/g, " ").trim();
+                        const matchClass = normalized && first && normalized === first ? "candidate-exact" : normalized ? "candidate-different" : "candidate-missing";
+                        return (
                         <div className="comparison-candidate" key={c.provider}>
-                          <strong>{providers[c.provider] || c.provider}</strong>
-                          <p>
+                          <strong>{providers[c.provider] || c.provider} · {providerRoles[c.provider] || "전사 결과"}</strong>
+                          <p className={matchClass}>
                             {c.text ||
                               (row.missing_providers.includes(c.provider)
                                 ? "이 구간의 전사 없음"
                                 : "대응 구간 확인 필요")}
                           </p>
                         </div>
-                      ))}
+                        );
+                      })}
                       {row.word_vote && (
                         <details>
                           <summary>투표 후보 · 정답 아님</summary>

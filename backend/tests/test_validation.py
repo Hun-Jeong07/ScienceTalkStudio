@@ -36,6 +36,33 @@ def test_spacing_nfc_and_raw_originals_are_preserved():
     assert row["character_vote"]["text"] == "가속도"
 
 
+def test_automatic_asr_consensus_is_separate_from_imported_clova():
+    sources = {
+        "cloudflare": transcript("cloudflare", [(0, 1000, "질량은 3 kg이다")]),
+        "google": transcript("google", [(0, 1000, "질량은 3 kg이다")]),
+        "clova": transcript("clova", [(0, None, "질량은 삼 kg이다")]),
+    }
+    result = compare(sources, {"cloudflare": "SUCCEEDED", "google": "SUCCEEDED", "clova": "SUCCEEDED"})
+    row = result["segments"][0]
+    assert row["automatic_asr_agreement"]["independent_asr"] is True
+    assert row["automatic_asr_agreement"]["status"] == "FULL"
+    assert row["agreement_detail"]["clova_role"] == "IMPORTED_RESEARCH_TRANSCRIPT"
+    assert result["provider_roles"]["clova"] == "IMPORTED_RESEARCH_TRANSCRIPT"
+    assert result["summary"]["automatic_asr_consensus"]["full_match_units"] == 1
+
+
+def test_three_distinct_transcripts_with_common_word_are_partial_not_disagreement():
+    result = compare({
+        "cloudflare": transcript("cloudflare", [(0, 1000, "질량이 증가")]),
+        "google": transcript("google", [(0, 1000, "질량이 감소")]),
+        "clova": transcript("clova", [(0, 1000, "질량이 일정")]),
+    }, {"cloudflare": "SUCCEEDED", "google": "SUCCEEDED", "clova": "SUCCEEDED"})
+    row = result["segments"][0]
+    assert row["status"] == "PARTIAL_AGREEMENT"
+    assert row["agreement_detail"]["common_word_count"] == 1
+    assert row["automatic_asr_agreement"]["status"] == "PARTIAL"
+
+
 @pytest.mark.parametrize(("texts", "status"), [
     (["가", "가", "가"], "AGREED"), (["가", "가", "나"], "PARTIAL_AGREEMENT"),
     (["가", "나", "다"], "DISAGREEMENT"), (["가", "가"], "PARTIAL_AGREEMENT"),

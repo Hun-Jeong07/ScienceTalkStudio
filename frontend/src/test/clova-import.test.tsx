@@ -37,11 +37,11 @@ it("previews the confirmed sample structure and requires same-recording confirma
   fireEvent.change(screen.getByLabelText("클로바노트 .xlsx"), { target: { files: [file] } });
   fireEvent.click(screen.getByRole("button", { name: "엑셀 구조 확인" }));
   expect(await screen.findByText(/발화 377개 · 화자 10명/)).toBeInTheDocument();
-  const save = screen.getByRole("button", { name: "네 번째 결과로 저장" });
+  const save = screen.getByRole("button", { name: "세 번째 전사 결과로 저장" });
   expect(save).toBeDisabled();
   fireEvent.click(screen.getByLabelText(/같은 녹음임을 확인/));
   fireEvent.click(save);
   await waitFor(() => expect(api.confirmClovaImport).toHaveBeenCalledWith(context, file, preview, "Contents"));
   expect(onImported).toHaveBeenCalled();
-  expect(await screen.findByText(/네 번째 전사 결과로 저장/)).toBeInTheDocument();
+  expect(await screen.findByText("클로바노트 원본과 정규화 결과를 세 번째 전사 결과로 저장했습니다.", { selector: "p" })).toBeInTheDocument();
 });

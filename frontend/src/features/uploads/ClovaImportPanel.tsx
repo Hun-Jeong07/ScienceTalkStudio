@@ -64,7 +64,7 @@ export default function ClovaImportPanel({
     try {
       await api.confirmClovaImport(context, file, preview, sheet);
       await onImported();
-      setMessage("클로바노트 원본과 정규화 결과를 네 번째 전사 결과로 저장했습니다.");
+      setMessage("클로바노트 원본과 정규화 결과를 세 번째 전사 결과로 저장했습니다.");
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "클로바노트 결과를 가져오지 못했습니다.");
     } finally {
@@ -118,7 +118,7 @@ export default function ClovaImportPanel({
             disabled={busy || !confirmed || !selected?.within_audio_duration}
             onClick={() => void confirm()}
           >
-            네 번째 결과로 저장
+            세 번째 전사 결과로 저장
           </button>
         </div>
       )}
