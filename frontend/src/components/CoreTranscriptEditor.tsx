@@ -54,7 +54,17 @@ export default function CoreTranscriptEditor({
   context: ReviewContext;
   onClose: () => void;
 }) {
-  const [selectedId, setSelectedId] = useState(transcript.segments[0]?.id || "");
+  const positionKey = `sciencetalk-review-position-${context.project_id}-${context.job_id}-${context.run_id}`;
+  const [selectedId, setSelectedId] = useState(() => {
+    try {
+      const saved = window.sessionStorage.getItem(positionKey);
+      return saved && transcript.segments.some((segment) => segment.id === saved)
+        ? saved
+        : transcript.segments[0]?.id || "";
+    } catch {
+      return transcript.segments[0]?.id || "";
+    }
+  });
   const selected = transcript.segments.find((segment) => segment.id === selectedId) || null;
   const [draft, setDraft] = useState<SegmentDraft | null>(null);
   const [speakerEdit, setSpeakerEdit] = useState(false);
@@ -86,6 +96,14 @@ export default function CoreTranscriptEditor({
   const audioLoad = useRef<Promise<string> | null>(null);
   const audioLoadController = useRef<AbortController | null>(null);
   const stopAt = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (!transcript.segments.some((segment) => segment.id === selectedId)) {
+      setSelectedId(transcript.segments[0]?.id || "");
+      return;
+    }
+    try { window.sessionStorage.setItem(positionKey, selectedId); } catch { /* session storage is optional */ }
+  }, [positionKey, selectedId, transcript.segments]);
 
   useEffect(() => {
     const element = audioRef.current;
