@@ -33,6 +33,35 @@ ScienceTalk Studio는 연구자가 발화별 음성을 듣고, Cloudflare Whispe
 5. 연구자는 발화별 음성을 듣고 전사문·화자·시간·검토 상태를 수정한다.
 6. 수정본과 원본 ASR/XLSX를 분리 저장하고 TXT·CSV·JSON으로 내보낸다.
 
+## 개발 구조
+
+ScienceTalk Studio는 화면과 음성 처리 서버를 분리한 구조다.
+
+| 영역 | 기술과 역할 |
+| --- | --- |
+| 프런트엔드 | React + TypeScript + Vite. 업로드, 로그인, 결과 비교, 전사 편집, 파형 재생, 품질 검사, 내보내기 화면을 담당한다. |
+| 음성 재생 | 인증 헤더를 전달하는 Service Worker와 HTTP Range API를 사용한다. 원본 MP3 전체를 한 번에 내려받지 않고 최대 4MiB 구간으로 재생한다. |
+| 백엔드 | Python FastAPI. 작업 생성, 업로드 검증, ASR 실행 관리, 결과 정렬, CLOVA 가져오기, 편집 저장, 수정 이력, 품질 검사를 담당한다. |
+| 인증·권한 | Firebase Google 로그인과 ID Token 검증. 프로젝트 소유권·공유 권한을 서버에서 다시 확인한다. |
+| 데이터베이스 | Firestore에 프로젝트, 작업 상태, 연구자 수정본, revision, 감사 이력을 저장한다. |
+| 파일 저장 | 비공개 Cloud Storage에 원본 음성, 제공자별 원본 응답, CLOVA XLSX를 저장한다. 원본은 수정하지 않는다. |
+| 비동기 작업 | 긴 전사 작업은 작업 상태와 큐 경계를 사용해 웹 요청과 분리한다. |
+| 전사 제공자 | Cloudflare Whisper와 Google STT V2가 신규 자동 전사를 담당한다. CLOVA Note는 사용자가 XLSX를 추가할 때만 사용한다. OpenRouter는 신규 실행에서 호출하지 않는다. |
+| 배포 | 프런트엔드는 Vercel, Python API는 Google Cloud Run을 기준으로 구성한다. 로컬에서는 프런트엔드와 백엔드를 각각 실행할 수 있다. |
+
+### 데이터 흐름
+
+`브라우저 로그인 → Firebase Token 발급 → FastAPI 인증·권한 확인 → 음성 업로드 검증 → 비공개 저장소 보관 → Cloudflare·Google 독립 전사 → Firestore에 작업 상태 저장 → 발화 시간축·텍스트 비교 → 연구자 편집·자동 저장 → 수정 이력 보존 → TXT/CSV/JSON 내보내기`
+
+프런트엔드는 전사 원문을 임의로 정답 처리하지 않는다. 백엔드는 제공자별 원문과 연구자 수정본을 분리하고, 모든 변경 요청에 revision과 원본 결과 해시를 확인한다. 그래서 다른 사용자의 프로젝트를 조회하거나 수정본이 원본 ASR 결과를 덮어쓰는 것을 막을 수 있다.
+
+### 개발·운영 환경 구분
+
+- 개발 환경: Windows PowerShell, 로컬 FastAPI, Vite 개발 서버, Mock 또는 Firebase Emulator
+- 합성 체험: 외부 ASR을 호출하지 않는 공개 데모
+- 운영 구조: Vercel 프런트엔드, Cloud Run API, Firebase Auth/Firestore, 비공개 Cloud Storage
+- 보안 원칙: API 키와 토큰은 환경 변수·Secret Manager에만 두고 GitHub와 발표 자료에는 포함하지 않는다.
+
 Firebase Auth/Firestore는 로그인·권한·수정 이력을 담당하고, 원본 음성과 제공자 원본 응답은 비공개 저장소에 보존한다. 대용량 음성은 전체 Blob으로 내려받지 않고 인증된 HTTP Range 요청으로 작은 구간만 재생한다.
 
 ## 3. 실제로 시험한 결과
