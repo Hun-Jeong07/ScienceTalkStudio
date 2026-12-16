@@ -12,6 +12,8 @@ Firebase 운영 화면은 **음성 업로드 → Cloudflare·Google 독립 전�
 
 과학 교실 담화 전사·검토 도구. **Cloudflare·Google 독립 전사와 CLOVA 가져오기 → 발화별 합의·후보 비교 → 원본 구간 듣기 → 편집 → Firestore 저장 → TXT·CSV·JSON 내보내기**를 구현했습니다. 인증·작업·수정본·이력은 Firebase에, 원본 음성과 제공자 원본 응답은 비공개 GCS에 분리해 보존합니다. Firebase는 Spark 요금제를 유지하고 Cloud Run·GCS·Tasks·Google STT는 별도 개인 Google Cloud 런타임 프로젝트에 둡니다.
 
+기말 제출·발표용 요약은 [최종 발표 정리](docs/final-presentation.md)에서 확인할 수 있습니다.
+
 ## 지금 체험하기
 
 **현재 코드 버전: 0.41.** 핵심 3-ASR 검토 화면과 운영 저장·작업자 경계를 제공하며 Vercel/Cloud Run 운영 배포가 활성화되어 있습니다. 실제 학생 녹음의 외부 전송·전사는 동의와 기관 승인 범위에서만 수행해야 합니다.
