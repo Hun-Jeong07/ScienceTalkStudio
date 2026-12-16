@@ -190,8 +190,8 @@ def create_app(settings: Settings | None = None, repository=None, identity=None,
                 "services": [{"name": "Firebase Authentication", "status": status}, {"name": "Cloud Firestore", "status": status}, {"name": "비공개 GCS" if settings.storage_backend == "gcs" else "서버 음성 저장소", "status": "connected"},
                              {"name": "Cloud Tasks", "status": "configured" if settings.task_backend == "cloud_tasks" else "not_connected"},
                              {"name": "Cloudflare Whisper", "status": "configured" if actual else "not_connected"},
-                             {"name": "Google STT V2", "status": "configured" if multi else "not_connected"},
-                             {"name": "OpenRouter Qwen", "status": "disabled_new_runs" if multi else "legacy_only"}]}
+                             {"name": "Google STT V2", "status": "configured" if multi else "not_connected"}],
+                "legacy_providers": {"openrouter": "read_only_compatibility"}}
 
     if settings.app_env != "production":
         @api.post("/api/v1/jobs", status_code=501)

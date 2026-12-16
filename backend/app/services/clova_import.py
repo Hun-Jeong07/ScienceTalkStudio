@@ -20,6 +20,7 @@ from fastapi import HTTPException
 
 from app.providers.contracts import ProviderTranscript
 from app.schemas.models import CanonicalSegment
+from app.services.clova_alignment import split_clova_rows
 
 MAX_XLSX_BYTES = 10 * 1024 * 1024
 MAX_UNCOMPRESSED_BYTES = 64 * 1024 * 1024
@@ -187,6 +188,9 @@ def preview_workbook(data: bytes, audio_duration_ms: int):
     return {
         "adapter_version": ADAPTER_VERSION,
         "workbook_sha256": digest,
+        "sentence_layer_preview": {
+            sheet.name: split_clova_rows(sheet.rows)[:50] for sheet in sheets
+        },
         "sheets": [
             {
                 "name": sheet.name,
@@ -218,3 +222,8 @@ def normalized_transcript(data: bytes, sheet_name: str, audio_duration_ms: int, 
         text="\n".join(segment.text for segment in segments), segments=segments,
     )
     return digest, selected, transcript
+
+
+def normalized_sentence_records(parsed: ParsedSheet):
+    """Return a conservative sentence layer while keeping parsed rows intact."""
+    return split_clova_rows(parsed.rows)

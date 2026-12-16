@@ -697,3 +697,4 @@ React/TypeScript/Vite, FastAPI, `/health`, OpenAPI, 입력 검증, 명시 CORS, 
 - Google STT V2 요청에 diarization을 켜고 `speakerLabel`을 공통 결과에 보존한다.
 - 원본 제공자 결과는 그대로 유지하며 통합본과 사용자 수정본을 분리한다.
 - 운영 배포 템플릿과 Vercel 설정을 추가했다. Cloud Run 운영 기동은 GCS·Cloud Tasks 저장 계층이 완성될 때까지 의도적으로 차단된 상태다.
+2026-12-16 로컬 통합 보완: 신규 실행 경로는 Cloudflare Whisper·Google STT V2만 사용하고 OpenRouter는 레거시 결과 읽기/계약 호환으로만 남겼습니다. CLOVA 원본 행은 보수적 문장 경계(문장부호·종결어미) 후보로 분리하되 원본 행·문자 오프셋·화자·시작 시각을 보존하고, 종료 시각은 만들지 않습니다. 관측된 Cloudflare/Google 구간으로 공통 시간축을 만들고 CLOVA 문장을 1:1·1:N·N:1 후보로 정렬하며 UNALIGNED/ALIGNMENT_UNCERTAIN을 유지합니다. 합성 CLOVA 정렬 5개, 백엔드 679개(기존 포함)·프런트엔드 418개, API 계약 110경로, TypeScript/Vite 빌드를 통과했습니다. 실제 학생 음성·외부 ASR·운영 데이터 변경은 수행하지 않았습니다.

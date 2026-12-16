@@ -18,7 +18,6 @@ from app.providers.contracts import (
     CloudflareAdapter,
     GoogleRecognizeAdapter,
     GuardedHTTP,
-    OpenRouterAdapter,
     ProviderFailure,
     ProviderTranscript,
 )
@@ -32,7 +31,8 @@ CHUNK_CONCURRENCY = 3
 MODELS = {
     "cloudflare": CloudflareAdapter.model,
     "google": GoogleRecognizeAdapter.model,
-    "openrouter": OpenRouterAdapter.model,
+    # Legacy display metadata only.  It is never dispatched by this service.
+    "openrouter": "qwen3-asr (legacy)",
 }
 
 

@@ -6,7 +6,7 @@ from fastapi import APIRouter, Body, Depends, Header, HTTPException, Query, Requ
 from app.api.projects import approved_user
 from app.schemas.models import User
 from app.schemas.transcription import ProviderState, TranscriptionRun
-from app.services.clova_import import normalized_transcript, preview_workbook
+from app.services.clova_import import normalized_sentence_records, normalized_transcript, preview_workbook
 
 router = APIRouter(
     prefix="/api/v1/projects/{project_id}/jobs/{job_id}/runs/{run_id}/clova-import",
@@ -61,6 +61,11 @@ def confirm(
         "raw": {
             "kind": "clova_note_xlsx", "workbook_sha256": digest, "sheet": parsed.name,
             "utterance_count": len(parsed.rows), "same_recording_confirmed": True,
+            "sentence_records": normalized_sentence_records(parsed),
+            "sentence_layer": {
+                "algorithm": "clova-sentence-axis-v1",
+                "limitations": ["SPLIT_IS_NOT_TIMING_CONFIRMATION", "CLOVA_END_TIMES_UNKNOWN", "HUMAN_REVIEW_REQUIRED"],
+            },
         },
         "transcript": transcript.model_dump(),
     }

@@ -12,7 +12,11 @@ from pydantic import BaseModel
 
 from app.schemas.models import CanonicalSegment
 
-PROVIDERS = {"cloudflare": "Cloudflare Whisper", "google": "Google STT V2", "openrouter": "OpenRouter Qwen"}
+ACTIVE_PROVIDERS = {"cloudflare": "Cloudflare Whisper", "google": "Google STT V2"}
+# Kept only so historical OpenRouter results can still be normalized/read.
+# New execution code must import ACTIVE_PROVIDERS, never this compatibility map.
+LEGACY_PROVIDERS = {"openrouter": "OpenRouter Qwen"}
+PROVIDERS = {**ACTIVE_PROVIDERS, **LEGACY_PROVIDERS}
 # CLOVA Note is an imported, immutable transcript.  It is deliberately not in
 # PROVIDERS because that mapping drives external/mock ASR execution loops.
 RESULT_PROVIDERS = {**PROVIDERS, "clova": "CLOVA Note"}
