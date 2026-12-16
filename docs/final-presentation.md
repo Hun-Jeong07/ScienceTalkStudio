@@ -3,7 +3,7 @@
 ## 제출 링크
 
 - 소스코드: [GitHub 저장소](https://github.com/Hun-Jeong07/ScienceTalkStudio)
-- 제출 기준 커밋: [`9b76dc4`](https://github.com/Hun-Jeong07/ScienceTalkStudio/commit/9b76dc42df3955575e193be321fd27011e1170f6)
+- 제출 기준 커밋: [`f254694`](https://github.com/Hun-Jeong07/ScienceTalkStudio/commit/f254694efc7be57a3c1170260702ace0cf1f4b59)
 - 서비스 화면: [ScienceTalk Studio](https://sciencetalk-studio.vercel.app/)
 - 공개 합성 체험: [합성 자료 데모](https://sciencetalk-studio.web.app/)
 - 설명문 원본: [ScienceTalk Studio 설명 문서](https://docs.google.com/document/d/19emFS7pMtk60qMJ57iSWjI-YytuuDNIHJkk4QkWhVsU/edit?usp=sharing)
