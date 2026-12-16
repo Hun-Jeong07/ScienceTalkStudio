@@ -6,6 +6,7 @@
 - 제출 기준 커밋: [`9b76dc4`](https://github.com/Hun-Jeong07/ScienceTalkStudio/commit/9b76dc42df3955575e193be321fd27011e1170f6)
 - 서비스 화면: [ScienceTalk Studio](https://sciencetalk-studio.vercel.app/)
 - 공개 합성 체험: [합성 자료 데모](https://sciencetalk-studio.web.app/)
+- 설명문 원본: [ScienceTalk Studio 설명 문서](https://docs.google.com/document/d/19emFS7pMtk60qMJ57iSWjI-YytuuDNIHJkk4QkWhVsU/edit?usp=sharing)
 
 실제 학생 음성은 동의와 기관 승인이 없는 상태에서 외부 ASR로 전송하지 않는다. 공개 데모는 말소리가 아닌 합성 자료를 사용한다.
 
@@ -82,6 +83,18 @@ Firebase Auth/Firestore는 로그인·권한·수정 이력을 담당하고, 원
 - 수동 CLOVA 매칭, 동시 수정 revision 충돌, 자동 저장 실패 후 재시도: 모의 검증
 
 공개 체험에서는 합성 자료만 사용한다. 실제 학생 녹음에 대한 새 ASR 호출이나 연구 결과의 정확도 주장은 하지 않았다.
+
+## 발표에서 쉽게 설명할 수 있는 예시
+
+예를 들어 학생이 “부피가 커지니까 압력이 낮아져”라고 말했다고 하자. Whisper가 “부피가 커지니까”, Google STT가 “부피가 커지면”, CLOVA가 “부피가 커지니까”라고 기록할 수 있다. 앱은 이 차이를 숨기지 않고 발화별로 보여 준다. 연구자는 해당 구간의 원본 음성을 듣고 실제 표현을 선택하거나 직접 수정한다.
+
+즉, 이 시스템의 핵심은 AI가 전사문을 자동 확정하는 것이 아니라, 여러 결과의 차이를 찾아 연구자가 더 빠르고 정확하게 최종 전사본을 만드는 것이다.
+
+## 실제 운영 비용 예시
+
+60분 녹음 한 개를 Cloudflare와 Google 두 곳에 각각 한 번 전송한다고 가정하면, Google STT V2는 약 **$0.96**, Cloudflare Whisper는 약 **$0.03** 수준이다. Cloudflare의 일일 무료 할당을 사용할 경우 실제 청구액은 더 낮을 수 있다. 따라서 ASR 비용만 보면 60분 한 개에 약 **$0.96~$0.99**, 1달러=1,400원으로 계산하면 약 **1,350~1,400원**이다.
+
+Firebase·Firestore, Cloud Run, Vercel은 각 서비스의 무료 사용량 안에서는 추가 비용이 없을 수 있다. 다만 저장된 음성의 크기, 반복 재생으로 발생하는 네트워크 전송, 재전사·재시도 횟수에 따라 실제 비용은 달라진다. CLOVA XLSX는 앱에서 파일을 가져오는 방식이므로 별도 CLOVA API 호출 비용은 발생하지 않는다.
 
 ## 4. 실패 사례와 사용하면 안 되는 상황
 
