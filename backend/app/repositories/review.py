@@ -29,6 +29,77 @@ class ReviewRepository:
     def structure_ref(self, run):
         return self.collection(run, "review_metadata").document("structure")
 
+    def clova_manual_matches(self, run):
+        if hasattr(self.repo, "db"):
+            value = self.structure_ref(run).get().to_dict() or {}
+        else:
+            with self.repo.lock:
+                value = self.records(self.repo.read(), run).get("structure", {})
+        return deepcopy({
+            "revision": value.get("clova_manual_revision", 0),
+            "links": value.get("clova_manual_matches", {}),
+            "unlinked_sentence_ids": value.get("clova_unlinked_sentence_ids", []),
+            "event_id": value.get("clova_manual_event_id"),
+        })
+
+    def save_clova_manual_matches(self, run, payload, user, fingerprint, source_hash):
+        request_id = str(payload.request_id)
+        links = deepcopy(payload.links)
+        unlinked = list(payload.unlinked_sentence_ids)
+        before = self.clova_manual_matches(run)
+        event = {"id": request_id, "operation": "CLOVA_MANUAL_MATCH",
+                 "editor_uid": user.uid, "editor_name": user.display_name,
+                 "created_at": now(), "fingerprint": fingerprint,
+                 "source_result_sha256": source_hash, "before": before}
+        if hasattr(self.repo, "db"):
+            metadata_ref = self.structure_ref(run)
+            event_ref = self.collection(run, "edits").document(request_id)
+
+            @firestore.transactional
+            def commit(transaction):
+                previous = event_ref.get(transaction=transaction).to_dict()
+                if previous:
+                    if previous.get("fingerprint") != fingerprint or previous.get("editor_uid") != user.uid:
+                        raise HTTPException(409, "이미 처리되었거나 다른 수동 매칭 요청입니다.")
+                    return previous.get("after", {})
+                current = metadata_ref.get(transaction=transaction).to_dict() or {}
+                revision = current.get("clova_manual_revision", 0)
+                if revision != payload.expected_revision:
+                    raise HTTPException(409, "다른 창에서 CLOVA 매칭이 변경되었습니다. 다시 불러오세요.")
+                result = {"revision": revision + 1, "links": links,
+                          "unlinked_sentence_ids": unlinked, "event_id": request_id}
+                transaction.set(metadata_ref, {**current, "source_result_sha256": source_hash,
+                                               "clova_manual_revision": revision + 1,
+                                               "clova_manual_matches": links,
+                                               "clova_unlinked_sentence_ids": unlinked,
+                                               "clova_manual_event_id": request_id})
+                transaction.create(event_ref, {**event, "after": result})
+                return result
+
+            return commit(self.repo.db.transaction())
+        with self.repo.lock:
+            data = self.repo.read()
+            records = self.records(data, run)
+            previous = records["edits"].get(request_id)
+            if previous:
+                if previous.get("fingerprint") != fingerprint or previous.get("editor_uid") != user.uid:
+                    raise HTTPException(409, "이미 처리되었거나 다른 수동 매칭 요청입니다.")
+                return deepcopy(previous.get("after", {}))
+            structure = records.setdefault("structure", {})
+            revision = structure.get("clova_manual_revision", 0)
+            if revision != payload.expected_revision:
+                raise HTTPException(409, "다른 창에서 CLOVA 매칭이 변경되었습니다. 다시 불러오세요.")
+            result = {"revision": revision + 1, "links": links,
+                      "unlinked_sentence_ids": unlinked, "event_id": request_id}
+            structure.update({"source_result_sha256": source_hash,
+                              "clova_manual_revision": revision + 1,
+                              "clova_manual_matches": links,
+                              "clova_unlinked_sentence_ids": unlinked,
+                              "clova_manual_event_id": request_id})
+            records["edits"][request_id] = {**event, "after": result}
+            self.repo.write(data)
+            return deepcopy(result)
+
     def event(self, run, request_id):
         if hasattr(self.repo, "db"):
             return self.collection(run, "edits").document(request_id).get().to_dict()

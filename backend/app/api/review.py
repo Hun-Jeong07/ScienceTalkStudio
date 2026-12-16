@@ -186,6 +186,16 @@ class MergeInput(StructureInput):
         return value.strip()
 
 
+class ManualClovaMatchInput(StrictModel):
+    request_id: UUID
+    expected_revision: int = Field(ge=0, strict=True)
+    links: dict[
+        Annotated[str, Field(min_length=1, max_length=150, pattern=r"^[A-Za-z0-9:_-]+$")],
+        list[Annotated[str, Field(min_length=1, max_length=150, pattern=r"^[A-Za-z0-9:_-]+$")]],
+    ] = Field(default_factory=dict, max_length=5000)
+    unlinked_sentence_ids: list[Annotated[str, Field(min_length=1, max_length=150, pattern=r"^[A-Za-z0-9:_-]+$")]] = Field(default_factory=list, max_length=5000)
+
+
 router = APIRouter(prefix="/api/v1/projects/{project_id}/jobs/{job_id}/runs/{run_id}/transcript", tags=["review"])
 
 
@@ -197,6 +207,21 @@ def term_statistics(project_id: str, job_id: UUID, run_id: UUID, payload: TermOp
 @router.get("")
 def detail(project_id: str, job_id: UUID, run_id: UUID, request: Request, user: User = Depends(approved_user)):
     return request.app.state.review.get(project_id, str(job_id), str(run_id), user)
+
+
+@router.get("/clova-matches")
+def clova_matches(project_id: str, job_id: UUID, run_id: UUID, request: Request, user: User = Depends(approved_user)):
+    return request.app.state.review.clova_matches(project_id, str(job_id), str(run_id), user)
+
+
+@router.post("/clova-matches")
+def save_clova_matches(project_id: str, job_id: UUID, run_id: UUID, payload: ManualClovaMatchInput, request: Request, user: User = Depends(approved_user)):
+    return request.app.state.review.save_clova_matches(project_id, str(job_id), str(run_id), payload, user)
+
+
+@router.get("/quality")
+def quality(project_id: str, job_id: UUID, run_id: UUID, request: Request, user: User = Depends(approved_user)):
+    return request.app.state.review.quality(project_id, str(job_id), str(run_id), user)
 
 
 @router.patch("/segments/{segment_id}")

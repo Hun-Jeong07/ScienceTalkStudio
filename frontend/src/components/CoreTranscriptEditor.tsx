@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../services/api";
 import { segmentRange, validateAudioInfo } from "../services/original-audio";
-import type { ReviewContext, Segment, SegmentDraft, Transcript } from "../types";
+import type { ClovaAlignment, QualityReport, ReviewContext, Segment, SegmentDraft, Transcript } from "../types";
 
 const agreementLabel: Record<Segment["agreement"], string> = {
   AGREED: "모든 결과 일치",
@@ -72,6 +72,15 @@ export default function CoreTranscriptEditor({
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
+  const [saveState, setSaveState] = useState<"saved" | "dirty" | "saving" | "error">("saved");
+  const [quality, setQuality] = useState<QualityReport | null>(null);
+  const [clovaAlignment, setClovaAlignment] = useState<ClovaAlignment | null>(null);
+  const [clovaSearch, setClovaSearch] = useState("");
+  const [priorityFilter, setPriorityFilter] = useState<"all" | "high" | "normal" | "low">("all");
+  const [speakerFilter, setSpeakerFilter] = useState("all");
+  const [unconfirmedOnly, setUnconfirmedOnly] = useState(false);
+  const draftDirty = useRef(false);
+  const autosaveRunning = useRef(false);
   const [audioUrl, setAudioUrl] = useState("");
   const audioRef = useRef<HTMLAudioElement>(null);
   const audioLoad = useRef<Promise<string> | null>(null);
@@ -105,7 +114,16 @@ export default function CoreTranscriptEditor({
     });
     setSpeakerName(selected.speaker);
     setSpeakerEdit(false);
+    draftDirty.current = false;
+    setSaveState("saved");
   }, [selected?.id, selected?.revision]);
+
+  useEffect(() => {
+    if (typeof api.clovaMatches !== "function") return;
+    const controller = new AbortController();
+    void api.clovaMatches(context, controller.signal).then(setClovaAlignment).catch(() => undefined);
+    return () => controller.abort();
+  }, [context.project_id, context.job_id, context.run_id]);
 
   async function ensureAudio() {
     if (audioUrl) return audioUrl;
@@ -162,10 +180,18 @@ export default function CoreTranscriptEditor({
     });
   }
 
+  function updateDraft(next: SegmentDraft) {
+    draftDirty.current = true;
+    setSaveState("dirty");
+    setDraft(next);
+  }
+
   async function saveDraft(nextDraft = draft) {
     if (!selected || !nextDraft) throw new Error("저장할 발화를 선택하세요.");
     const saved = await api.saveRunSegment(context, selected.id, nextDraft, crypto.randomUUID());
     replaceSegment(saved);
+    draftDirty.current = false;
+    setSaveState("saved");
     setDraft({
       revision: saved.revision,
       text: saved.text,
@@ -175,6 +201,23 @@ export default function CoreTranscriptEditor({
     return saved;
   }
 
+  useEffect(() => {
+    if (!draft || !draftDirty.current || autosaveRunning.current) return;
+    const timer = window.setTimeout(() => {
+      if (!draftDirty.current || autosaveRunning.current) return;
+      autosaveRunning.current = true;
+      setSaveState("saving");
+      void saveDraft(draft)
+        .then(() => setMessage("자동 저장했습니다."))
+        .catch((cause) => {
+          setSaveState("error");
+          setError(cause instanceof Error ? cause.message : "자동 저장에 실패했습니다. 저장 버튼으로 다시 시도하세요.");
+        })
+        .finally(() => { autosaveRunning.current = false; });
+    }, 900);
+    return () => window.clearTimeout(timer);
+  }, [draft?.text, draft?.speaker, draft?.status, draft?.revision, selected?.id]);
+
   async function save() {
     if (!draft) return;
     setBusy(true);
@@ -183,11 +226,20 @@ export default function CoreTranscriptEditor({
     try {
       await saveDraft(draft);
       setMessage("저장했습니다.");
+      setSaveState("saved");
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "저장하지 못했습니다.");
     } finally {
       setBusy(false);
     }
+  }
+
+  async function loadQuality() {
+    if (typeof api.reviewQuality !== "function") return;
+    setBusy(true); setError("");
+    try { setQuality(await api.reviewQuality(context)); setMessage("최종 품질 검사를 완료했습니다."); }
+    catch (cause) { setError(cause instanceof Error ? cause.message : "품질 검사를 불러오지 못했습니다."); }
+    finally { setBusy(false); }
   }
 
   async function splitAt(offset: number) {
@@ -330,6 +382,35 @@ export default function CoreTranscriptEditor({
     finally { setBusy(false); }
   }
 
+  const selectedAxis = selected && clovaAlignment?.common_time_axis.find((axis) =>
+    selected.start_ms !== null && selected.end_ms !== null && axis.start_ms < selected.end_ms! && axis.end_ms > selected.start_ms!
+  );
+  const selectedClovaSentenceIds = new Set(
+    (clovaAlignment?.matches || []).filter((match) => selectedAxis && match.axis_ids.includes(selectedAxis.id)).map((match) => match.sentence_id),
+  );
+
+  function toggleClovaSentence(sentenceId: string) {
+    if (!clovaAlignment || !selectedAxis) return;
+    const links = { ...(clovaAlignment.manual?.links || {}) };
+    const current = new Set(links[sentenceId] || []);
+    if (current.has(selectedAxis.id)) current.delete(selectedAxis.id); else current.add(selectedAxis.id);
+    if (current.size) links[sentenceId] = [...current]; else delete links[sentenceId];
+    setClovaAlignment({ ...clovaAlignment, manual: { revision: clovaAlignment.manual?.revision || 0, links, unlinked_sentence_ids: clovaAlignment.manual?.unlinked_sentence_ids || [] } });
+  }
+
+  async function saveClovaMatching() {
+    if (!clovaAlignment || !selectedAxis || typeof api.saveClovaMatches !== "function") return;
+    setBusy(true); setError("");
+    try {
+      const next = await api.saveClovaMatches(context, {
+        request_id: crypto.randomUUID(), expected_revision: clovaAlignment.manual?.revision || 0,
+        links: clovaAlignment.manual?.links || {}, unlinked_sentence_ids: clovaAlignment.manual?.unlinked_sentence_ids || [],
+      });
+      setClovaAlignment(next); setMessage("수동 CLOVA 매칭을 저장했습니다. 원본 XLSX와 자동 정렬 결과는 보존됩니다.");
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "수동 CLOVA 매칭 저장에 실패했습니다."); }
+    finally { setBusy(false); }
+  }
+
   return (
     <section className="core-editor">
       <div className="core-editor-header">
@@ -359,15 +440,33 @@ export default function CoreTranscriptEditor({
               {format.toUpperCase()} 다운로드
             </button>
           ))}
+          <button className="button secondary" disabled={busy} onClick={() => void loadQuality()}>최종 품질 검사</button>
         </div>
       </div>
+
+      <div className="review-filters" aria-label="검토 필터">
+        <label>우선순위<select value={priorityFilter} onChange={(event) => setPriorityFilter(event.target.value as typeof priorityFilter)}><option value="all">전체</option><option value="high">높음</option><option value="normal">보통</option><option value="low">낮음</option></select></label>
+        <label>화자<select value={speakerFilter} onChange={(event) => setSpeakerFilter(event.target.value)}><option value="all">전체 화자</option>{Array.from(new Set(transcript.segments.map((segment) => segment.speaker))).map((speaker) => <option key={speaker} value={speaker}>{speaker}</option>)}</select></label>
+        <label><input type="checkbox" checked={unconfirmedOnly} onChange={(event) => setUnconfirmedOnly(event.target.checked)} /> 미확인만</label>
+        <span className="muted">{saveState === "saving" ? "자동 저장 중…" : saveState === "dirty" ? "저장되지 않은 수정" : saveState === "error" ? "자동 저장 실패 · 저장 버튼으로 재시도" : "저장됨"}</span>
+      </div>
+
+      {quality && <div className={`quality-summary ${quality.finalized ? "quality-ok" : "quality-warning"}`} role="status">
+        <strong>{quality.finalized ? "품질 검사: 해결할 경고 없음" : "품질 검사: 검토가 필요한 항목이 있습니다."}</strong>
+        <span>무결성 오류 {quality.counts.integrity_errors}개 · 확인 권장 {quality.counts.review_recommended}개 · 정보 {quality.counts.informational}개</span>
+        {!quality.finalized && <small>경고를 확인한 뒤에도 검토 중 상태로 내보낼 수 있습니다.</small>}
+      </div>}
 
       {error && <p className="error" role="alert">{error}</p>}
       {message && <p className="success" role="status">{message}</p>}
 
       <div className="core-editor-grid">
         <ol className="utterance-list" aria-label="통합 전사 발화">
-          {transcript.segments.map((segment) => (
+          {transcript.segments.filter((segment) =>
+            (priorityFilter === "all" || segment.priority === priorityFilter) &&
+            (speakerFilter === "all" || segment.speaker === speakerFilter) &&
+            (!unconfirmedOnly || segment.status !== "REVIEWED")
+          ).map((segment) => (
             <li key={segment.id}>
               <button
                 className={`utterance-row ${segment.id === selectedId ? "selected" : ""}`}
@@ -447,12 +546,28 @@ export default function CoreTranscriptEditor({
                 검토 상태 · 전사 {selected.review_dimensions.transcript} · 화자 {selected.review_dimensions.speaker} · 경계 {selected.review_dimensions.boundary} · 연구자 {selected.review_dimensions.researcher}
               </p>
             )}
+            {clovaAlignment?.status === "AVAILABLE" && selectedAxis && (
+              <details className="clova-manual-matching">
+                <summary>CLOVA 문장 수동 연결 · {selectedAxis.id}</summary>
+                <p className="muted">자동 후보를 바꾸려면 문장을 선택하세요. 연결은 연구자 승인 후 별도 이력으로 저장됩니다.</p>
+                <input aria-label="CLOVA 문장 검색" placeholder="CLOVA 문장 검색" value={clovaSearch} onChange={(event) => setClovaSearch(event.target.value)} />
+                <div className="candidate-list">
+                  {clovaAlignment.sentences.filter((sentence) => sentence.text.toLowerCase().includes(clovaSearch.trim().toLowerCase()) || sentence.source_start_ms === null || (selected.start_ms !== null && sentence.source_start_ms !== null && sentence.source_start_ms >= selected.start_ms - 3000 && sentence.source_start_ms <= (selected.end_ms || selected.start_ms) + 3000)).map((sentence) => (
+                    <button key={sentence.id} className={`candidate ${selectedClovaSentenceIds.has(sentence.id) ? "selected" : ""}`} onClick={() => toggleClovaSentence(sentence.id)}>
+                      <strong>{sentence.speaker_label || "CLOVA"} · {sentence.id}</strong><span>{sentence.text}</span>
+                    </button>
+                  ))}
+                </div>
+                <button className="button primary" disabled={busy} onClick={() => void saveClovaMatching()}>수동 연결 승인·저장</button>
+                {clovaAlignment.unlinked_sentence_ids && <p className="muted">미정렬 문장 {clovaAlignment.unlinked_sentence_ids.length}개</p>}
+              </details>
+            )}
             <div className="candidate-list">
               {selected.candidates.map((candidate) => (
                 <button
                   key={candidate.provider}
                   className={`candidate ${draft.text === candidate.text ? "selected" : ""}`}
-                  onClick={() => setDraft({ ...draft, text: candidate.text })}
+                  onClick={() => updateDraft({ ...draft, text: candidate.text })}
                 >
                   <strong>{candidate.provider}</strong>
                   <span>{candidate.text || "결과 없음"}</span>
@@ -466,7 +581,7 @@ export default function CoreTranscriptEditor({
                 rows={7}
                 value={draft.text}
                 disabled={busy}
-                onChange={(event) => setDraft({ ...draft, text: event.target.value })}
+                onChange={(event) => updateDraft({ ...draft, text: event.target.value })}
                 onKeyDown={(event) => {
                   if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
                   const target = event.currentTarget;
@@ -481,7 +596,7 @@ export default function CoreTranscriptEditor({
               <input
                 type="checkbox"
                 checked={draft.status === "REVIEWED"}
-                onChange={(event) => setDraft({ ...draft, status: event.target.checked ? "REVIEWED" : "NEEDS_REVIEW" })}
+                onChange={(event) => updateDraft({ ...draft, status: event.target.checked ? "REVIEWED" : "NEEDS_REVIEW" })}
               />
               이 발화 검토 완료
             </label>

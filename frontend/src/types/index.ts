@@ -90,6 +90,23 @@ export interface Transcript {
   edits: unknown[];
   speaker_identity_event_id?: string;
   speaker_identity_replay_of?: string;
+  clova_alignment?: ClovaAlignment;
+  quality?: QualityReport;
+}
+export interface ClovaAlignment {
+  status: "AVAILABLE" | "NOT_AVAILABLE";
+  sentences: Array<{ id: string; source_row_id: string; speaker_id?: string | null; speaker_label?: string | null; text: string; source_start_ms: number | null; end_ms: number | null; split_confidence?: string }>;
+  common_time_axis: Array<{ id: string; start_ms: number; end_ms: number; alignment_confidence?: string; texts?: Record<string, string> }>;
+  matches: Array<{ sentence_id: string; status: string; axis_ids: string[]; relation?: string; evidence?: string[] }>;
+  unlinked_sentence_ids?: string[];
+  manual?: { revision: number; links: Record<string, string[]>; unlinked_sentence_ids: string[]; event_id?: string | null };
+}
+export interface QualityReport {
+  checked_at: string;
+  finalized: boolean;
+  can_export: boolean;
+  categories: { integrity_errors: Array<Record<string, unknown>>; researcher_review_recommended: Array<Record<string, unknown>>; informational: Array<Record<string, unknown>> };
+  counts: { integrity_errors: number; review_recommended: number; informational: number };
 }
 export interface OriginalAudioInfo {
   format: string;

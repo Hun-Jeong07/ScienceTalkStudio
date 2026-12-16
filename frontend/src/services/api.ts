@@ -640,6 +640,15 @@ export const api = {
     request<{ items: ReviewEvent[]; next_offset: number | null }>(
       `${reviewPath(run)}/history?offset=${offset}`,
     ),
+  clovaMatches: (run: ReviewContext, signal?: AbortSignal) =>
+    request<import("../types").ClovaAlignment>(`${reviewPath(run)}/clova-matches`, { signal }),
+  saveClovaMatches: (
+    run: ReviewContext,
+    data: { request_id: string; expected_revision: number; links: Record<string, string[]>; unlinked_sentence_ids: string[] },
+    signal?: AbortSignal,
+  ) => request<import("../types").ClovaAlignment>(`${reviewPath(run)}/clova-matches`, { method: "POST", body: body(data), signal }),
+  reviewQuality: (run: ReviewContext, signal?: AbortSignal) =>
+    request<import("../types").QualityReport>(`${reviewPath(run)}/quality`, { signal }),
   splitSegment: (
     run: ReviewContext,
     data: {

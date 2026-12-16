@@ -889,6 +889,58 @@
         "title": "LiveRunInput",
         "type": "object"
       },
+      "ManualClovaMatchInput": {
+        "additionalProperties": false,
+        "properties": {
+          "expected_revision": {
+            "minimum": 0.0,
+            "title": "Expected Revision",
+            "type": "integer"
+          },
+          "links": {
+            "maxProperties": 5000,
+            "patternProperties": {
+              "^[A-Za-z0-9:_-]+$": {
+                "items": {
+                  "maxLength": 150,
+                  "minLength": 1,
+                  "pattern": "^[A-Za-z0-9:_-]+$",
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "propertyNames": {
+              "maxLength": 150,
+              "minLength": 1
+            },
+            "title": "Links",
+            "type": "object"
+          },
+          "request_id": {
+            "format": "uuid",
+            "title": "Request Id",
+            "type": "string"
+          },
+          "unlinked_sentence_ids": {
+            "items": {
+              "maxLength": 150,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9:_-]+$",
+              "type": "string"
+            },
+            "maxItems": 5000,
+            "title": "Unlinked Sentence Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "request_id",
+          "expected_revision"
+        ],
+        "title": "ManualClovaMatchInput",
+        "type": "object"
+      },
       "MergeInput": {
         "additionalProperties": false,
         "properties": {
@@ -8328,6 +8380,144 @@
         ]
       }
     },
+    "/api/v1/projects/{project_id}/jobs/{job_id}/runs/{run_id}/transcript/clova-matches": {
+      "get": {
+        "operationId": "clova_matches_api_v1_projects__project_id__jobs__job_id__runs__run_id__transcript_clova_matches_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Job Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "입력 형식 오류 · 제출 값과 내부 오류는 반환하지 않음"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Clova Matches",
+        "tags": [
+          "review"
+        ]
+      },
+      "post": {
+        "operationId": "save_clova_matches_api_v1_projects__project_id__jobs__job_id__runs__run_id__transcript_clova_matches_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Job Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ManualClovaMatchInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "입력 형식 오류 · 제출 값과 내부 오류는 반환하지 않음"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Save Clova Matches",
+        "tags": [
+          "review"
+        ]
+      }
+    },
     "/api/v1/projects/{project_id}/jobs/{job_id}/runs/{run_id}/transcript/coverage": {
       "post": {
         "operationId": "audio_coverage_api_v1_projects__project_id__jobs__job_id__runs__run_id__transcript_coverage_post",
@@ -9072,6 +9262,71 @@
           }
         ],
         "summary": "Merge",
+        "tags": [
+          "review"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/jobs/{job_id}/runs/{run_id}/transcript/quality": {
+      "get": {
+        "operationId": "quality_api_v1_projects__project_id__jobs__job_id__runs__run_id__transcript_quality_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Job Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "입력 형식 오류 · 제출 값과 내부 오류는 반환하지 않음"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Quality",
         "tags": [
           "review"
         ]

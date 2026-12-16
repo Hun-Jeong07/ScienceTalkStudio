@@ -11,6 +11,8 @@ from app.services.validation import analyze_run, review_priority
 from app.services.review_undo import undo_state, redo_state
 from app.services.review_metrics import review_metrics
 from app.services.review_source import anchor_provider, evidence_hash, review_source_hash, successful_providers
+from app.services.clova_alignment import build_clova_alignment, split_clova_rows
+from app.schemas.models import now
 
 
 class ReviewService:
@@ -282,6 +284,105 @@ class ReviewService:
     def history(self, project_id, job_id, run_id, user, offset=0, limit=20):
         _, _, run, _, _ = self.source(project_id, job_id, run_id, user)
         return self.repo.history(run, offset, limit)
+
+    def _clova_alignment(self, run):
+        if run.get("providers", {}).get("clova", {}).get("status") != "SUCCEEDED":
+            return {"status": "NOT_AVAILABLE", "sentences": [], "matches": [], "manual": self.repo.clova_manual_matches(run)}
+        result = self.transcription.read_result(run, "clova")
+        raw = result.get("raw", {})
+        rows = raw.get("sentence_records", [])
+        if not rows:
+            transcript = ProviderTranscript.model_validate(result["transcript"])
+            rows = [{"row": index + 1, "speaker": segment.speaker_label,
+                     "speaker_id": segment.speaker_id, "start_ms": segment.start_ms,
+                     "text": segment.text} for index, segment in enumerate(transcript.segments)]
+        transcripts = {}
+        for provider, state in run.get("providers", {}).items():
+            if state.get("status") != "SUCCEEDED":
+                continue
+            try:
+                item = self.transcription.read_result(run, provider)
+                transcripts[provider] = ProviderTranscript.model_validate(item["transcript"])
+            except (HTTPException, ValueError):
+                continue
+        alignment = build_clova_alignment(transcripts, rows)
+        manual = self.repo.clova_manual_matches(run)
+        links = manual.get("links", {})
+        if links:
+            valid_sentence_ids = {sentence["id"] for sentence in alignment["sentences"]}
+            valid_segment_ids = {axis["id"] for axis in alignment["common_time_axis"]}
+            manual_matches = []
+            for sentence_id, axis_ids in links.items():
+                if sentence_id not in valid_sentence_ids:
+                    continue
+                for axis_id in axis_ids:
+                    if axis_id in valid_segment_ids:
+                        manual_matches.append({"sentence_id": sentence_id, "status": "MANUAL_LINKED",
+                                               "axis_ids": [axis_id], "relation": "MANUAL",
+                                               "evidence": ["RESEARCHER_APPROVED"]})
+            alignment["matches"] = [item for item in alignment["matches"] if item["sentence_id"] not in links]
+            alignment["matches"].extend(manual_matches)
+        alignment["manual"] = manual
+        alignment["status"] = "AVAILABLE"
+        alignment["unlinked_sentence_ids"] = [sentence["id"] for sentence in alignment["sentences"]
+                                               if not any(item["sentence_id"] == sentence["id"] for item in alignment["matches"])]
+        return alignment
+
+    def clova_matches(self, project_id, job_id, run_id, user):
+        _, _, run, _, _ = self.source(project_id, job_id, run_id, user)
+        return self._clova_alignment(run)
+
+    def save_clova_matches(self, project_id, job_id, run_id, payload, user):
+        _, _, run, _, _ = self.source(project_id, job_id, run_id, user, write=True)
+        alignment = self._clova_alignment(run)
+        sentence_ids = {item["id"] for item in alignment.get("sentences", [])}
+        axis_ids = {item["id"] for item in alignment.get("common_time_axis", [])}
+        if any(sentence_id not in sentence_ids for sentence_id in payload.links):
+            raise HTTPException(422, "존재하지 않는 CLOVA 문장이 포함되어 있습니다.")
+        if any(axis_id not in axis_ids for values in payload.links.values() for axis_id in values):
+            raise HTTPException(422, "존재하지 않는 발화 축이 포함되어 있습니다.")
+        if any(sentence_id not in sentence_ids for sentence_id in payload.unlinked_sentence_ids):
+            raise HTTPException(422, "존재하지 않는 미정렬 문장이 포함되어 있습니다.")
+        fingerprint = hashlib.sha256(json.dumps(payload.model_dump(mode="json", exclude={"request_id"}), ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+        saved = self.repo.save_clova_manual_matches(run, payload, user, fingerprint, review_source_hash(run))
+        run = self.transcription.repo.get(project_id, job_id, run_id)
+        result = self._clova_alignment(run)
+        result["manual"] = saved
+        return result
+
+    def quality(self, project_id, job_id, run_id, user):
+        transcript = self.get(project_id, job_id, run_id, user)
+        segments = transcript["segments"]
+        integrity = []
+        review = []
+        info = [{"code": "SEGMENT_COUNT", "count": len(segments)}]
+        previous_end = None
+        for segment in segments:
+            start, end = segment.get("start_ms"), segment.get("end_ms")
+            if start is None or end is None:
+                integrity.append({"code": "MISSING_TIMING", "segment_id": segment["id"]})
+            elif end <= start:
+                integrity.append({"code": "ZERO_OR_REVERSED_TIMING", "segment_id": segment["id"]})
+            if previous_end is not None and start is not None and start < previous_end:
+                review.append({"code": "OVERLAPPING_SEGMENT", "segment_id": segment["id"]})
+            if end is not None:
+                previous_end = max(previous_end or end, end)
+            if not segment.get("speaker_id") or segment.get("speaker") == "화자 미지정":
+                review.append({"code": "SPEAKER_UNASSIGNED", "segment_id": segment["id"]})
+            if segment.get("status") != "REVIEWED":
+                review.append({"code": "RESEARCHER_UNCONFIRMED", "segment_id": segment["id"]})
+            if segment.get("priority") == "high" and segment.get("status") != "REVIEWED":
+                review.append({"code": "HIGH_PRIORITY_UNREVIEWED", "segment_id": segment["id"]})
+            if "OVERLAPPING_SEGMENTS" in segment.get("reasons", []):
+                review.append({"code": "OVERLAP_REVIEW", "segment_id": segment["id"]})
+        clova = self.clova_matches(project_id, job_id, run_id, user)
+        unlinked = clova.get("unlinked_sentence_ids", [])
+        if unlinked:
+            review.append({"code": "CLOVA_UNALIGNED", "count": len(unlinked), "sentence_ids": unlinked})
+        return {"checked_at": now(), "finalized": not integrity and not review,
+                "can_export": True, "categories": {"integrity_errors": integrity,
+                "researcher_review_recommended": review, "informational": info},
+                "counts": {"integrity_errors": len(integrity), "review_recommended": len(review), "informational": len(info)}}
 
     def export(self, project_id, job_id, run_id, user):
         transcript = self.get(project_id, job_id, run_id, user)

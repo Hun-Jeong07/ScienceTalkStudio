@@ -158,6 +158,40 @@ def test_authenticated_preview_confirm_raw_preservation_and_four_result_review(s
     assert client.post(base + "/confirm?sheet=Contents", content=different, headers=headers).status_code == 409
 
 
+def test_manual_clova_matching_and_quality_report_are_append_only(setup):
+    client, app, path, _, _ = ready(setup)
+    run = submit(client, path, "success")[0].json()
+    run_all(app)
+    base = f"{path}/{run['id']}/clova-import"
+    data = sample()
+    content = {"Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}
+    preview = client.post(base + "/preview", content=data, headers={**OWNER, **content}).json()
+    imported = client.post(base + "/confirm?sheet=Contents", content=data, headers={
+        **OWNER, **content,
+        "X-ScienceTalk-Workbook-SHA256": preview["workbook_sha256"],
+        "X-ScienceTalk-Source-SHA256": preview["source_audio_sha256"],
+        "X-ScienceTalk-Same-Recording": "confirmed",
+    })
+    assert imported.status_code == 200
+    matches = client.get(f"{path}/{run['id']}/transcript/clova-matches", headers=OWNER)
+    assert matches.status_code == 200 and matches.json()["status"] == "AVAILABLE"
+    body = matches.json()
+    sentence_id = body["sentences"][0]["id"]
+    axis_id = body["common_time_axis"][0]["id"]
+    saved = client.post(f"{path}/{run['id']}/transcript/clova-matches", headers=OWNER, json={
+        "request_id": str(uuid4()), "expected_revision": 0,
+        "links": {sentence_id: [axis_id]}, "unlinked_sentence_ids": [],
+    })
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["manual"]["revision"] == 1
+    assert any(item["status"] == "MANUAL_LINKED" for item in saved.json()["matches"])
+    current = client.get(f"{path}/{run['id']}/transcript", headers=OWNER)
+    assert current.status_code == 200, current.text
+    quality = client.get(f"{path}/{run['id']}/transcript/quality", headers=OWNER)
+    assert quality.status_code == 200, quality.text
+    assert quality.json()["can_export"] is True
+
+
 def test_google_only_success_can_open_review(setup):
     client, app, path, _, _ = ready(setup)
     run = submit(client, path, "success")[0].json()
